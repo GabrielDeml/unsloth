@@ -28,9 +28,10 @@ struct ModelSwapConfirmation: Identifiable, Equatable {
 
     var message: String {
         let what = running == 1 ? "A chat is still writing a reply" : "\(running) chats are still writing replies"
+        let stops = running == 1 ? "stops it where it is" : "stops them where they are"
         switch action {
-        case .load: return "\(what) with the model on the server. Loading another model stops them where they are."
-        case .unload: return "\(what) with this model. Unloading it stops them where they are."
+        case .load: return "\(what) with the model on the server. Loading another model \(stops)."
+        case .unload: return "\(what) with this model. Unloading it \(stops)."
         }
     }
 

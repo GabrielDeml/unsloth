@@ -132,7 +132,7 @@ struct ModelPickerSheet: View {
             }
             .refreshable { await refresh() }
             .task { await refresh() }
-            .modelSwapConfirmation { failure = $0 }
+            .modelSwapConfirmation(onLoaded: { dismiss() }) { failure = $0 }
             .confirmationDialog(
                 "Choose a quantization",
                 isPresented: variantPresented,

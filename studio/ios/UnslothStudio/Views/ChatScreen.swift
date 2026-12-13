@@ -426,6 +426,14 @@ private struct TranscriptView: View {
                     guard isFollowing else { return }
                     proxy.scrollTo(bottomID, anchor: .bottom)
                 }
+                .onChange(of: chat.isGenerating) { _, generating in
+                    // A reply that ended gains its notes and actions row
+                    // below the text; keep them in view too.
+                    guard !generating, isFollowing else { return }
+                    Task { @MainActor in
+                        withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo(bottomID, anchor: .bottom) }
+                    }
+                }
                 .onChange(of: viewport.size.height) { old, new in
                     // The keyboard came up or the composer grew (an
                     // attachment, a longer draft): keep the end in view.

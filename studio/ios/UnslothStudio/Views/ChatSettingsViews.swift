@@ -350,6 +350,8 @@ struct ModelSwapConfirmationModifier: ViewModifier {
     /// Off while a sheet above this view shows the question instead.
     var isEnabled = true
     var onFailure: (String) -> Void = { _ in }
+    /// The confirmed load went through and its model now serves.
+    var onLoaded: () -> Void = {}
 
     func body(content: Content) -> some View {
         let chat = app.chat
@@ -363,7 +365,11 @@ struct ModelSwapConfirmationModifier: ViewModifier {
         ) { confirmation in
             Button(confirmation.confirmTitle, role: .destructive) {
                 Task {
-                    if let failure = await chat.confirmModelSwap(confirmation) { onFailure(failure) }
+                    if let failure = await chat.confirmModelSwap(confirmation) {
+                        onFailure(failure)
+                    } else if case .load(let model, _) = confirmation.action, chat.status?.isServing(model) == true {
+                        onLoaded()
+                    }
                 }
             }
             Button("Cancel", role: .cancel) {}
@@ -374,7 +380,11 @@ struct ModelSwapConfirmationModifier: ViewModifier {
 }
 
 extension View {
-    func modelSwapConfirmation(isEnabled: Bool = true, onFailure: @escaping (String) -> Void = { _ in }) -> some View {
-        modifier(ModelSwapConfirmationModifier(isEnabled: isEnabled, onFailure: onFailure))
+    func modelSwapConfirmation(
+        isEnabled: Bool = true,
+        onLoaded: @escaping () -> Void = {},
+        onFailure: @escaping (String) -> Void = { _ in }
+    ) -> some View {
+        modifier(ModelSwapConfirmationModifier(isEnabled: isEnabled, onFailure: onFailure, onLoaded: onLoaded))
     }
 }
