@@ -366,11 +366,12 @@ struct ToolTextBox: View {
             Text(title)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(Theme.mutedForeground)
-            ViewThatFits(in: .vertical) {
-                monospaced(shown)
-                ScrollView { monospaced(shown) }
-            }
-            .frame(maxHeight: 280)
+            // As tall as its text, up to a limit; longer text scrolls.
+            ScrollView { monospaced(shown) }
+                .scrollBounceBehavior(.basedOnSize)
+                .defaultScrollAnchor(followsTail ? .bottom : .top)
+                .frame(maxHeight: 280)
+                .fixedSize(horizontal: false, vertical: true)
             if length > limit, !followsTail {
                 if showAll {
                     Text("Showing the first \(Self.fullLimit.formatted()) characters.")

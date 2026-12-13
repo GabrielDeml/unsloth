@@ -27,6 +27,8 @@ struct ModelPickerSheet: View {
 
     private var chat: ChatStore { app.chat }
 
+    private static let failureID = "failure"
+
     private var needle: String { query.trimmingCharacters(in: .whitespaces) }
 
     private var filtered: [LocalModel] {
@@ -49,6 +51,7 @@ struct ModelPickerSheet: View {
 
     var body: some View {
         NavigationStack {
+            ScrollViewReader { proxy in
             List {
                 if let failure {
                     Section {
@@ -61,6 +64,7 @@ struct ModelPickerSheet: View {
                                 .foregroundStyle(Theme.destructive)
                         }
                     }
+                    .id(Self.failureID)
                 }
 
                 if let progress = chat.loadProgress {
@@ -119,6 +123,12 @@ struct ModelPickerSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
+            }
+            .onChange(of: failure) { _, failure in
+                // The message sits above the list, which may be scrolled away from it.
+                guard failure != nil else { return }
+                withAnimation { proxy.scrollTo(Self.failureID, anchor: .top) }
+            }
             }
             .refreshable { await refresh() }
             .task { await refresh() }

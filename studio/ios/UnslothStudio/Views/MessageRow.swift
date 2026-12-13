@@ -236,12 +236,21 @@ private struct AssistantMessageView: View {
         !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    /// A tool call is running or waiting for approval, so the model is not
+    /// thinking right now.
+    private var hasOpenToolCall: Bool {
+        message.parts.contains {
+            if case .toolCall(let call) = $0 { return call.result == nil }
+            return false
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if !message.reasoning.isEmpty {
                 ReasoningView(
                     text: message.reasoning,
-                    isThinking: message.isStreaming && !hasAnswer,
+                    isThinking: message.isStreaming && !hasAnswer && !hasOpenToolCall,
                     seconds: message.stats?.reasoningSeconds
                 )
             }
