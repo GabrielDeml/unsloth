@@ -93,7 +93,7 @@ extension ChatStore {
     /// chat's choice is not in it. Waits a few seconds at most: a read that
     /// fails or is slow leaves the reply with what was read before, and one
     /// still out then is kept for the replies after it.
-    func refreshReplyContext(threadID: String) async {
+    func refreshReplyContext(threadID: String, endedBy stopped: @escaping @MainActor () -> Bool) async {
         var reads: [Task<Void, Never>] = []
         if let project = projectID(ofThread: threadID) {
             // The project's AGENTS.md read includes Studio's own.
@@ -102,7 +102,7 @@ extension ChatStore {
             reads.append(contextRead("agents-md") { await $0.refreshAgentsMd(project: nil) })
         }
         if let base = unlistedKnowledgeBase(ofThread: threadID) { reads.append(knowledgeBaseRead(base)) }
-        await ContextWait.wait(for: reads, upTo: Self.contextWait)
+        await ContextWait.wait(for: reads, upTo: Self.contextWait, endedBy: stopped)
     }
 
     /// Reads what a project chat gets from its project, unless a read is
@@ -164,26 +164,36 @@ extension ChatStore {
     }
 }
 
-/// Waits for reads, or for a time limit, whichever comes first, without
-/// cancelling the reads.
+/// Waits for reads, for a time limit, or until `stopped` says so, whichever
+/// comes first, without cancelling the reads.
 private final class ContextWait: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<Void, Never>?
 
-    static func wait(for reads: [Task<Void, Never>], upTo limit: Duration) async {
+    static func wait(
+        for reads: [Task<Void, Never>], upTo limit: Duration, endedBy stopped: @escaping @MainActor () -> Bool
+    ) async {
         guard !reads.isEmpty else { return }
         let gate = ContextWait()
+        var watchers: [Task<Void, Never>] = []
         await withCheckedContinuation { continuation in
             gate.lock.withLock { gate.continuation = continuation }
-            Task {
+            watchers.append(Task {
                 for read in reads { await read.value }
                 gate.open()
-            }
-            Task {
+            })
+            watchers.append(Task {
                 try? await Task.sleep(for: limit)
                 gate.open()
-            }
+            })
+            watchers.append(Task { @MainActor in
+                while !Task.isCancelled, !stopped() {
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+                gate.open()
+            })
         }
+        watchers.forEach { $0.cancel() }
     }
 
     private func open() {

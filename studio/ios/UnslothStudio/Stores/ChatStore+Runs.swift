@@ -50,7 +50,8 @@ struct ReplyRequest {
     var thread: ChatThread
     var unsavedUserMessage: ChatMessage?
     var userMessageID: String
-    /// For a new turn, built by `produceReply` just before it goes out.
+    /// For a new turn, built when it is sent and again by `produceReply`
+    /// just before it goes out.
     var payload: [String: Any]
     var carriesImages: Bool
     var firstQuestion: String?
@@ -261,7 +262,9 @@ extension ChatStore {
     func produceReply(_ reply: ReplyFollower, request: ReplyRequest) async {
         var request = request
         let thread = request.thread
-        let context = Task { await refreshReplyContext(threadID: thread.id) }
+        // Stop ends the wait for the reads.
+        let stopped: @MainActor () -> Bool = { [weak reply] in reply?.stopRequested ?? true }
+        let context = Task { await refreshReplyContext(threadID: thread.id, endedBy: stopped) }
         // History writes are ordered: thread, then the user turn, then the reply.
         // The thread is created again on a later turn if an earlier
         // attempt did not reach the server; the server treats it as an update.
@@ -277,7 +280,12 @@ extension ChatStore {
         await context.value
         guard owns(reply) else { return }
         guard !reply.stopRequested else { return finishUnsent(reply, error: nil) }
-        request.payload = completionPayload(history: reply.history, cancelID: reply.runID, threadID: thread.id)
+        // The request is built again from what was read, unless another
+        // model was selected meanwhile (opening another chat does that): the
+        // reply then goes to the model it was sent to, as built at the tap.
+        if modelRecord?.id == reply.modelID {
+            request.payload = completionPayload(history: reply.history, cancelID: reply.runID, threadID: thread.id)
+        }
 
         if !request.carriesImages {
             switch await admit(reply, request: request) {

@@ -482,7 +482,7 @@ private struct TranscriptView: View {
     /// was at the top where it is.
     private func earlierMessagesButton(_ proxy: ScrollViewProxy) -> some View {
         Button {
-            let anchor = chat.messages.suffix(shownCount).first?.id
+            let anchor = chat.messages.suffix(shownCount).first { !$0.isHiddenRoleplayTurn }?.id
             isFollowing = false
             shownCount += Self.pageSize
             guard let anchor else { return }

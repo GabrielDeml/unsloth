@@ -905,8 +905,9 @@ final class ChatStore {
             thread: thread,
             unsavedUserMessage: unsavedUserMessage,
             userMessageID: history.last?.id ?? "",
-            // Built once what the server adds to the reply is read again (see produceReply).
-            payload: [:],
+            // Built again once what the server adds to the reply has been
+            // read (see produceReply).
+            payload: completionPayload(history: history, cancelID: runID, threadID: thread.id),
             // Photos in this turn go out on the live stream, as in the web app.
             carriesImages: !(history.last?.imageSources.isEmpty ?? true),
             firstQuestion: history.first { $0.role == .user }?.text

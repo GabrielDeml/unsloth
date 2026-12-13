@@ -65,6 +65,10 @@ extension ChatStore {
             guard pins.session == session else { return }
             threads.removeAll { $0.id == forked.id }
             threads.insert(forked, at: 0)
+            // The copy keeps the original's characters until the list of
+            // character chats is read again.
+            if characterChatIDs.contains(thread.id) { characterChatIDs.insert(forked.id) }
+            if castlessChatIDs.contains(thread.id) { castlessChatIDs.insert(forked.id) }
             Haptics.success()
             // A reply started meanwhile keeps the screen; the copy waits in the list.
             if !isGenerating { open(forked) }
