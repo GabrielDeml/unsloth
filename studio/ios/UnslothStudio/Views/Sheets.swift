@@ -122,6 +122,7 @@ struct ModelPickerSheet: View {
             }
             .refreshable { await refresh() }
             .task { await refresh() }
+            .modelSwapConfirmation { failure = $0 }
             .confirmationDialog(
                 "Choose a quantization",
                 isPresented: variantPresented,
@@ -178,6 +179,9 @@ struct ModelPickerSheet: View {
                         Text(loadedSubtitle(status))
                             .font(.caption)
                             .foregroundStyle(Theme.mutedForeground)
+                        if chat.cloudModel == nil, let usage = chat.openChatContextUsage {
+                            ContextUsageLabel(used: usage.used, window: usage.window)
+                        }
                     }
                     if !dynamicTypeSize.isAccessibilitySize { Spacer() }
                     if chat.cloudModel != nil {
@@ -389,6 +393,8 @@ struct SettingsSheet: View {
                     .labelsHidden()
                 }
 
+                ThisChatSettingsSection()
+
                 Section {
                     TextField(
                         "You are a helpful assistant.",
@@ -399,7 +405,7 @@ struct SettingsSheet: View {
                 } header: {
                     Text("System prompt")
                 } footer: {
-                    Text("Sent at the start of every chat from this device.")
+                    Text("For new chats from this device, and chats that don't have their own.")
                 }
 
                 Section {
@@ -436,6 +442,8 @@ struct SettingsSheet: View {
                 } header: {
                     Text("Response length")
                 }
+
+                AdvancedSamplingSection()
 
                 Section {
                     Toggle("Notify when a reply finishes", isOn: notifyBinding)

@@ -20,6 +20,10 @@ struct ChatThread: Identifiable, Equatable {
     /// Snoozed in the web app: hidden until this time, or until a run ends.
     var sleepUntil: Date?
     var sleepsUntilRunEnds = false
+    /// The quantization the chat's model was last used with, for GGUF models.
+    var modelGgufVariant: String?
+    /// The chat's own system prompt, sampling values and thinking settings.
+    var settings: ThreadSettings?
 
     static let untitled = "New Chat"
 
@@ -46,6 +50,8 @@ struct ChatThread: Identifiable, Equatable {
         let rawTitle = json["title"].string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         title = rawTitle.isEmpty ? ChatThread.untitled : rawTitle
         modelID = json["modelId"].string ?? ""
+        modelGgufVariant = json["modelGgufVariant"].string
+        settings = ThreadSettings(json: json["settings"])
         archived = json["archived"].bool ?? false
         createdAt = Date(milliseconds: json["createdAt"].double) ?? Date()
         // Ordered by last activity like the web list: a rename or move
@@ -67,7 +73,7 @@ struct ChatThread: Identifiable, Equatable {
 
     /// Body for `POST /api/chat/threads` (upsert).
     var creationPayload: [String: Any] {
-        [
+        var payload: [String: Any] = [
             "id": id,
             "title": title,
             "modelType": "base",
@@ -76,6 +82,9 @@ struct ChatThread: Identifiable, Equatable {
             "createdAt": createdAt.milliseconds,
             "updatedAt": updatedAt.milliseconds,
         ]
+        if let modelGgufVariant { payload["modelGgufVariant"] = modelGgufVariant }
+        if let settings, !settings.isEmpty { payload["settings"] = settings.values.mapValues(\.any) }
+        return payload
     }
 }
 
@@ -162,6 +171,13 @@ struct ChatMessage: Identifiable, Equatable {
     var finishedAt: Date?
     /// Source parts saved with the reply (see `sources`).
     var storedSources: [SourceLink] = []
+    /// How full the model's context was after this reply.
+    var contextUsage: ContextUsage?
+    /// Older turns the server left out of the model's context for this reply
+    /// (`metadata.contextTruncation`), and where in the reply that happened
+    /// (`metadata.compactionMarkers`), kept as the web app stores them.
+    var contextTruncation: JSONValue?
+    var compactionMarkers: JSONValue?
 
     // Transient, never persisted.
     var isStreaming = false
@@ -288,6 +304,9 @@ struct ChatMessage: Identifiable, Equatable {
         unsettledRunID = Self.unsettledRun(in: metadata)
         modelStamp = ModelStamp(metadata: metadata)
         finishedAt = Self.finishedAt(in: metadata)
+        contextUsage = ContextUsage(json: metadata["contextUsage"])
+        if metadata["contextTruncation"].object != nil { contextTruncation = metadata["contextTruncation"] }
+        if !metadata["compactionMarkers"].array.isEmpty { compactionMarkers = metadata["compactionMarkers"] }
         let timings = metadata["serverTimings"]
         if !timings.isNull {
             serverTimings = timings
@@ -409,6 +428,9 @@ struct ChatMessage: Identifiable, Equatable {
         var metadata: [String: Any] = ["client": "ios"]
         if let serverTimings { metadata["serverTimings"] = serverTimings.any }
         if role == .assistant, let modelStamp { metadata["modelStamp"] = modelStamp.payload }
+        if let contextUsage { metadata["contextUsage"] = contextUsage.storagePayload }
+        if let contextTruncation { metadata["contextTruncation"] = contextTruncation.any }
+        if let compactionMarkers { metadata["compactionMarkers"] = compactionMarkers.any }
         if let stats {
             // The web app's keys: a stopped or truncated reply is `incomplete`,
             // and thinking time is in seconds, one entry per reasoning block.
@@ -506,6 +528,13 @@ struct InferenceStatus: Equatable {
     var loading: [String]
     var loaded: [String]
     var isVision: Bool
+    var isGGUF: Bool
+    var isMLX: Bool
+    var isNPU: Bool
+    /// "auto" unless a managed engine (vLLM, SGLang and so on) serves the model.
+    var engine: String
+    /// The loaded model's recommended sampling values (`top_p`, `top_k`, ...).
+    var recommendedSampling: JSONValue
     var contextLength: Int?
     var supportsReasoning: Bool
     var reasoningStyle: String
@@ -523,6 +552,11 @@ struct InferenceStatus: Equatable {
         loading = json["loading"].stringArray
         loaded = json["loaded"].stringArray
         isVision = json["is_vision"].bool ?? false
+        isGGUF = json["is_gguf"].bool ?? false
+        isMLX = json["is_mlx"].bool ?? false
+        isNPU = json["is_npu"].bool ?? false
+        engine = json["engine"].string ?? "auto"
+        recommendedSampling = json["inference"]
         contextLength = json["context_length"].int
         supportsReasoning = json["supports_reasoning"].bool ?? false
         reasoningStyle = json["reasoning_style"].string ?? "enable_thinking"

@@ -18,6 +18,7 @@ extension ChatStore {
         guard let json = try? await api.send("GET", "/api/chat/settings", timeout: 20),
               pins.session == session else { return }
         autoTitle = json["settings"]["autoTitle"].bool ?? false
+        accountChatDefaults = AccountChatDefaults(json: json["settings"])
     }
 
     // MARK: Fork

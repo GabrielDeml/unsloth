@@ -208,13 +208,14 @@ struct ComposerView: View {
     @ViewBuilder
     private var reasoningControls: some View {
         if let controls = chat.reasoningControls {
-            let settings = chat.settings
+            // Saved with the open chat, or for new chats when none is open.
+            let thinking = chat.thinkingEnabled
             if controls.showsToggle {
-                ToggleChip(title: "Think", systemImage: "lightbulb", isOn: settings.reasoningEnabled) {
-                    settings.reasoningEnabled.toggle()
+                ToggleChip(title: "Think", systemImage: "lightbulb", isOn: thinking) {
+                    chat.setThinking(!thinking)
                 }
             }
-            if !controls.levels.isEmpty, settings.reasoningEnabled || controls.alwaysOn {
+            if !controls.levels.isEmpty, thinking || controls.alwaysOn {
                 Menu {
                     Picker("Effort", selection: effortBinding(controls)) {
                         ForEach(controls.levels, id: \.self) { level in
@@ -241,7 +242,7 @@ struct ComposerView: View {
     private func effortBinding(_ controls: ReasoningControls) -> Binding<String> {
         Binding(
             get: {
-                if let chosen = chat.settings.reasoningEffort, controls.levels.contains(chosen) {
+                if let chosen = chat.chosenReasoningEffort, controls.levels.contains(chosen) {
                     return chosen
                 }
                 if let preferred = controls.defaultLevel, controls.levels.contains(preferred) {
@@ -249,7 +250,7 @@ struct ComposerView: View {
                 }
                 return controls.levels.first ?? ""
             },
-            set: { chat.settings.reasoningEffort = $0 }
+            set: { chat.setReasoningEffort($0) }
         )
     }
 

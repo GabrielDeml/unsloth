@@ -90,6 +90,8 @@ struct ChatScreen: View {
         .sheet(isPresented: $showModels) {
             ModelPickerSheet()
         }
+        // The model list asks for itself while it is open.
+        .modelSwapConfirmation(isEnabled: !showModels)
         .sheet(isPresented: $showSettings) {
             SettingsSheet()
         }
@@ -158,6 +160,7 @@ struct ChatScreen: View {
     private var mainColumn: some View {
         VStack(spacing: 0) {
             topBar
+            ChatModelHintBar(onChooseModel: { showModels = true })
             ZStack(alignment: .top) {
                 TranscriptView(
                     draft: $draft,
@@ -222,6 +225,10 @@ struct ChatScreen: View {
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
                         .truncationMode(.middle)
+                    if chat.loadProgress == nil, let usage = chat.openChatContextUsage,
+                       ContextUsageRing.shows(used: usage.used, window: usage.window) {
+                        ContextUsageRing(used: usage.used, window: usage.window)
+                    }
                     Image(systemName: "chevron.down")
                         .font(.caption2.weight(.bold))
                         .foregroundStyle(Theme.mutedForeground)
@@ -357,7 +364,11 @@ private struct TranscriptView: View {
                         if chat.messages.count > shownCount {
                             earlierMessagesButton(proxy)
                         }
+                        let compactionNotices = chat.compactionNotices
                         ForEach(chat.messages.suffix(shownCount)) { message in
+                            if let truncation = compactionNotices[message.id] {
+                                CompactionDivider(truncation: truncation)
+                            }
                             MessageRow(
                                 message: message,
                                 isLast: message.id == chat.messages.last?.id,

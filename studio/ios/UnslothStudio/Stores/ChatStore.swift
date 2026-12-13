@@ -72,6 +72,14 @@ final class ChatStore {
 
     let settings = ChatSettings()
     let tools = ChatTools()
+    /// The chat defaults saved with the account, used where neither the
+    /// chat nor this device sets a value.
+    var accountChatDefaults = AccountChatDefaults()
+    @ObservationIgnored let settingsWrites = ChatSettingsWrites()
+    /// The open chat was last used with a model on the server that is not loaded.
+    var modelHint: ChatModelHint?
+    /// A model change the server refused while replies were running.
+    var swapConfirmation: ModelSwapConfirmation?
 
     // MARK: Private
 
@@ -210,6 +218,10 @@ final class ChatStore {
         unsyncedThreadIDs = []
         resetPins()
         autoTitle = false
+        accountChatDefaults = AccountChatDefaults()
+        settingsWrites.reset()
+        modelHint = nil
+        swapConfirmation = nil
         drafts.clear()
         search.reset()
         resetTools()
@@ -232,6 +244,7 @@ final class ChatStore {
            !unsyncedThreadIDs.contains(currentThreadID) {
             await reloadMessages(for: currentThreadID, showSpinner: false)
         }
+        if let currentThreadID { await refreshSettings(ofThread: currentThreadID) }
     }
 
     // MARK: Threads
@@ -253,7 +266,7 @@ final class ChatStore {
             // in the list yet; dropping it would orphan the open conversation.
             unsyncedThreadIDs.subtract(listed.map(\.id))
             let localOnly = threads.filter { unsyncedThreadIDs.contains($0.id) }
-            threads = (localOnly + listed).sorted { $0.updatedAt > $1.updatedAt }
+            threads = (localOnly + withKnownSettings(listed)).sorted { $0.updatedAt > $1.updatedAt }
             // A chat whose notification was tapped before the list had loaded.
             if let id = pendingOpenThreadID {
                 pendingOpenThreadID = nil
@@ -277,6 +290,7 @@ final class ChatStore {
         clearVersions()
         isLoadingMessages = false
         messagesLoadFailed = false
+        modelHint = nil
     }
 
     func open(_ thread: ChatThread) {
@@ -291,7 +305,9 @@ final class ChatStore {
         messages = []
         clearVersions()
         messagesLoadFailed = false
+        restoreModel(for: thread)
         messageLoadTask = Task { await reloadMessages(for: thread.id, showSpinner: true) }
+        Task { await refreshSettings(ofThread: thread.id) }
     }
 
     /// Fetches the open chat's history again after a failed load.
@@ -465,10 +481,14 @@ final class ChatStore {
         }
     }
 
-    /// Returns an error message when the model did not load.
+    /// Returns an error message when the model did not load. The server
+    /// refuses while other chats are writing replies on the current model;
+    /// that is offered as a confirmation, and `stoppingReplies` retries
+    /// with those replies stopped.
     @discardableResult
-    func load(_ model: LocalModel, variant: String? = nil) async -> String? {
+    func load(_ model: LocalModel, variant: String? = nil, stoppingReplies: Bool = false) async -> String? {
         guard loadProgress == nil else { return nil }
+        let threadID = currentThreadID
         stop()
         loadProgress = ModelLoadProgress(loadID: model.loadID, displayName: model.displayName)
         startLoadPolling()
@@ -478,15 +498,18 @@ final class ChatStore {
         }
 
         var failure: String?
-        var body: [String: Any] = ["model_path": model.loadID]
+        // The model's saved launch settings (context length, placement and
+        // so on) apply, as when it is loaded from the web app.
+        var body: [String: Any] = ["model_path": model.loadID, "use_saved_settings": true]
         if let variant { body["gguf_variant"] = variant }
+        if stoppingReplies { body["force_cancel_active"] = true }
         do {
             // Loads can take minutes for large models on a cold disk.
             let json = try await api.send("POST", "/api/inference/load", body: body, timeout: 1800)
             // The server pads long loads and reports late failures inside a 200.
             let deferred = json["_deferred_error"]
             if !deferred.isNull {
-                let detail = deferred["detail"].string ?? "The model failed to load."
+                let detail = deferred["detail"].string ?? deferred["detail"]["message"].string ?? "The model failed to load."
                 throw APIError.server(status: deferred["status_code"].int ?? 500, message: detail)
             }
             // A model loaded on the server replaces a cloud selection.
@@ -494,22 +517,33 @@ final class ChatStore {
             Haptics.success()
         } catch {
             Haptics.warning()
-            failure = report(error)
+            if !stoppingReplies, let running = Self.repliesBlockingSwap(error) {
+                swapConfirmation = ModelSwapConfirmation(action: .load(model, variant: variant), running: running)
+            } else {
+                failure = report(error)
+            }
         }
         await refreshStatus()
+        if failure == nil, let threadID, status?.isServing(model) == true { rememberModel(inThread: threadID) }
         return failure
     }
 
     /// Returns an error message when the model could not be unloaded.
     @discardableResult
-    func unloadActiveModel() async -> String? {
+    func unloadActiveModel(stoppingReplies: Bool = false) async -> String? {
         guard let status, let path = status.modelIdentifier ?? status.activeModel else { return nil }
         if cloudModel == nil { stop() }
         var failure: String?
+        var body: [String: Any] = ["model_path": path]
+        if stoppingReplies { body["force_cancel_active"] = true }
         do {
-            try await api.send("POST", "/api/inference/unload", body: ["model_path": path], timeout: 120)
+            try await api.send("POST", "/api/inference/unload", body: body, timeout: 120)
         } catch {
-            failure = report(error)
+            if !stoppingReplies, let running = Self.repliesBlockingSwap(error) {
+                swapConfirmation = ModelSwapConfirmation(action: .unload, running: running)
+            } else {
+                failure = report(error)
+            }
         }
         await refreshStatus()
         return failure
@@ -573,6 +607,14 @@ final class ChatStore {
     /// Chats with a cloud model from now on. The model loaded on the server
     /// stays loaded; it is simply not the one answering.
     func select(_ modelID: String, in connection: ProviderConnection) {
+        stop()
+        adoptCloudModel(modelID, in: connection)
+        Haptics.success()
+        if let currentThreadID { rememberModel(inThread: currentThreadID) }
+    }
+
+    /// Makes a connection's model the one that answers.
+    func adoptCloudModel(_ modelID: String, in connection: ProviderConnection) {
         let traits = providerTraits[connection.providerType] ?? ProviderTraits()
         let model = CloudModel(
             providerID: connection.id,
@@ -582,9 +624,7 @@ final class ChatStore {
             supportsVision: traits.supportsVision,
             supportsStudioTools: traits.supportsStudioTools
         )
-        stop()
         selectCloudModel(model)
-        Haptics.success()
         Task { await loadReasoningOptions(for: model) }
     }
 
@@ -593,9 +633,10 @@ final class ChatStore {
         guard cloudModel != nil else { return }
         stop()
         selectCloudModel(nil)
+        if let currentThreadID { rememberModel(inThread: currentThreadID) }
     }
 
-    private func selectCloudModel(_ model: CloudModel?) {
+    func selectCloudModel(_ model: CloudModel?) {
         cloudModel = model
         CloudModel.persist(model)
     }
@@ -646,7 +687,10 @@ final class ChatStore {
         if let existing {
             thread = existing
         } else {
-            var created = ChatThread(modelID: cloudModel?.id ?? status?.activeModel ?? "")
+            var created = ChatThread(modelID: modelRecord?.id ?? "")
+            created.modelGgufVariant = modelRecord?.variant
+            // Like the web app, a new chat keeps what it started with.
+            created.settings = newChatSnapshot()
             created.title = Self.provisionalTitle(from: trimmed)
             threads.insert(created, at: 0)
             currentThreadID = created.id
@@ -759,6 +803,8 @@ final class ChatStore {
     }
 
     private func startGeneration(thread: ChatThread, unsavedUserMessage: ChatMessage?) {
+        // The chat reopens with the model that answered last, on every device.
+        rememberModel(inThread: thread.id)
         let history = messages
         var assistant = ChatMessage(
             threadID: thread.id, parentID: history.last?.id, role: .assistant, parts: [],
@@ -776,6 +822,7 @@ final class ChatStore {
         let reply = ReplyFollower(
             threadID: thread.id, runID: runID, message: assistant, history: history, startedHere: true
         )
+        reply.modelID = modelRecord?.id
         let request = ReplyRequest(
             thread: thread,
             unsavedUserMessage: unsavedUserMessage,
@@ -828,9 +875,8 @@ final class ChatStore {
         var outcome = StreamOutcome()
         let started = Date()
 
-        // Tool progress arrives as Unsloth control frames, sent only on request.
-        let usesTools = payload["enable_tools"] as? Bool == true
-        let headers = usesTools ? ["X-Unsloth-Events": "1"] : [:]
+        // Tool and progress updates arrive as Unsloth control frames, sent only on request.
+        let headers = ["X-Unsloth-Events": "1"]
 
         do {
             for try await event in api.events("/v1/chat/completions", body: payload, headers: headers) {
@@ -870,6 +916,7 @@ final class ChatStore {
         finished.activity = nil
         finished.stats = stats
         finished.serverTimings = timings.isNull ? nil : timings
+        applyContextRecords(of: reply, to: &finished)
         if stats.finishReason == "cancelled" || stats.finishReason == "length" {
             finished.incompleteReason = stats.finishReason
         }
@@ -883,7 +930,8 @@ final class ChatStore {
 
     func completionPayload(history: [ChatMessage], cancelID: String, threadID: String) -> [String: Any] {
         var apiMessages: [[String: Any]] = []
-        let systemPrompt = settings.systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolved = resolvedSettings(for: threads.first { $0.id == threadID })
+        let systemPrompt = systemMessage(resolved, threadID: threadID)
         if !systemPrompt.isEmpty {
             apiMessages.append(["role": "system", "content": systemPrompt])
         }
@@ -928,8 +976,7 @@ final class ChatStore {
         payload.merge(toolRequestFields(threadID: threadID)) { _, new in new }
         // Sampling fields are omitted unless overridden, so the server applies
         // the model's own recommended defaults.
-        if let temperature = settings.temperature { payload["temperature"] = temperature }
-        if let maxTokens = settings.maxTokens { payload["max_tokens"] = maxTokens }
+        applyRunSettings(resolved, to: &payload)
 
         if let cloudModel {
             payload.merge(cloudModel.routingFields) { _, new in new }
@@ -939,9 +986,9 @@ final class ChatStore {
                 payload["run_tools_locally"] = true
             }
             if let reasoning = cloudModel.reasoning {
-                let enabled = settings.reasoningEnabled || !reasoning.canTurnOff
+                let enabled = resolved.reasoningEnabled || !reasoning.canTurnOff
                 if enabled {
-                    let chosen = settings.reasoningEffort.flatMap { reasoning.levels.contains($0) ? $0 : nil }
+                    let chosen = resolved.reasoningEffort.flatMap { reasoning.levels.contains($0) ? $0 : nil }
                     let fallback = reasoning.defaultEffort.flatMap { reasoning.levels.contains($0) ? $0 : nil }
                     if let effort = chosen ?? fallback { payload["reasoning_effort"] = effort }
                 } else {
@@ -953,8 +1000,8 @@ final class ChatStore {
 
         payload["cancel_id"] = cancelID
         if let status, status.supportsReasoning {
-            let enabled = settings.reasoningEnabled || status.reasoningAlwaysOn
-            let effort = settings.reasoningEffort.flatMap { status.reasoningEffortLevels.contains($0) ? $0 : nil }
+            let enabled = resolved.reasoningEnabled || status.reasoningAlwaysOn
+            let effort = resolved.reasoningEffort.flatMap { status.reasoningEffortLevels.contains($0) ? $0 : nil }
             switch status.reasoningStyle {
             case "enable_thinking_effort":
                 payload["enable_thinking"] = enabled
@@ -1171,6 +1218,13 @@ struct StreamAccumulator {
     var timings: JSONValue { timingSelection.resolved }
     /// Latest server status line, cleared once text flows again.
     private(set) var activity: String?
+    /// The status line reports waiting or prompt progress, which the first
+    /// token ends; a tool's status stays until the tool is done.
+    private var activityIsProgress = false
+    /// Older turns the server left out of the model's context, merged over
+    /// the reply, and where in the reply each cut happened.
+    private(set) var truncation: JSONValue?
+    private(set) var compactionMarkers: [JSONValue] = []
 
     private var reasoningStarted: Date?
     private var reasoningEnded: Date?
@@ -1191,6 +1245,19 @@ struct StreamAccumulator {
             consumeControlFrame(type, chunk, at: now)
             return
         }
+        // The same frames can also ride inside an ordinary chunk.
+        if chunk["_admissionStatus"].object != nil {
+            consumeControlFrame("admission_status", chunk["_admissionStatus"], at: now)
+            return
+        }
+        if chunk["_generationProgress"].object != nil {
+            consumeControlFrame("generation_progress", chunk["_generationProgress"], at: now)
+            return
+        }
+        if chunk["context_truncated"].object != nil {
+            consumeControlFrame("context_truncated", chunk["context_truncated"], at: now)
+            return
+        }
         if !chunk["usage"].isNull { usage = chunk["usage"] }
         timingSelection.consume(chunk)
 
@@ -1199,6 +1266,7 @@ struct StreamAccumulator {
             if let piece = delta["reasoning_content"].string ?? delta["reasoning"].string, !piece.isEmpty {
                 if reasoningStarted == nil { reasoningStarted = now }
                 reasoning += piece
+                clearProgress()
             }
             if let piece = delta["content"].string, !piece.isEmpty {
                 if case .content(let existing)? = segments.last {
@@ -1207,6 +1275,7 @@ struct StreamAccumulator {
                     segments.append(.content(piece))
                 }
                 activity = nil
+                activityIsProgress = false
             }
             if let reason = choice["finish_reason"].string { finishReason = reason }
         }
@@ -1223,17 +1292,61 @@ struct StreamAccumulator {
         if sawAnswer, reasoningStarted != nil, reasoningEnded == nil { reasoningEnded = now }
     }
 
-    static let waitingActivity = "Waiting for the server to free up…"
+    private mutating func showProgress(_ text: String) {
+        activity = text
+        activityIsProgress = true
+    }
+
+    private mutating func clearProgress() {
+        guard activityIsProgress else { return }
+        activity = nil
+        activityIsProgress = false
+    }
 
     private mutating func consumeControlFrame(_ type: String, _ frame: JSONValue, at now: Date) {
         switch type {
         case "admission_status":
             // The server is busy with other replies and has queued this one.
             if frame["state"].string == "waiting" {
-                activity = Self.waitingActivity
-            } else if activity == Self.waitingActivity {
-                activity = nil
+                showProgress(frame["reason"].string == "context_capacity"
+                    ? "Waiting for room on the server…"
+                    : "Waiting for a free slot on the server…")
+            } else {
+                clearProgress()
             }
+        case "generation_progress":
+            switch frame["phase"].string {
+            case "prefill":
+                let cached = frame["cached"].int ?? 0
+                guard let processed = frame["processed"].int, let total = frame["total"].int,
+                      total > cached else { break }
+                let percent = min(99, max(0, (processed - cached) * 100 / (total - cached)))
+                showProgress("Reading the conversation… \(percent)%")
+            case "compacting":
+                showProgress("Condensing older messages…")
+            case "decode", "compaction_failed":
+                clearProgress()
+            default:
+                break
+            }
+        case "context_truncated":
+            var report = frame
+            if case .object(var object) = frame {
+                object.removeValue(forKey: "type")
+                report = .object(object)
+            }
+            clearProgress()
+            if ContextTruncation.wasShortened(report) {
+                let last = compactionMarkers.last?["truncation"]
+                if last == nil || report["checkpoint_started"].bool == true
+                    || ContextTruncation.boundary(report) > ContextTruncation.boundary(last ?? .null) {
+                    compactionMarkers.append(.object([
+                        "afterToolCallId": lastToolCallID.map(JSONValue.string) ?? .null,
+                        "truncation": report,
+                    ]))
+                }
+            }
+            truncation = truncation.map { ContextTruncation.merge($0, report) } ?? report
         case "tool_approved":
             // Allowed on this or another device; the call now runs.
             let approvalID = frame["approval_id"].string
@@ -1248,13 +1361,17 @@ struct StreamAccumulator {
         case "tool_status":
             let text = frame["content"].string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             activity = text.isEmpty ? nil : text
+            activityIsProgress = false
         case "tool_start":
             let serverID = frame["tool_call_id"].string ?? ""
             // Time spent in tools is not thinking time.
             if reasoningStarted != nil, reasoningEnded == nil { reasoningEnded = now }
             let approvalID = frame["awaiting_confirmation"].bool == true ? frame["approval_id"].string : nil
             let arguments = Self.argumentsText(frame)
-            if approvalID != nil { activity = nil }
+            if approvalID != nil {
+                activity = nil
+                activityIsProgress = false
+            }
             if let index = openTools[serverID], case .tool(var call) = segments[index] {
                 // A repeated start for a running call (once its arguments are
                 // complete, or once it waits for approval) updates it.
@@ -1324,9 +1441,15 @@ struct StreamAccumulator {
             Self.merge(frame, into: &call)
             segments[index] = .tool(call)
             activity = nil
+            activityIsProgress = false
         default:
             break
         }
+    }
+
+    private var lastToolCallID: String? {
+        for case .tool(let call) in segments.reversed() { return call.id }
+        return nil
     }
 
     var reasoningDuration: Double? {
@@ -1396,6 +1519,8 @@ final class ChatSettings {
         static let maxTokens = "chat.maxTokens"
         static let reasoningEnabled = "chat.reasoningEnabled"
         static let reasoningEffort = "chat.reasoningEffort"
+        static let sampling = "chat.sampling"
+        static let seed = "chat.seed"
         static let webSearchEnabled = "chat.webSearchEnabled"
         static let appearance = "app.appearance"
     }
@@ -1406,7 +1531,13 @@ final class ChatSettings {
     /// `nil` uses the loaded model's recommended value.
     var temperature: Double? { didSet { defaults.set(temperature, forKey: Keys.temperature) } }
     var maxTokens: Int? { didSet { defaults.set(maxTokens, forKey: Keys.maxTokens) } }
-    var reasoningEnabled: Bool { didSet { defaults.set(reasoningEnabled, forKey: Keys.reasoningEnabled) } }
+    /// Sampling values beyond temperature, by their web names; absent ones
+    /// use the model's recommendation.
+    var advancedSampling: [String: Double] { didSet { defaults.set(advancedSampling, forKey: Keys.sampling) } }
+    /// A fixed seed makes replies repeatable; `nil` draws a fresh one.
+    var seed: Int? { didSet { defaults.set(seed, forKey: Keys.seed) } }
+    /// `nil` until thinking is switched on or off on this device.
+    var reasoningEnabled: Bool? { didSet { defaults.set(reasoningEnabled, forKey: Keys.reasoningEnabled) } }
     var reasoningEffort: String? { didSet { defaults.set(reasoningEffort, forKey: Keys.reasoningEffort) } }
     var webSearchEnabled: Bool { didSet { defaults.set(webSearchEnabled, forKey: Keys.webSearchEnabled) } }
     var appearance: Appearance {
@@ -1420,9 +1551,17 @@ final class ChatSettings {
         systemPrompt = defaults.string(forKey: Keys.systemPrompt) ?? ""
         temperature = defaults.object(forKey: Keys.temperature) as? Double
         maxTokens = defaults.object(forKey: Keys.maxTokens) as? Int
-        reasoningEnabled = defaults.object(forKey: Keys.reasoningEnabled) as? Bool ?? true
+        advancedSampling = defaults.dictionary(forKey: Keys.sampling) as? [String: Double] ?? [:]
+        seed = defaults.object(forKey: Keys.seed) as? Int
+        reasoningEnabled = defaults.object(forKey: Keys.reasoningEnabled) as? Bool
         reasoningEffort = defaults.string(forKey: Keys.reasoningEffort)
         webSearchEnabled = defaults.bool(forKey: Keys.webSearchEnabled)
         appearance = defaults.string(forKey: Keys.appearance).flatMap(Appearance.init(rawValue:)) ?? .system
+    }
+
+    /// This device's choice for one sampling value, if it made one.
+    func sampling(_ key: SamplingKey) -> Double? {
+        let value = key == .temperature ? temperature : advancedSampling[key.rawValue]
+        return value.flatMap { key.bounds.contains($0) ? $0 : nil }
     }
 }

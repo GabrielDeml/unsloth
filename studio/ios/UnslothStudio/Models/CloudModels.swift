@@ -17,6 +17,12 @@ struct ProviderConnection: Identifiable, Equatable {
     var authStatus: String
     /// Model IDs switched on for this connection.
     var models: [String]
+    /// The connection's "Auto-compact" settings: a token count, a percent
+    /// of the window (overall or per model), and how older turns go.
+    var autoCompactTokens: Int?
+    var autoCompactPercent: Int?
+    var autoCompactPercentByModel: [String: Int] = [:]
+    var compactionMode: String?
 
     init?(json: JSONValue) {
         guard let id = json["id"].string, let type = json["provider_type"].string else { return nil }
@@ -29,6 +35,30 @@ struct ProviderConnection: Identifiable, Equatable {
         authKind = json["auth_kind"].string ?? "api_key"
         authStatus = json["auth_status"].string ?? "disconnected"
         models = json["models"].stringArray
+        autoCompactTokens = json["auto_compact_tokens"].int
+        autoCompactPercent = json["auto_compact_percent"].int
+        for (model, percent) in json["auto_compact_percent_by_model"].object ?? [:] {
+            if let percent = percent.int { autoCompactPercentByModel[model] = percent }
+        }
+        compactionMode = json["compaction_mode"].string
+    }
+
+    /// What a request through this connection sends so a long chat is
+    /// shortened instead of failing, matching the web app. Without a known
+    /// window the server applies the percent to the window it reports.
+    func compactionFields(for model: String) -> [String: Any] {
+        var fields: [String: Any] = ["context_overflow": "truncate_oldest"]
+        let percent = (autoCompactPercentByModel[model] ?? autoCompactPercent).flatMap { (10...100).contains($0) ? $0 : nil }
+        if let percent {
+            fields["compaction_percent"] = percent
+        } else if let tokens = autoCompactTokens, tokens >= 1_000 {
+            fields["compaction_threshold"] = min(tokens, 1_200_000)
+            fields["compaction_uncapped"] = true
+        }
+        if compactionMode == "rolling" || compactionMode == "checkpoint" {
+            fields["compaction_mode"] = compactionMode
+        }
+        return fields
     }
 
     /// Self-hosted presets usually run without a key.
@@ -97,6 +127,18 @@ struct CloudModel: Identifiable, Equatable, Codable {
 
     static func threadModelID(providerID: String, modelID: String) -> String {
         "external::\(providerID)::\(encodeURIComponent(modelID))"
+    }
+
+    /// The connection and model named by a thread's model id, if it names one.
+    static func parseThreadModelID(_ id: String) -> (providerID: String, modelID: String)? {
+        let prefix = "external::"
+        guard id.hasPrefix(prefix) else { return nil }
+        let rest = id.dropFirst(prefix.count)
+        guard let separator = rest.range(of: "::") else { return nil }
+        let provider = String(rest[..<separator.lowerBound])
+        let encoded = String(rest[separator.upperBound...])
+        guard !provider.isEmpty, !encoded.isEmpty else { return nil }
+        return (provider, encoded.removingPercentEncoding ?? encoded)
     }
 
     /// Matches JavaScript's `encodeURIComponent`, which the web app uses here.

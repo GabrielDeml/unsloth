@@ -1,0 +1,293 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026-present the Unsloth AI Inc. team. All rights reserved. See /studio/LICENSE.AGPL-3.0
+
+import Foundation
+
+// A chat runs with its own settings when it has them (system prompt,
+// sampling, thinking), as in the web app. What a chat does not set comes from
+// this device's settings, then from the defaults saved with the account, then
+// from the model.
+
+/// Writes to chats' settings that the server has not confirmed yet.
+@MainActor
+final class ChatSettingsWrites {
+    /// Changes not confirmed by the server yet, by chat, so a list refresh
+    /// that lands first does not show the old values.
+    var unsaved: [String: [String: JSONValue]] = [:]
+    /// Changes waiting out a short pause, so dragging a slider or typing a
+    /// prompt sends one write instead of one per step.
+    var pending: [String: [String: JSONValue]] = [:]
+    var timers: [String: Task<Void, Never>] = [:]
+    /// Orders this device's writes: the server refuses a write older than
+    /// the last one it applied from the same writer.
+    let writer = UUID().uuidString.lowercased()
+    var sequence = 0
+    /// The instant a chat's system prompt date variables were filled in with.
+    var promptClocks: [String: Date] = [:]
+
+    func reset() {
+        timers.values.forEach { $0.cancel() }
+        timers = [:]
+        pending = [:]
+        unsaved = [:]
+        promptClocks = [:]
+    }
+}
+
+extension ChatStore {
+    // MARK: Resolving
+
+    /// What a reply in `thread` is sent with; `nil` for a chat not started yet.
+    func resolvedSettings(for thread: ChatThread?) -> ResolvedChatSettings {
+        let own = thread?.settings
+        let device = settings
+        let account = accountChatDefaults
+        var resolved = ResolvedChatSettings()
+
+        if let prompt = own?.systemPrompt {
+            resolved.systemPrompt = prompt
+            resolved.systemVariables = own?.systemVariables ?? ""
+        } else if !device.systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            resolved.systemPrompt = device.systemPrompt
+        } else if let prompt = account.systemPrompt {
+            resolved.systemPrompt = prompt
+            resolved.systemVariables = account.systemVariables ?? ""
+        }
+
+        for key in SamplingKey.allCases {
+            switch own?.sampling(key) ?? .inherit {
+            case .value(let value):
+                resolved.sampling[key] = value
+            case .useDefault:
+                break
+            case .inherit:
+                if let value = device.sampling(key) ?? account.sampling[key] { resolved.sampling[key] = value }
+            }
+        }
+        switch own?.seed ?? .inherit {
+        case .value(let seed): resolved.seed = seed
+        case .useDefault: resolved.seed = nil
+        case .inherit: resolved.seed = device.seed ?? account.seed
+        }
+        resolved.maxTokens = device.maxTokens ?? account.maxTokens
+        resolved.reasoningEnabled = own?.reasoningEnabled ?? device.reasoningEnabled ?? account.reasoningEnabled ?? true
+        resolved.reasoningEffort = own?.reasoningEffort ?? device.reasoningEffort ?? account.reasoningEffort
+        return resolved
+    }
+
+    /// The open chat's settings, or a new chat's.
+    var openChatSettings: ResolvedChatSettings { resolvedSettings(for: currentThread) }
+
+    // MARK: Request fields
+
+    /// The system message for a reply, with its variables filled in.
+    func systemMessage(_ resolved: ResolvedChatSettings, threadID: String) -> String {
+        let prompt = resolved.systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard prompt.contains("{{") else { return prompt }
+        return SystemPromptTemplate.resolve(prompt, variables: resolved.systemVariables, at: promptClock(for: threadID))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// One instant per chat for up to an hour on the same day, as in the web
+    /// app: a prompt that changes every second would defeat the server's
+    /// prompt cache.
+    private func promptClock(for threadID: String) -> Date {
+        let now = Date()
+        if let pinned = settingsWrites.promptClocks[threadID] {
+            let age = now.timeIntervalSince(pinned)
+            if age >= 0, age < 3600, Calendar.current.isDate(pinned, inSameDayAs: now) { return pinned }
+        }
+        settingsWrites.promptClocks[threadID] = now
+        return now
+    }
+
+    /// Sampling, length and context fields under the web app's names, sent
+    /// only when set so the server applies the model's recommended values
+    /// otherwise. Values beyond temperature go only to models on the
+    /// server: providers reject settings they do not take.
+    func applyRunSettings(_ resolved: ResolvedChatSettings, to payload: inout [String: Any]) {
+        if let temperature = resolved.sampling[.temperature] { payload["temperature"] = temperature }
+        if let maxTokens = resolved.maxTokens { payload["max_tokens"] = maxTokens }
+
+        if let cloudModel {
+            // A long chat is shortened by the server instead of failing.
+            if let connection = connections.first(where: { $0.id == cloudModel.providerID }) {
+                payload.merge(connection.compactionFields(for: cloudModel.modelID)) { _, new in new }
+            }
+            return
+        }
+        for key in SamplingKey.allCases where key != .temperature {
+            guard let value = resolved.sampling[key] else { continue }
+            payload[key.requestField] = key == .topK ? Int(value.rounded()) : value
+        }
+        guard let status else { return }
+        // Engines that do not read a seed would keep a stale one around.
+        if let seed = resolved.seed, status.isGGUF || status.isMLX || status.engine == "vllm" {
+            payload["seed"] = seed
+        }
+        // Older turns are dropped from the model's view rather than the reply
+        // failing with a context error, as the web app asks for these engines.
+        if status.isGGUF || status.isMLX || status.isNPU || status.engine != "auto" {
+            payload["context_overflow"] = "truncate_oldest"
+        }
+    }
+
+    // MARK: Snapshots
+
+    /// The settings a chat started here stores as its own, as the web app
+    /// stores what a new chat starts with. Recommended sampling values are
+    /// left out unless chosen, so a later model's own recommendation applies.
+    func newChatSnapshot() -> ThreadSettings {
+        snapshot(of: resolvedSettings(for: nil))
+    }
+
+    private func snapshot(of resolved: ResolvedChatSettings) -> ThreadSettings {
+        var values: [String: JSONValue] = [
+            "systemPrompt": .string(resolved.systemPrompt),
+            "reasoningEnabled": .bool(resolved.reasoningEnabled),
+        ]
+        if !resolved.systemVariables.isEmpty { values["systemVariables"] = .string(resolved.systemVariables) }
+        if let effort = resolved.reasoningEffort, SamplingKey.storableEfforts.contains(effort) {
+            values["reasoningEffort"] = .string(effort)
+        }
+        for (key, value) in resolved.sampling where key.bounds.contains(value) {
+            values[key.rawValue] = .number(key == .topK ? value.rounded() : value)
+            if let marker = key.editedMarker { values[marker] = .bool(true) }
+            if key == .minP { values["minPMode"] = .string("custom") }
+        }
+        if let seed = resolved.seed { values["seed"] = .number(Double(seed)) }
+        return ThreadSettings(values: values)
+    }
+
+    // MARK: Editing a chat's settings
+
+    /// Saves changes to a chat's own settings. They show at once and reach
+    /// the server after a short pause.
+    func updateSettings(_ changes: [String: JSONValue], ofThread threadID: String) {
+        guard !changes.isEmpty, let index = threads.firstIndex(where: { $0.id == threadID }) else { return }
+        var updated = threads[index].settings ?? ThreadSettings()
+        updated.merge(changes)
+        threads[index].settings = updated
+        settingsWrites.unsaved[threadID, default: [:]].merge(changes) { _, new in new }
+        settingsWrites.pending[threadID, default: [:]].merge(changes) { _, new in new }
+
+        settingsWrites.timers[threadID]?.cancel()
+        settingsWrites.timers[threadID] = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled else { return }
+            await self?.sendSettings(ofThread: threadID)
+        }
+    }
+
+    /// Sends a chat's pending changes with the web app's patch protocol: the
+    /// changed keys, what the chat runs with now as fallbacks for keys it
+    /// has never stored, and this device's writer id and sequence so an
+    /// older write never lands over a newer one.
+    private func sendSettings(ofThread threadID: String) async {
+        settingsWrites.timers[threadID] = nil
+        guard let changes = settingsWrites.pending.removeValue(forKey: threadID), !changes.isEmpty else { return }
+        let session = self.session
+        await waitUntilCreated(threadID)
+        guard session == self.session, !deletedThreadIDs.contains(threadID),
+              let thread = threads.first(where: { $0.id == threadID }) else { return }
+
+        let fallbacks = snapshot(of: resolvedSettings(for: thread)).values.filter { changes[$0.key] == nil }
+        settingsWrites.sequence += 1
+        var body: [String: Any] = [
+            "settingsPatch": changes.mapValues(\.any),
+            "settingsSeq": settingsWrites.sequence,
+            "settingsWriter": settingsWrites.writer,
+        ]
+        if !fallbacks.isEmpty { body["settingsDefaults"] = fallbacks.mapValues(\.any) }
+        do {
+            try await api.send("PATCH", "/api/chat/threads/\(Self.pathComponent(threadID))", body: body)
+        } catch {
+            if session == self.session { report(error, prefix: "Couldn't save this chat's settings. ") }
+        }
+        guard session == self.session, var unsaved = settingsWrites.unsaved[threadID] else { return }
+        // What this write carried is settled, unless a newer edit changed it again.
+        for (key, value) in changes where unsaved[key] == value { unsaved.removeValue(forKey: key) }
+        settingsWrites.unsaved[threadID] = unsaved.isEmpty ? nil : unsaved
+    }
+
+    /// The thread list leaves settings out, so a freshly listed chat keeps
+    /// the settings already read for it, with edits the server has not
+    /// confirmed yet on top.
+    func withKnownSettings(_ listed: [ChatThread]) -> [ChatThread] {
+        let known = Dictionary(threads.compactMap { thread in thread.settings.map { (thread.id, $0) } }) { first, _ in first }
+        guard !known.isEmpty || !settingsWrites.unsaved.isEmpty else { return listed }
+        return listed.map { thread in
+            var thread = thread
+            if thread.settings == nil { thread.settings = known[thread.id] }
+            return withUnsavedSettings(thread)
+        }
+    }
+
+    private func withUnsavedSettings(_ thread: ChatThread) -> ChatThread {
+        guard let changes = settingsWrites.unsaved[thread.id] else { return thread }
+        var thread = thread
+        var settings = thread.settings ?? ThreadSettings()
+        settings.merge(changes)
+        thread.settings = settings
+        return thread
+    }
+
+    /// Reads a chat's own settings, which only the single-chat read carries.
+    func refreshSettings(ofThread threadID: String) async {
+        guard !unsyncedThreadIDs.contains(threadID) else { return }
+        let session = self.session
+        guard let json = try? await api.send("GET", "/api/chat/threads/\(Self.pathComponent(threadID))", timeout: 20),
+              session == self.session,
+              let stored = ChatThread(json: json),
+              let index = threads.firstIndex(where: { $0.id == threadID }) else { return }
+        var thread = threads[index]
+        thread.settings = stored.settings
+        thread = withUnsavedSettings(thread)
+        if threads[index].settings != thread.settings { threads[index].settings = thread.settings }
+    }
+
+    /// A chat started a moment ago may still be on its way to the server; a
+    /// write to it waits for the creation, for up to ten seconds.
+    func waitUntilCreated(_ threadID: String) async {
+        for _ in 0..<40 where unsyncedThreadIDs.contains(threadID) {
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+    }
+
+    // MARK: Controls
+
+    var thinkingEnabled: Bool { openChatSettings.reasoningEnabled }
+
+    /// Thinking on or off for the open chat, or for new chats when none is open.
+    func setThinking(_ enabled: Bool) {
+        if let thread = currentThread {
+            updateSettings(["reasoningEnabled": .bool(enabled)], ofThread: thread.id)
+        } else {
+            settings.reasoningEnabled = enabled
+        }
+    }
+
+    var chosenReasoningEffort: String? { openChatSettings.reasoningEffort }
+
+    func setReasoningEffort(_ level: String) {
+        if let thread = currentThread, SamplingKey.storableEfforts.contains(level) {
+            updateSettings(["reasoningEffort": .string(level)], ofThread: thread.id)
+        } else {
+            settings.reasoningEffort = level
+        }
+    }
+
+    func setSystemPrompt(_ prompt: String, ofThread threadID: String) {
+        updateSettings(["systemPrompt": .string(prompt)], ofThread: threadID)
+    }
+
+    /// `nil` hands the temperature back to the model, as clearing the web
+    /// app's "edited" marker does.
+    func setTemperature(_ value: Double?, ofThread threadID: String) {
+        if let value {
+            updateSettings(["temperature": .number(value), "temperatureEdited": .bool(true)], ofThread: threadID)
+        } else {
+            updateSettings(["temperatureEdited": .bool(false)], ofThread: threadID)
+        }
+    }
+}

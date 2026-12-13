@@ -92,6 +92,8 @@ final class ReplyFollower {
     /// The final save did not reach the server; the next load of the chat
     /// picks the run up again and retries it.
     var saveFailed = false
+    /// The model the reply was sent to, which its context figures belong to.
+    var modelID: String?
 
     var assistantID: String { message.id }
 
@@ -586,6 +588,7 @@ extension ChatStore {
         stats.finishReason = run?.status == "cancelled" ? "cancelled" : accumulator.finishReason
         finished.stats = stats
         finished.serverTimings = timings.isNull ? nil : timings
+        applyContextRecords(of: reply, to: &finished)
 
         switch run?.status {
         case "cancelled":
