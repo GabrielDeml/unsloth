@@ -102,7 +102,7 @@ struct ComposerView: View {
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        if chat.canSearchWeb {
+                        if chat.showsToolsMenu {
                             ComposerToolsMenu()
                         }
                         reasoningControls

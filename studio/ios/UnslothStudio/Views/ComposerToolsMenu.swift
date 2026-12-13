@@ -28,6 +28,11 @@ struct ComposerToolsMenu: View {
                         Label("Code", systemImage: "chevron.left.forwardslash.chevron.right")
                     }
                 }
+                if chat.canFetchPages {
+                    Toggle(isOn: Binding(get: { tools.webFetchEnabled }, set: { tools.webFetchEnabled = $0 })) {
+                        Label("Fetch pages", systemImage: "arrow.down.doc")
+                    }
+                }
                 if chat.canUseMCP {
                     Toggle(isOn: Binding(get: { tools.mcpEnabled }, set: { tools.mcpEnabled = $0 })) {
                         Label("MCP servers", systemImage: "server.rack")

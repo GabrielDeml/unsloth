@@ -97,10 +97,12 @@ extension ChatStore {
     func armResearch(_ payload: inout [String: Any], cancelID: String, threadID: String) {
         guard research.handoffs[cancelID] != nil else { return }
         payload["deep_research_armed"] = true
-        guard payload["enable_tools"] as? Bool != true else { return }
+        // Already Studio's tool loop; a request with only the provider's
+        // own tools joins it, keeping them.
+        guard payload["enable_tools"] as? Bool != true || payload["permission_mode"] == nil else { return }
         let mode = permissionMode(threadID: threadID)
         payload["enable_tools"] = true
-        payload["enabled_tools"] = [String]()
+        payload["enabled_tools"] = payload["enabled_tools"] as? [String] ?? [String]()
         payload["permission_mode"] = mode.rawValue
         payload["sandbox_level"] = "high"
         payload["bypass_permissions"] = false

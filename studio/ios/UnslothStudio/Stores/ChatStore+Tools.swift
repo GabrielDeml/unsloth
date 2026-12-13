@@ -30,14 +30,18 @@ final class ChatTools {
     private enum Keys {
         static let code = "chat.codeToolsEnabled"
         static let mcp = "chat.mcpEnabled"
+        static let webFetch = "chat.webFetchEnabled"
         static let permission = "chat.toolPermissionMode"
     }
 
     private let defaults = UserDefaults.standard
 
-    /// Python, the terminal and file edits in the chat's sandbox.
+    /// Python, the terminal and file edits in the chat's sandbox, or the
+    /// provider's own code sandbox on connections that have one.
     var codeEnabled: Bool { didSet { defaults.set(codeEnabled, forKey: Keys.code) } }
     var mcpEnabled: Bool { didSet { defaults.set(mcpEnabled, forKey: Keys.mcp) } }
+    /// The provider reads web pages the model asks for (Anthropic only).
+    var webFetchEnabled: Bool { didSet { defaults.set(webFetchEnabled, forKey: Keys.webFetch) } }
     var permissionMode: ToolPermissionMode {
         didSet { defaults.set(permissionMode.rawValue, forKey: Keys.permission) }
     }
@@ -66,6 +70,7 @@ final class ChatTools {
     init() {
         codeEnabled = defaults.bool(forKey: Keys.code)
         mcpEnabled = defaults.bool(forKey: Keys.mcp)
+        webFetchEnabled = defaults.bool(forKey: Keys.webFetch)
         permissionMode = defaults.string(forKey: Keys.permission).flatMap(ToolPermissionMode.init(rawValue:)) ?? .auto
     }
 }
@@ -73,16 +78,45 @@ final class ChatTools {
 extension ChatStore {
     // MARK: What the model can use
 
-    /// Python, the terminal and file edits run on the Studio server. Cloud
-    /// providers that run code in their own sandbox (OpenAI, Anthropic,
-    /// Gemini) do not get them, as in the web app.
+    /// Whether the Code toggle can do anything with the selected model: run
+    /// the provider's own code sandbox, or Studio's python and terminal.
     var canRunCode: Bool {
-        if let cloudModel {
-            return cloudModel.supportsStudioTools
-                && !["openai", "anthropic", "gemini"].contains(cloudModel.providerType)
-        }
-        return status?.supportsTools ?? false
+        guard let cloudModel else { return status?.supportsTools ?? false }
+        let names = CodeToolNames.select(
+            codeOn: true, runsHostedCode: runsHostedCode(cloudModel), providerHostsCode: cloudModel.providerHostsCode
+        )
+        return !names.hosted.isEmpty || (!names.local.isEmpty && cloudModel.supportsStudioTools)
     }
+
+    /// The code tools the next message sends. Providers with their own
+    /// sandbox (OpenAI, Anthropic, Gemini) run code there, never on the
+    /// computer Studio is installed on, as in the web app.
+    var codeToolNames: CodeToolNames {
+        guard let cloudModel else {
+            return CodeToolNames.select(codeOn: tools.codeEnabled && canRunCode, runsHostedCode: false, providerHostsCode: false)
+        }
+        var names = CodeToolNames.select(
+            codeOn: tools.codeEnabled, runsHostedCode: runsHostedCode(cloudModel), providerHostsCode: cloudModel.providerHostsCode
+        )
+        if !cloudModel.supportsStudioTools { names.local = [] }
+        return names
+    }
+
+    /// Asked only once this session has read the connection: a model
+    /// restored from the last launch does not know whether its connection
+    /// now points at a proxy, which must not be sent the provider's tools.
+    private func runsHostedCode(_ model: CloudModel) -> Bool {
+        model.runsHostedCode && connections.contains { $0.id == model.providerID }
+    }
+
+    /// Python runs in the chat's Studio sandbox, so attached files are copied there.
+    var pythonRunsInStudio: Bool { codeToolNames.local.contains("python") }
+
+    /// The provider can read web pages for the selected model.
+    var canFetchPages: Bool { cloudModel?.fetchesPages ?? false }
+
+    /// The Tools button has something to offer.
+    var showsToolsMenu: Bool { canSearchWeb || canRunCode || canFetchPages }
 
     var canUseMCP: Bool { canSearchWeb && tools.enabledMCPServers > 0 }
 
@@ -91,6 +125,7 @@ extension ChatStore {
         (settings.webSearchEnabled && canSearchWeb ? 1 : 0)
             + (tools.codeEnabled && canRunCode ? 1 : 0)
             + (tools.mcpEnabled && canUseMCP ? 1 : 0)
+            + (tools.webFetchEnabled && canFetchPages ? 1 : 0)
             + (canSearchWeb && openChatRetrieval != .off ? 1 : 0)
     }
 
@@ -116,16 +151,21 @@ extension ChatStore {
     func toolRequestFields(threadID: String, history: [ChatMessage]) -> [String: Any] {
         let retrieval = canSearchWeb ? retrievalScope(threadID: threadID) : nil
         let codeOn = tools.codeEnabled && canRunCode
+        let code = codeToolNames
         var names: [String] = retrieval == nil ? [] : ["search_knowledge_base"]
         if settings.webSearchEnabled, canSearchWeb { names.append("web_search") }
         if canSearchWeb {
             let texts = history.filter { $0.role == .user }.map(\.text)
             names += UsableSkill.toolNames(tools.skills, codeOn: codeOn, userTexts: texts)
         }
-        if codeOn { names += ["python", "terminal", "edit_file", "view_image"] }
+        names += code.local
+        // Tools the provider runs itself ride along with Studio's.
+        let hosted = (tools.webFetchEnabled && canFetchPages ? ["web_fetch"] : []) + code.hosted
         let mcp = tools.mcpEnabled && canUseMCP
         let mode = permissionMode(threadID: threadID)
         guard !names.isEmpty || mcp else {
+            // Only the provider's tools: the request goes to the provider as is.
+            if !hosted.isEmpty { return ["enable_tools": true, "enabled_tools": hosted] }
             guard cloudModel == nil else { return ["enable_tools": false] }
             // A server started with tools forced on runs them anyway, so it
             // is still told which to offer (none) and when to ask.
@@ -141,7 +181,7 @@ extension ChatStore {
         }
         var fields: [String: Any] = [
             "enable_tools": true,
-            "enabled_tools": names,
+            "enabled_tools": names + hosted,
             "mcp_enabled": mcp,
             "permission_mode": mode.rawValue,
             "sandbox_level": "high",

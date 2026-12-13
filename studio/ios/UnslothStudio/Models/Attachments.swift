@@ -31,13 +31,64 @@ struct PendingDocument: Identifiable, Equatable {
     var name: String
     var contentType: String
     var state: State = .reading
+    /// The file itself, stored on the server for the code sandbox.
+    var original: AttachmentOriginal?
+    var originalStoredAt: Date?
 
     var kind: String { DocumentText.kind(name: name, storedText: nil) }
 
     var attachment: MessageAttachment? {
         guard case .ready(let text) = state else { return nil }
-        return MessageAttachment(id: id, name: name, contentType: contentType, text: text)
+        return MessageAttachment(id: id, name: name, contentType: contentType, text: text, original: freshOriginal)
     }
+
+    /// The server removes a stored file no message names after an hour, so
+    /// one stored long before sending is left out, like the web app's
+    /// half-hour limit, rather than named in the message and missing.
+    private var freshOriginal: AttachmentOriginal? {
+        guard let original, let originalStoredAt, Date().timeIntervalSince(originalStoredAt) < 30 * 60 else { return nil }
+        return original
+    }
+}
+
+/// A document's original file as the server stores it
+/// (`POST /api/chat/attachment-originals`), recorded on the attachment as
+/// `original` in the web app's shape, so python can open the real file.
+struct AttachmentOriginal: Equatable {
+    var sha256: String
+    var sizeBytes: Int
+
+    init(sha256: String, sizeBytes: Int) {
+        self.sha256 = sha256
+        self.sizeBytes = sizeBytes
+    }
+
+    init?(json: JSONValue) {
+        guard let sha256 = json["sha256"].string, let size = json["sizeBytes"].int else { return nil }
+        self.init(sha256: sha256, sizeBytes: size)
+    }
+
+    var payload: [String: Any] { ["sha256": sha256, "sizeBytes": sizeBytes] }
+
+    /// A hash the server can find a file by.
+    var isValid: Bool {
+        sha256.utf8.count == 64 && sha256.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+
+    /// Kept even without the code tools, as the web app keeps them.
+    static func alwaysKept(_ name: String) -> Bool {
+        ["pdf", "docx", "xlsx", "xlsm", "pptx"].contains((name as NSString).pathExtension.lowercased())
+    }
+
+    /// The server's cap on an original: larger files are not sent at all.
+    static func maxBytes(_ name: String) -> Int {
+        let ext = (name as NSString).pathExtension.lowercased()
+        return toolOnlyExtensions.contains(ext) ? 200 * 1024 * 1024 : 50 * 1024 * 1024
+    }
+
+    /// Formats only python opens, which the server gives a larger cap
+    /// (`TOOL_ONLY_EXTENSIONS` in the backend), among those the phone attaches.
+    private static let toolOnlyExtensions: Set<String> = ["docm", "dotx", "dotm", "potx", "potm", "ppsm", "odp", "epub"]
 }
 
 /// How the web app wraps a document's text, so a document attached on the
@@ -125,6 +176,22 @@ enum DocumentText {
     static func serverReads(_ name: String) -> Bool {
         serverExtensions.contains((name as NSString).pathExtension.lowercased())
     }
+
+    /// Formats only the python tool opens (`TOOL_ONLY_ATTACHMENT_EXTENSIONS`
+    /// in the web app); the model gets a note instead of their text.
+    static func isToolOnly(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        return toolOnlyExtensions.contains { lower.hasSuffix($0) }
+    }
+
+    private static let toolOnlyExtensions = """
+        .parquet .feather .arrow .orc .dta .sas7bdat .xpt .mat .npy .npz .safetensors
+        .sqlite .sqlite3 .db .gpkg .mbtiles .duckdb
+        .zip .jar .whl .apk .tar .gz .tgz .bz2 .tbz2 .tbz .xz .txz .lzma
+        .epub .mobi .fb2 .cbz .xps .oxps .docm .dotx .dotm .potx .potm .ppsm .odp .odg .vsdx
+        .stl .3mf .ply .glb .kmz .ttf .otf .ttc .woff
+        .psd .ico .icns .cur .tga .dds .pcx .ppm .pgm .pbm .pnm .qoi .jp2 .j2k .xbm .xpm .sgi .fits
+        """.split(whereSeparator: \.isWhitespace).map(String.init)
 
     /// Image formats the phone decodes and sends to vision models.
     static func isPicture(_ name: String) -> Bool {

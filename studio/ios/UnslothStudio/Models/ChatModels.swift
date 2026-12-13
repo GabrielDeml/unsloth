@@ -138,6 +138,8 @@ struct MessageAttachment: Equatable, Identifiable {
     /// The record as the server returned it. Written back unchanged, so an
     /// attachment kind the phone does not model survives an edit made here.
     var raw: JSONValue?
+    /// The document's original file on the server, for the code sandbox.
+    var original: AttachmentOriginal?
 
     var isImage: Bool { contentType.hasPrefix("image/") }
 }
@@ -309,7 +311,8 @@ struct ChatMessage: Identifiable, Equatable {
                 contentType: item["contentType"].string ?? (image != nil ? "image/jpeg" : "application/octet-stream"),
                 dataURL: image,
                 text: text.isEmpty ? nil : text,
-                raw: item
+                raw: item,
+                original: AttachmentOriginal(json: item["original"])
             )
         }
 
@@ -449,6 +452,7 @@ struct ChatMessage: Identifiable, Equatable {
                 } else {
                     item["content"] = [[String: Any]]()
                 }
+                if let original = attachment.original { item["original"] = original.payload }
                 return item
             }
         }

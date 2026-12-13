@@ -11,7 +11,7 @@ extension ChatStore {
     /// Web search or code is on for the next message and would run on the
     /// Studio server, which is when the web app warns about the pause.
     var studioToolsOn: Bool {
-        (settings.webSearchEnabled && canSearchWeb) || (tools.codeEnabled && canRunCode)
+        (settings.webSearchEnabled && canSearchWeb) || !codeToolNames.local.isEmpty
     }
 
     /// Shown above the composer while the server holds tool calls back.

@@ -664,6 +664,14 @@ final class ChatStore {
            !connections.contains(where: { $0.id == chosen.providerID && $0.models.contains(chosen.modelID) }) {
             selectCloudModel(nil)
         }
+        // A connection moved to another address or API may gain or lose the
+        // provider's own code sandbox.
+        if var chosen = cloudModel, let connection = connections.first(where: { $0.id == chosen.providerID }),
+           chosen.baseURL != connection.baseURL || chosen.apiType != connection.apiType {
+            chosen.baseURL = connection.baseURL
+            chosen.apiType = connection.apiType
+            selectCloudModel(chosen)
+        }
     }
 
     func isSelected(_ modelID: String, in connection: ProviderConnection) -> Bool {
@@ -688,7 +696,9 @@ final class ChatStore {
             providerName: connection.name,
             modelID: modelID,
             supportsVision: traits.supportsVision,
-            supportsStudioTools: traits.supportsStudioTools
+            supportsStudioTools: traits.supportsStudioTools,
+            baseURL: connection.baseURL,
+            apiType: connection.apiType
         )
         selectCloudModel(model)
         Task { await loadReasoningOptions(for: model) }
@@ -1060,6 +1070,9 @@ final class ChatStore {
             }
             if index < lastKept, let last = kept.last, history[last].role == .user { kept.removeLast() }
         }
+        // With python running in Studio, attached files are copied into the
+        // chat's sandbox and each one's text says where to find it.
+        let sandbox = pythonRunsInStudio ? SandboxAttachments(messages: kept.map { history[$0] }) : SandboxAttachments()
 
         for index in kept {
             let message = history[index]
@@ -1068,8 +1081,9 @@ final class ChatStore {
                 // Documents travel as their stored text, which already carries
                 // the file's label, joined the way the web app joins them.
                 let documents = message.attachments.compactMap { attachment -> String? in
-                    guard !attachment.isImage, let text = attachment.text, !text.isEmpty else { return nil }
-                    return text
+                    guard !attachment.isImage else { return nil }
+                    let parts = [sandbox.note(for: attachment), attachment.text].compactMap { $0 }.filter { !$0.isEmpty }
+                    return parts.isEmpty ? nil : parts.joined(separator: "\n")
                 }
                 let text = ([message.text] + documents).filter { !$0.isEmpty }.joined(separator: "\n")
                 let images = message.imageSources
@@ -1108,6 +1122,7 @@ final class ChatStore {
             payload["studio_tool_history"] = true
         }
         payload.merge(toolRequestFields(threadID: threadID, history: history)) { _, new in new }
+        if !sandbox.entries.isEmpty { payload["sandbox_attachments"] = sandbox.payload }
         armResearch(&payload, cancelID: cancelID, threadID: threadID)
         // Sampling fields are omitted unless overridden, so the server applies
         // the model's own recommended defaults.
@@ -1116,9 +1131,10 @@ final class ChatStore {
 
         if let cloudModel {
             payload.merge(cloudModel.routingFields) { _, new in new }
-            if payload["enable_tools"] as? Bool == true {
-                // Search runs on the Studio server, not as the provider's own
-                // hosted search.
+            // Search runs on the Studio server, not as the provider's own
+            // hosted search. A request with only the provider's own tools
+            // (no approval mode) is left to the provider.
+            if payload["enable_tools"] as? Bool == true, payload["permission_mode"] != nil {
                 payload["run_tools_locally"] = true
             }
             if let reasoning = cloudModel.reasoning {

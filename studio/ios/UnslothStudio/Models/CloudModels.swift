@@ -25,6 +25,10 @@ struct ProviderConnection: Identifiable, Equatable {
     var autoCompactPercent: Int?
     var autoCompactPercentByModel: [String: Int] = [:]
     var compactionMode: String?
+    /// Where the connection sends requests and which OpenAI API it speaks,
+    /// which decide whether the provider's own code sandbox is reachable.
+    var baseURL: String?
+    var apiType: String?
 
     init?(json: JSONValue) {
         guard let id = json["id"].string, let type = json["provider_type"].string else { return nil }
@@ -45,6 +49,8 @@ struct ProviderConnection: Identifiable, Equatable {
             if let percent = percent.int { autoCompactPercentByModel[model] = percent }
         }
         compactionMode = json["compaction_mode"].string
+        baseURL = json["base_url"].string
+        apiType = json["api_type"].string
     }
 
     /// What a request through this connection sends so a long chat is
@@ -128,6 +134,9 @@ struct CloudModel: Identifiable, Equatable, Codable {
     /// The most the model writes in one answer, as the provider's catalog
     /// lists it. Only OpenRouter's catalog says.
     var maxOutputTokens: Int?
+    /// The connection's base URL and API type, as `ProviderConnection` has them.
+    var baseURL: String?
+    var apiType: String?
 
     /// The identifier the web app stores on a thread for this model, so a chat
     /// started on the phone reopens there with the same model selected.
@@ -184,5 +193,97 @@ struct CloudModel: Identifiable, Equatable, Codable {
             return
         }
         UserDefaults.standard.set(data, forKey: defaultsKey)
+    }
+}
+
+// MARK: Provider-hosted tools
+
+/// Tools some providers run themselves, as the web app decides
+/// (`provider-capabilities.ts`). Their code sandbox runs on the provider's
+/// machines and is billed by them; Studio's own code tools run on the
+/// computer Studio is installed on.
+extension CloudModel {
+    /// This provider and model run code in the provider's own sandbox
+    /// (`providerSupportsBuiltinCodeExecution`).
+    var runsHostedCode: Bool {
+        let model = modelID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !model.isEmpty else { return false }
+        if providerType == "anthropic" {
+            return Self.anthropicCodeExecutionPrefixes.contains { model.hasPrefix($0) }
+        }
+        if usesOpenAIHostedResponses {
+            return Self.openAICodeExecutionPrefixes.contains { model.hasPrefix($0) }
+        }
+        if providerType == "gemini" {
+            // Image models reject text tools, and compatible proxies skip the native translator.
+            if Self.isGeminiCompatibleProxy(baseURL) || model.contains("-image") || model.contains("nano-banana") {
+                return false
+            }
+            return model.hasPrefix("gemini-")
+        }
+        return false
+    }
+
+    /// The provider ships a code sandbox at all, whatever the model
+    /// (`providerHostsCodeExecution`). Code there never falls back to
+    /// Studio's own tools.
+    var providerHostsCode: Bool {
+        ["openai", "anthropic", "gemini"].contains(providerType)
+            || (providerType == "custom" && usesOpenAIHostedResponses)
+    }
+
+    /// Anthropic reads web pages itself (`providerSupportsBuiltinWebFetch`).
+    var fetchesPages: Bool { providerType == "anthropic" }
+
+    private static let anthropicCodeExecutionPrefixes = [
+        "claude-opus-5", "claude-sonnet-5", "claude-fable-5", "claude-mythos-5",
+        "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-sonnet-4-6",
+        "claude-opus-4-5", "claude-sonnet-4-5", "claude-haiku-4-5",
+        "claude-opus-4-1", "claude-opus-4", "claude-sonnet-4",
+    ]
+
+    private static let openAICodeExecutionPrefixes = ["gpt-5.6", "gpt-5.5-pro", "gpt-5.5"]
+
+    /// OpenAI's own cloud (or Azure's) through the Responses API.
+    private var usesOpenAIHostedResponses: Bool {
+        if providerType == "openai" { return Self.isOpenAICloud(baseURL) }
+        let base = baseURL?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return providerType == "custom" && apiType == "responses" && !base.isEmpty && Self.isOpenAICloud(baseURL)
+    }
+
+    private static func host(_ url: String) -> String? {
+        guard let components = URLComponents(string: url), components.scheme != nil,
+              let host = components.host, !host.isEmpty else { return nil }
+        return host.lowercased()
+    }
+
+    /// No base URL means the provider's default, OpenAI itself.
+    private static func isOpenAICloud(_ baseURL: String?) -> Bool {
+        guard let baseURL, !baseURL.isEmpty else { return true }
+        guard let host = host(baseURL) else { return false }
+        return host == "api.openai.com" || host.hasSuffix(".openai.azure.com") || host.hasSuffix(".services.ai.azure.com")
+    }
+
+    private static func isGeminiCompatibleProxy(_ baseURL: String?) -> Bool {
+        guard let baseURL, !baseURL.isEmpty, let host = host(baseURL) else { return false }
+        return host != "generativelanguage.googleapis.com"
+    }
+}
+
+/// Which code tools the Code toggle sends (`selectCodeToolNames` in the web
+/// app). A provider with its own sandbox keeps it: a model there that cannot
+/// use it runs no code rather than falling back to the user's computer.
+struct CodeToolNames: Equatable {
+    /// Studio's tools, run on the computer Studio is installed on.
+    var local: [String] = []
+    /// The provider's own, run and billed by the provider.
+    var hosted: [String] = []
+
+    static func select(codeOn: Bool, runsHostedCode: Bool, providerHostsCode: Bool) -> CodeToolNames {
+        guard codeOn else { return CodeToolNames() }
+        if runsHostedCode { return CodeToolNames(hosted: ["code_execution"]) }
+        if providerHostsCode { return CodeToolNames() }
+        // edit_file is local only: hosted code keeps its files in the provider's sandbox.
+        return CodeToolNames(local: ["python", "terminal", "edit_file", "view_image"])
     }
 }

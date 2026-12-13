@@ -66,6 +66,7 @@ final class ComposerAttachments {
 
     func remove(documentID: String) {
         tasks.removeValue(forKey: documentID)?.cancel()
+        tasks.removeValue(forKey: Self.originalKey(documentID))?.cancel()
         documents.removeAll { $0.id == documentID }
     }
 
@@ -217,6 +218,9 @@ final class ComposerAttachments {
             case .failed:
                 outcome = ReadOutcome(state: .failed("Couldn't open"), notice: "Couldn't open \(name).")
             case .data(let body):
+                if chat.keepsOriginal(name: name, bytes: body.count - form.head.count - form.tail.count) {
+                    self?.storeOriginal(body, form: form, of: document.id, chat: chat)
+                }
                 outcome = await Self.documentText(body, form: form, name: name, type: type, plainText: plainText, chat: chat)
             }
             // A document removed or discarded meanwhile leaves no trace.
@@ -360,12 +364,20 @@ final class ComposerAttachments {
         run("transcript") { [weak self] in
             do {
                 let result = try await chat.youTubeTranscript(url: url)
-                guard let self, !Task.isCancelled else { return }
                 let name = result.fileName
-                self.documents.append(PendingDocument(
+                guard let self, !Task.isCancelled else { return }
+                let document = PendingDocument(
                     name: name, contentType: "text/plain",
                     state: .ready(DocumentText.stored(name: name, text: result.fileText))
-                ))
+                )
+                self.documents.append(document)
+                // A transcript is a text file to the code sandbox too,
+                // while python runs in Studio.
+                let file = Data(result.fileText.utf8)
+                if chat.keepsOriginal(name: name, bytes: file.count) {
+                    let form = ChatStore.FileUploadForm(fileName: name, contentType: "text/plain")
+                    self.storeOriginal(form.head + file + form.tail, form: form, of: document.id, chat: chat)
+                }
                 self.settledLinks.insert(url)
                 self.transcript = nil
             } catch {
@@ -376,6 +388,23 @@ final class ComposerAttachments {
                 let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
                 self.transcript = .failed(url: url, message: message)
             }
+        }
+    }
+
+    // MARK: Original files
+
+    private static func originalKey(_ documentID: String) -> String { documentID + "-original" }
+
+    /// Stores the file itself for the code sandbox, apart from reading its
+    /// text: the document is ready as soon as its text is, and a slow or
+    /// failed upload never holds up sending.
+    private func storeOriginal(_ body: Data, form: ChatStore.FileUploadForm, of documentID: String, chat: ChatStore) {
+        run(Self.originalKey(documentID)) { [weak self] in
+            let original = await chat.uploadOriginal(body, form: form)
+            guard let self, !Task.isCancelled, let original,
+                  let index = self.documents.firstIndex(where: { $0.id == documentID }) else { return }
+            self.documents[index].original = original
+            self.documents[index].originalStoredAt = Date()
         }
     }
 

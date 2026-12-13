@@ -66,6 +66,16 @@ Native:
   run. The run continues on the server with the app closed and is picked up
   again when you reopen the chat. The finished report and its sources are
   the reply, exactly as in the web app
+- Attached documents reach the code sandbox: the original file of a PDF or
+  Office document (and of any document while Code runs python in Studio)
+  is stored on the server, the same record the web app keeps, so with Code
+  on python can open the real spreadsheet, CSV or PDF, not just its text.
+  The file uploads in the background and never holds up sending
+- Cloud connections use the provider's own tools: on Anthropic, OpenAI and
+  Gemini models that run code themselves, the Code toggle runs code in the
+  provider's sandbox, never on the computer Studio runs on. Anthropic
+  connections also have a "Fetch pages" toggle so the model can read web
+  pages you give it
 - Compact a long chat on demand: "Compact now" in the open chat's "…" menu
   marks the chat, and your next message asks the server to compact it, as
   "Compact conversation" does in the web app. A local model starts a fresh
@@ -232,6 +242,14 @@ server, is listed with a note and will not answer from the phone.
   are created and edited in the web app (Full Studio); the phone uses them.
 - One queued message per chat, text only; attachments wait in the composer.
   After a relaunch a queued message is back in the field, unsent.
+- An attached file reaches python only if it finished uploading before you
+  sent the message and was attached within the last half hour; otherwise
+  the model gets its text, as before. Files over 50 MB (200 MB for formats
+  only python opens) are attached as text only, and a chat passes at most
+  its 64 newest files to the sandbox. Switch Code on before attaching a
+  CSV or text file if python should open it.
+- The provider's code sandbox starts fresh for each message sent from the
+  phone.
 - Compact now is offered for a chat with messages, on a cloud connection
   that can compact on demand or a local model that supports tools, and not
   while a reply is running. The request is kept for the current session

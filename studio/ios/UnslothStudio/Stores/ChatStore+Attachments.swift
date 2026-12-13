@@ -62,6 +62,27 @@ extension ChatStore {
         )
     }
 
+    /// Whether a document's original file goes to the server: always for
+    /// PDF and Office files, and for any document while python runs in
+    /// Studio, as in the web app. Larger than the server takes, it is not
+    /// sent at all.
+    func keepsOriginal(name: String, bytes: Int) -> Bool {
+        (AttachmentOriginal.alwaysKept(name) || pythonRunsInStudio) && bytes <= AttachmentOriginal.maxBytes(name)
+    }
+
+    /// Stores a document's original file on the server
+    /// (`POST /api/chat/attachment-originals`) so python can open it.
+    /// Quiet: a server without the endpoint, or any failure, leaves the
+    /// document as its text alone.
+    func uploadOriginal(_ body: Data, form: FileUploadForm) async -> AttachmentOriginal? {
+        let session = self.session
+        guard let json = try? await api.send(
+            "POST", "/api/chat/attachment-originals", body: body,
+            contentType: "multipart/form-data; boundary=\(form.boundary)", timeout: 600
+        ), session == self.session, let original = AttachmentOriginal(json: json), original.isValid else { return nil }
+        return original
+    }
+
     struct YouTubeTranscript {
         var videoID: String
         var url: String
