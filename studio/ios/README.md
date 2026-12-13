@@ -53,7 +53,8 @@ Native:
 - Stop, regenerate, edit and resend a message, copy and share replies
 - Every version of an edited question or a regenerated reply is kept, with a
   "2/3" picker to move between them, as in the web app
-- Continue a reply that stopped early; delete a single message
+- Continue a reply that stopped early, answer a question again when its
+  reply never arrived; delete a single message
 - Reply details: the model that answered, when, tokens and speed
 - Each chat keeps its own system prompt (with the web app's date and custom
   variables), temperature and thinking setting, shared with the web app.
