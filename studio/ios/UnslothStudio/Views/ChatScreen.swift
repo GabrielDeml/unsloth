@@ -416,6 +416,11 @@ private struct TranscriptView: View {
                                 }
                             }
                         }
+                        if chat.openChatCompactionPending, let threadID = chat.currentThreadID {
+                            PendingCompactionDivider(summarizes: chat.cloudModel != nil) {
+                                chat.cancelCompaction(of: threadID)
+                            }
+                        }
                         Color.clear
                             .frame(height: 1)
                             .id(bottomID)
@@ -461,6 +466,14 @@ private struct TranscriptView: View {
                     // A reply that ended gains its notes and actions row
                     // below the text; keep them in view too.
                     guard !generating, isFollowing else { return }
+                    Task { @MainActor in
+                        withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo(bottomID, anchor: .bottom) }
+                    }
+                }
+                .onChange(of: chat.openChatCompactionPending) { _, pending in
+                    // "Compact now" adds its note below the last message: bring it into view.
+                    guard pending else { return }
+                    isFollowing = true
                     Task { @MainActor in
                         withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo(bottomID, anchor: .bottom) }
                     }

@@ -76,6 +76,8 @@ final class ChatStore {
     let settings = ChatSettings()
     let tools = ChatTools()
     let research = ChatResearch()
+    /// Chats marked to compact with their next message.
+    let compaction = CompactionRequests()
     /// The chat defaults saved with the account, used where neither the
     /// chat nor this device sets a value.
     var accountChatDefaults = AccountChatDefaults()
@@ -241,6 +243,7 @@ final class ChatStore {
         autoTitle = false
         accountChatDefaults = AccountChatDefaults()
         settingsWrites.reset()
+        compaction.reset()
         modelHint = nil
         swapConfirmation = nil
         notifications.removeAll()
@@ -462,6 +465,7 @@ final class ChatStore {
                 body: ["ids": [thread.id], "delete_files": false]
             )
             drafts.remove(for: thread.id)
+            compaction.forget(thread.id)
             _ = followUps.take(thread.id)
             branchHeads.remove(for: thread.id)
             return true
@@ -1108,6 +1112,7 @@ final class ChatStore {
         // Sampling fields are omitted unless overridden, so the server applies
         // the model's own recommended defaults.
         applyRunSettings(resolved, to: &payload)
+        applyCompactionRequest(to: &payload, runID: cancelID, threadID: threadID)
 
         if let cloudModel {
             payload.merge(cloudModel.routingFields) { _, new in new }

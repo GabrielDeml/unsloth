@@ -3,7 +3,7 @@
 
 import SwiftUI
 
-/// The open chat's actions in the top bar: share, pin and fork. Keeps its
+/// The open chat's actions in the top bar: share, pin, fork and compact. Keeps its
 /// place while no saved chat is open, so the bar does not shift.
 struct ChatActionsMenu: View {
     @Environment(AppModel.self) private var app
@@ -33,6 +33,25 @@ struct ChatActionsMenu: View {
                         Label("Fork", systemImage: "arrow.triangle.branch")
                     }
                     .disabled(!chat.canFork(thread))
+                }
+                if chat.offersCompaction(thread) {
+                    Button {
+                        guard chat.requestCompaction(of: thread) else { return }
+                        let summarizes = chat.cloudModel != nil
+                        // After the menu has closed: VoiceOver reads the
+                        // button it returns to first and would cut this off.
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(700))
+                            AccessibilityNotification.Announcement(
+                                summarizes
+                                    ? "Your next message will be sent with a summary of the older messages."
+                                    : "Your next message will start a fresh context."
+                            ).post()
+                        }
+                    } label: {
+                        Label("Compact now", systemImage: "arrow.down.right.and.arrow.up.left")
+                    }
+                    .disabled(!chat.canCompact(thread))
                 }
             } label: {
                 Image(systemName: "ellipsis")

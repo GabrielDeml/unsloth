@@ -66,6 +66,12 @@ Native:
   run. The run continues on the server with the app closed and is picked up
   again when you reopen the chat. The finished report and its sources are
   the reply, exactly as in the web app
+- Compact a long chat on demand: "Compact now" in the open chat's "…" menu
+  marks the chat, and your next message asks the server to compact it, as
+  "Compact conversation" does in the web app. A local model starts a fresh
+  context with the older turns archived; a cloud connection summarizes
+  them. A dashed "Compacts on the next message" line with Cancel shows
+  until you send
 - Retrieval in the Tools menu: search the chat's documents or one of the
   server's knowledge bases. A chat keeps the choice, shared with the web app
 - Skills installed on the server are offered to the model when Code is on, or
@@ -226,6 +232,10 @@ server, is listed with a note and will not answer from the phone.
   are created and edited in the web app (Full Studio); the phone uses them.
 - One queued message per chat, text only; attachments wait in the composer.
   After a relaunch a queued message is back in the field, unsent.
+- Compact now is offered for a chat with messages, on a cloud connection
+  that can compact on demand or a local model that supports tools, and not
+  while a reply is running. The request is kept for the current session
+  only.
 - Deep Research plans can be approved or cancelled but not edited on the
   phone. Research settings (allowed and blocked websites, MCP search
   sources, model time limit) are set in Full Studio; the phone uses what is
