@@ -56,6 +56,21 @@ enum HTMLPreview {
         return compiled
     }
 
+    /// A page that sets no viewport is laid out at the screen's width
+    /// rather than shrunk from a desktop's. The tag goes inside the head, or
+    /// after the doctype, so the page keeps its rendering mode.
+    static func fittingPhone(_ html: String) -> String {
+        guard html.range(of: "name\\s*=\\s*[\"']?viewport", options: [.regularExpression, .caseInsensitive]) == nil
+        else { return html }
+        let tag = "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+        for opener in ["<head(\\s[^>]*)?>", "<html(\\s[^>]*)?>", "<!doctype[^>]*>"] {
+            if let range = html.range(of: opener, options: [.regularExpression, .caseInsensitive]) {
+                return html.replacingCharacters(in: range.upperBound..<range.upperBound, with: tag)
+            }
+        }
+        return tag + html
+    }
+
     /// The page runs with no origin to store under, so storage the page
     /// expects is kept in memory instead of throwing, as in the web app.
     static let memoryStorage = """
@@ -139,7 +154,7 @@ private struct SandboxedHTMLView: UIViewRepresentable {
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
         webView.allowsLinkPreview = false
-        webView.loadHTMLString(html, baseURL: nil)
+        webView.loadHTMLString(HTMLPreview.fittingPhone(html), baseURL: nil)
         return webView
     }
 
