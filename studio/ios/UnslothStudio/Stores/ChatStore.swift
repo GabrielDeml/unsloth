@@ -41,11 +41,15 @@ final class ChatStore {
     /// A cloud model chosen in place of the model loaded on the server.
     private(set) var cloudModel: CloudModel?
 
-    private(set) var isGenerating = false
     /// Bumped on every streamed flush so the transcript can follow the tail.
     private(set) var streamTick = 0
     /// Tool calls the user has already allowed or denied.
-    private(set) var decidedApprovals = Set<String>()
+    var decidedApprovals = Set<String>()
+
+    /// Replies this device is writing or following, by assistant message id.
+    var replies: [String: ReplyFollower] = [:]
+    /// Chats the server reports as writing a reply, from any device.
+    var serverReplyingThreadIDs = Set<String>()
 
     /// A user-facing error for the banner; cleared by the view.
     var banner: String?
@@ -60,22 +64,26 @@ final class ChatStore {
     let api: APIClient
     /// Reports errors the app shell must act on (expired session, Access login).
     var onFatalError: ((APIError) -> Void)?
+    let notifications = ReplyNotifications()
 
-    private var generationTask: Task<Void, Never>?
-    /// The generation that owns `isGenerating`. A reply the user walked away
-    /// from (opened another chat, deleted this one) loses it and only saves.
-    private var activeGeneration: UUID?
-    private var activeCancelID: String?
     private var messageLoadTask: Task<Void, Never>?
     private var loadPollTask: Task<Void, Never>?
-    private var pendingTitleThreads = Set<String>()
-    private var deletedThreadIDs = Set<String>()
+    var pendingTitleThreads = Set<String>()
+    var deletedThreadIDs = Set<String>()
     /// Chats started here that the server has not confirmed creating yet.
-    private(set) var unsyncedThreadIDs = Set<String>()
+    var unsyncedThreadIDs = Set<String>()
     private var providerTraits: [String: ProviderTraits] = [:]
-    private var backgroundTask = UIBackgroundTaskIdentifier.invalid
-    /// Reply tasks still running, including their history writes.
-    private(set) var runningGenerations = 0
+    @ObservationIgnored var backgroundTask = UIBackgroundTaskIdentifier.invalid
+    /// Finished replies whose final save is still on its way to the server.
+    @ObservationIgnored var settlingReplies: [String: ReplyFollower] = [:]
+    /// Runs this session followed to the end or gave up on, so a reload does
+    /// not pick them up again.
+    @ObservationIgnored var finishedRunIDs = Set<String>()
+    /// Replaced on sign-out and server change, so late results of the old
+    /// session are dropped.
+    @ObservationIgnored var session = UUID()
+    /// A chat to open once the list has loaded, from a tapped notification.
+    @ObservationIgnored var pendingOpenThreadID: String?
 
     // Thread list: pins kept on the server, the account's auto-title choice,
     // composer drafts kept on this device, and the message search index.
@@ -87,11 +95,21 @@ final class ChatStore {
     init(api: APIClient) {
         self.api = api
         search = ChatSearch(api: api)
+        notifications.onOpenThread = { [weak self] threadID in
+            self?.openThread(id: threadID)
+        }
     }
 
     var currentThread: ChatThread? {
         guard let currentThreadID else { return nil }
         return threads.first { $0.id == currentThreadID }
+    }
+
+    /// Whether the open chat has a reply in progress that this device writes
+    /// or follows, wherever it was started.
+    var isGenerating: Bool {
+        guard let currentThreadID else { return false }
+        return replies.values.contains { $0.threadID == currentThreadID }
     }
 
     /// Whether there is something to chat with: a cloud model, or a model
@@ -154,11 +172,9 @@ final class ChatStore {
     }
 
     func reset() {
-        generationTask?.cancel()
+        abandonAllReplies()
         messageLoadTask?.cancel()
         loadPollTask?.cancel()
-        activeGeneration = nil
-        activeCancelID = nil
         threads = []
         messages = []
         currentThreadID = nil
@@ -171,7 +187,6 @@ final class ChatStore {
         cloudModel = nil
         CloudModel.persist(nil)
         loadProgress = nil
-        isGenerating = false
         decidedApprovals = []
         pendingTitleThreads = []
         deletedThreadIDs = []
@@ -186,12 +201,16 @@ final class ChatStore {
     /// Cheap refresh when the app returns to the foreground, or after the web
     /// app was used inside it.
     func refreshOnForeground() async {
-        guard !isGenerating else { return }
+        resumeReplies()
         await refreshStatus()
         await refreshThreads()
         await refreshConnections()
         await refreshChatSettings()
-        if let currentThreadID, !isLoadingMessages, !isGenerating {
+        // A chat with a reply followed here is kept current by its follower;
+        // any other open chat is read again, which also picks up a reply
+        // started on another device.
+        if let currentThreadID, !isLoadingMessages, !isGenerating,
+           !unsyncedThreadIDs.contains(currentThreadID) {
             await reloadMessages(for: currentThreadID, showSpinner: false)
         }
     }
@@ -216,14 +235,19 @@ final class ChatStore {
             unsyncedThreadIDs.subtract(listed.map(\.id))
             let localOnly = threads.filter { unsyncedThreadIDs.contains($0.id) }
             threads = (localOnly + listed).sorted { $0.updatedAt > $1.updatedAt }
+            // A chat whose notification was tapped before the list had loaded.
+            if let id = pendingOpenThreadID {
+                pendingOpenThreadID = nil
+                if let thread = threads.first(where: { $0.id == id }), id != currentThreadID { open(thread) }
+            }
         } catch {
             report(error)
         }
         await pins
+        await refreshReplyingThreads()
     }
 
     func newChat() {
-        guard !isGenerating else { return }
         clearOpenChat()
     }
 
@@ -241,9 +265,7 @@ final class ChatStore {
             retryLoadingMessages()
             return
         }
-        // A reply still streaming in the chat being left is stopped; what has
-        // arrived is saved by its own task.
-        abandonGeneration()
+        // A reply still coming in for the chat being left keeps going.
         messageLoadTask?.cancel()
         currentThreadID = thread.id
         messages = []
@@ -266,10 +288,11 @@ final class ChatStore {
                 "GET", "/api/chat/threads/\(Self.pathComponent(threadID))/messages"
             )
             let all = json["messages"].array.compactMap(ChatMessage.init(json:))
-            guard currentThreadID == threadID, !isGenerating, !Task.isCancelled else { return }
-            let branch = MessageTree.activeBranch(all)
+            guard currentThreadID == threadID, !Task.isCancelled else { return }
+            let branch = mergeReplies(into: MessageTree.activeBranch(all), threadID: threadID)
             if branch != messages { messages = branch }
             messagesLoadFailed = false
+            recoverReplies(in: all, threadID: threadID)
         } catch {
             guard currentThreadID == threadID, !Task.isCancelled else { return }
             // A background refresh leaves what is on screen alone.
@@ -300,7 +323,6 @@ final class ChatStore {
     /// Hides a chat from the list; Settings › Archived chats restores it.
     func archive(_ thread: ChatThread) async {
         if thread.id == currentThreadID {
-            abandonGeneration()
             clearOpenChat()
         }
         let snapshot = threads
@@ -356,8 +378,9 @@ final class ChatStore {
         // rather than saved into a thread that is about to be gone.
         deletedThreadIDs.insert(thread.id)
         unsyncedThreadIDs.remove(thread.id)
+        // The server stops the chat's replies when it deletes the chat.
+        abandonReplies(in: thread.id)
         if thread.id == currentThreadID {
-            abandonGeneration()
             clearOpenChat()
         }
         let snapshot = threads
@@ -667,28 +690,6 @@ final class ChatStore {
         return true
     }
 
-    func stop() {
-        guard isGenerating else { return }
-        generationTask?.cancel()
-        if let cancelID = activeCancelID {
-            Task { [api] in
-                _ = try? await api.send(
-                    "POST", "/api/inference/cancel", body: ["cancel_id": cancelID], timeout: 10
-                )
-            }
-        }
-    }
-
-    /// Stops the running reply and frees the screen at once. The reply's own
-    /// task still saves what it received.
-    private func abandonGeneration() {
-        guard isGenerating else { return }
-        stop()
-        activeGeneration = nil
-        activeCancelID = nil
-        isGenerating = false
-    }
-
     /// A reply that failed before producing anything stays on screen to show
     /// its error but was never saved, so it must not become a parent.
     private func dropUnsavedReplies() {
@@ -725,129 +726,67 @@ final class ChatStore {
 
     private func startGeneration(thread: ChatThread, unsavedUserMessage: ChatMessage?) {
         let history = messages
-        let firstQuestion = history.first { $0.role == .user }?.text
         var assistant = ChatMessage(
             threadID: thread.id, parentID: history.last?.id, role: .assistant, parts: [],
             createdAt: Self.stamp(after: history.last)
         )
         assistant.isStreaming = true
         messages.append(assistant)
-        isGenerating = true
         streamTick += 1
 
-        let generation = UUID()
-        activeGeneration = generation
-        let cancelID = UUID().uuidString.lowercased()
-        activeCancelID = cancelID
-        let payload = completionPayload(history: history, cancelID: cancelID, threadID: thread.id)
-        let draft = assistant
-
-        generationTask = Task { [weak self] in
-            guard let self else { return }
-            // Keep a short generation alive if the user switches apps.
-            self.beginBackgroundWork()
-            defer { self.endBackgroundWork() }
-
-            // History writes are ordered: thread, then the user turn, then the reply.
-            // The thread is created again on a later turn if an earlier
-            // attempt did not reach the server; the server treats it as an update.
-            if self.unsyncedThreadIDs.contains(thread.id) {
-                let created = await self.persist {
-                    try await self.api.send("POST", "/api/chat/threads", body: thread.creationPayload)
-                }
-                if created { self.unsyncedThreadIDs.remove(thread.id) }
-            }
-            if let unsavedUserMessage {
-                await self.saveMessage(unsavedUserMessage)
-            }
-
-            let (outcome, finished) = await self.runStream(payload: payload, draft: draft)
-
-            if self.activeGeneration == generation {
-                self.activeGeneration = nil
-                self.activeCancelID = nil
-                self.isGenerating = false
-                self.streamTick += 1
-            }
-
-            // The reply is saved from this task's own copy, so it survives the
-            // user having moved to another chat in the meantime.
-            if let index = self.messages.firstIndex(where: { $0.id == finished.id }) {
-                if finished.isEmpty, outcome.error == nil {
-                    self.messages.remove(at: index)
-                } else {
-                    self.messages[index] = finished
-                }
-            }
-            guard !self.deletedThreadIDs.contains(thread.id) else { return }
-            if !finished.isEmpty {
-                await self.saveMessage(finished)
-            }
-            await self.touchThread(thread.id)
-
-            if let error = outcome.error {
-                self.report(error)
-            } else if !outcome.cancelled, self.pendingTitleThreads.contains(thread.id) {
-                await self.generateTitle(for: thread.id, question: firstQuestion, reply: finished.text)
-            }
+        // One id names the reply everywhere: the server run, and the cancel
+        // id of a live stream when the reply cannot run on the server.
+        let runID = UUID().uuidString.lowercased()
+        let reply = ReplyFollower(
+            threadID: thread.id, runID: runID, message: assistant, history: history, startedHere: true
+        )
+        let request = ReplyRequest(
+            thread: thread,
+            unsavedUserMessage: unsavedUserMessage,
+            userMessageID: history.last?.id ?? "",
+            payload: completionPayload(history: history, cancelID: runID, threadID: thread.id),
+            // Photos in this turn go out on the live stream, as in the web app.
+            carriesImages: !(history.last?.imageSources.isEmpty ?? true),
+            firstQuestion: history.first { $0.role == .user }?.text
+        )
+        register(reply)
+        reply.task = Task { [weak self] in
+            await self?.produceReply(reply, request: request)
         }
     }
 
-    // MARK: Background time
-
-    private func beginBackgroundWork() {
-        runningGenerations += 1
-        guard backgroundTask == .invalid else { return }
-        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "chat-generation") { [weak self] in
-            // Called on the main thread when background time runs out. The
-            // task must be ended here, or iOS kills the app instead of
-            // suspending it; stopping the reply lets what arrived be saved.
-            MainActor.assumeIsolated {
-                self?.stop()
-                self?.releaseBackgroundTask()
-            }
+    /// Puts a newer copy of a message on screen if it is shown. Returns
+    /// whether it was.
+    @discardableResult
+    func showUpdate(_ message: ChatMessage) -> Bool {
+        guard let index = messages.firstIndex(where: { $0.id == message.id }) else { return false }
+        if messages[index] != message {
+            messages[index] = message
+            streamTick += 1
         }
+        return true
     }
 
-    private func endBackgroundWork() {
-        runningGenerations = max(0, runningGenerations - 1)
-        if runningGenerations == 0 { releaseBackgroundTask() }
-    }
-
-    private func releaseBackgroundTask() {
-        guard backgroundTask != .invalid else { return }
-        UIApplication.shared.endBackgroundTask(backgroundTask)
-        backgroundTask = .invalid
+    /// Takes a reply off the screen that ended without anything to keep.
+    func removeShown(_ messageID: String) {
+        guard let index = messages.firstIndex(where: { $0.id == messageID }) else { return }
+        messages.remove(at: index)
+        streamTick += 1
     }
 
     // MARK: Streaming
 
-    private struct StreamOutcome {
+    struct StreamOutcome {
         var cancelled = false
         var error: Error?
     }
 
-    /// Streams one reply. Mirrors progress into `messages` while the reply is
-    /// still on screen, and returns the finished message either way.
-    private func runStream(payload: [String: Any], draft: ChatMessage) async -> (StreamOutcome, ChatMessage) {
+    /// Streams one reply over a live connection, the path for replies the
+    /// server cannot run on its own. Mirrors progress into `messages` while
+    /// the reply is on screen, and returns the finished message either way.
+    func runStream(payload: [String: Any], reply: ReplyFollower) async -> (StreamOutcome, ChatMessage) {
         var outcome = StreamOutcome()
-        var accumulator = StreamAccumulator()
-        var lastFlush = Date.distantPast
         let started = Date()
-        let assistantID = draft.id
-
-        func flush(force: Bool = false) {
-            let now = Date()
-            guard force || now.timeIntervalSince(lastFlush) > 0.05 else { return }
-            lastFlush = now
-            guard let index = messages.firstIndex(where: { $0.id == assistantID }) else { return }
-            let parts = accumulator.parts()
-            if messages[index].parts != parts || messages[index].activity != accumulator.activity {
-                messages[index].parts = parts
-                messages[index].activity = accumulator.activity
-                streamTick += 1
-            }
-        }
 
         // Tool progress arrives as Unsloth control frames, sent only on request.
         let usesTools = payload["enable_tools"] as? Bool == true
@@ -863,8 +802,8 @@ final class ChatStore {
                     let message = chunk["error"]["message"].string ?? "The model stopped with an error."
                     throw APIError.server(status: 500, message: message)
                 }
-                accumulator.consume(chunk)
-                flush()
+                reply.accumulator.consume(chunk)
+                publish(reply)
             }
         } catch is CancellationError {
             outcome.cancelled = true
@@ -872,8 +811,9 @@ final class ChatStore {
             outcome.error = error
         }
         if Task.isCancelled { outcome.cancelled = true }
-        flush(force: true)
+        publish(reply, force: true)
 
+        let accumulator = reply.accumulator
         let timings = accumulator.timings
         var stats = GenerationStats()
         stats.tokensPerSecond = timings["predicted_per_second"].double
@@ -883,12 +823,15 @@ final class ChatStore {
         stats.reasoningSeconds = accumulator.reasoningDuration
         stats.finishReason = outcome.cancelled ? "cancelled" : accumulator.finishReason
 
-        var finished = draft
+        var finished = reply.message
         finished.parts = accumulator.parts(final: true)
         finished.isStreaming = false
         finished.activity = nil
         finished.stats = stats
         finished.serverTimings = timings.isNull ? nil : timings
+        if stats.finishReason == "cancelled" || stats.finishReason == "length" {
+            finished.incompleteReason = stats.finishReason
+        }
         if let error = outcome.error {
             finished.errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
@@ -991,7 +934,7 @@ final class ChatStore {
 
     // MARK: Persistence
 
-    private func saveMessage(_ message: ChatMessage) async {
+    func saveMessage(_ message: ChatMessage) async {
         await persist {
             try await self.api.send(
                 "PUT",
@@ -1001,7 +944,7 @@ final class ChatStore {
         }
     }
 
-    private func touchThread(_ threadID: String) async {
+    func touchThread(_ threadID: String) async {
         let now = Date()
         if let index = threads.firstIndex(where: { $0.id == threadID }) {
             threads[index].updatedAt = now
@@ -1020,7 +963,7 @@ final class ChatStore {
     /// the user is looking at, so it surfaces as a banner instead of throwing.
     /// Returns whether the write reached the server.
     @discardableResult
-    private func persist(_ operation: @escaping () async throws -> JSONValue) async -> Bool {
+    func persist(_ operation: @escaping () async throws -> JSONValue) async -> Bool {
         do {
             _ = try await operation()
             return true
@@ -1035,7 +978,7 @@ final class ChatStore {
 
     // MARK: Titles
 
-    private func generateTitle(for threadID: String, question: String?, reply: String) async {
+    func generateTitle(for threadID: String, question: String?, reply: String) async {
         pendingTitleThreads.remove(threadID)
         // Off by default in the web app: the first line of the question is the title.
         guard autoTitle, hasModel, let question, !question.isEmpty, !reply.isEmpty,
@@ -1188,9 +1131,11 @@ struct StreamAccumulator {
     private var reasoningStarted: Date?
     private var reasoningEnded: Date?
 
-    mutating func consume(_ chunk: JSONValue) {
+    /// `now` is when the chunk was produced; a replayed reply passes the
+    /// server's time so thinking time is measured as it happened.
+    mutating func consume(_ chunk: JSONValue, at now: Date = Date()) {
         if let type = chunk["type"].string, chunk["choices"].isNull {
-            consumeControlFrame(type, chunk)
+            consumeControlFrame(type, chunk, at: now)
             return
         }
         if !chunk["usage"].isNull { usage = chunk["usage"] }
@@ -1199,7 +1144,7 @@ struct StreamAccumulator {
         for choice in chunk["choices"].array {
             let delta = choice["delta"]
             if let piece = delta["reasoning_content"].string ?? delta["reasoning"].string, !piece.isEmpty {
-                if reasoningStarted == nil { reasoningStarted = Date() }
+                if reasoningStarted == nil { reasoningStarted = now }
                 reasoning += piece
             }
             if let piece = delta["content"].string, !piece.isEmpty {
@@ -1221,19 +1166,36 @@ struct StreamAccumulator {
             if !split.reasoning.isEmpty { sawInlineThinking = true }
             if !split.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { sawAnswer = true }
         }
-        if sawInlineThinking, reasoningStarted == nil { reasoningStarted = Date() }
-        if sawAnswer, reasoningStarted != nil, reasoningEnded == nil { reasoningEnded = Date() }
+        if sawInlineThinking, reasoningStarted == nil { reasoningStarted = now }
+        if sawAnswer, reasoningStarted != nil, reasoningEnded == nil { reasoningEnded = now }
     }
 
-    private mutating func consumeControlFrame(_ type: String, _ frame: JSONValue) {
+    static let waitingActivity = "Waiting for the server to free up…"
+
+    private mutating func consumeControlFrame(_ type: String, _ frame: JSONValue, at now: Date) {
         switch type {
+        case "admission_status":
+            // The server is busy with other replies and has queued this one.
+            if frame["state"].string == "waiting" {
+                activity = Self.waitingActivity
+            } else if activity == Self.waitingActivity {
+                activity = nil
+            }
+        case "tool_approved":
+            // Allowed on this or another device; the call now runs.
+            let id = frame["tool_call_id"].string
+            for index in segments.indices {
+                guard case .tool(var call) = segments[index], call.id == id else { continue }
+                call.approvalID = nil
+                segments[index] = .tool(call)
+            }
         case "tool_status":
             let text = frame["content"].string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             activity = text.isEmpty ? nil : text
         case "tool_start":
             let id = frame["tool_call_id"].string ?? UUID().uuidString
             // Time spent in tools is not thinking time.
-            if reasoningStarted != nil, reasoningEnded == nil { reasoningEnded = Date() }
+            if reasoningStarted != nil, reasoningEnded == nil { reasoningEnded = now }
             let approvalID = frame["awaiting_confirmation"].bool == true ? frame["approval_id"].string : nil
             if let index = segments.firstIndex(where: {
                 if case .tool(let call) = $0 { return call.id == id } else { return false }

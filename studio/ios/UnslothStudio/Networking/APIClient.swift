@@ -332,17 +332,19 @@ actor APIClient {
         }
     }
 
-    /// Opens a streaming POST and yields its server-sent events.
+    /// Opens a streaming POST and yields its server-sent events. `timeout` is
+    /// how long the stream may stay silent before it counts as dropped.
     nonisolated func events(
         _ path: String,
         body: Any,
-        headers: [String: String] = [:]
+        headers: [String: String] = [:],
+        timeout: TimeInterval = 600
     ) -> AsyncThrowingStream<ServerSentEvent, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
                     let payload = try JSON.encode(body)
-                    let bytes = try await self.openStream(path, body: payload, headers: headers)
+                    let bytes = try await self.openStream(path, body: payload, headers: headers, timeout: timeout)
                     var parser = SSEParser()
                     var line: [UInt8] = []
                     line.reserveCapacity(1024)
@@ -380,12 +382,13 @@ actor APIClient {
     private func openStream(
         _ path: String,
         body: Data,
-        headers: [String: String]
+        headers: [String: String],
+        timeout: TimeInterval
     ) async throws -> URLSession.AsyncBytes {
         var didRefresh = false
         while true {
             var request = try makeRequest(
-                "POST", path, query: [], body: body, authenticated: true, timeout: 600
+                "POST", path, query: [], body: body, authenticated: true, timeout: timeout
             )
             request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
             for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }

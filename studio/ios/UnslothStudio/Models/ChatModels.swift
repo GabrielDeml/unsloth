@@ -139,6 +139,12 @@ struct ChatMessage: Identifiable, Equatable {
     var stats: GenerationStats?
     /// Raw llama.cpp timings, saved back in the shape the web UI reads.
     var serverTimings: JSONValue?
+    /// Why the reply ended early (`metadata.incomplete.reason`): "cancelled",
+    /// "interrupted", "length", and the other reasons the web app writes.
+    var incompleteReason: String?
+    /// The server-owned run that writes this reply, while no client has saved
+    /// its final text yet.
+    var unsettledRunID: String?
 
     // Transient, never persisted.
     var isStreaming = false
@@ -253,6 +259,8 @@ struct ChatMessage: Identifiable, Equatable {
         }
 
         let metadata = json["metadata"]
+        incompleteReason = metadata["incomplete"]["reason"].string
+        unsettledRunID = Self.unsettledRun(in: metadata)
         let timings = metadata["serverTimings"]
         if !timings.isNull {
             serverTimings = timings
@@ -270,6 +278,16 @@ struct ChatMessage: Identifiable, Equatable {
                 finishReason: metadata["incomplete"]["reason"].string ?? metadata["stopReason"].string
             )
         }
+    }
+
+    /// The run id of a reply the server is still writing, or one that ended
+    /// without any client saving the result. Same rule as the web app: a
+    /// follower that gave up on an unfinished run leaves it alone.
+    private static func unsettledRun(in metadata: JSONValue) -> String? {
+        guard let runID = metadata["generationRunId"].string else { return nil }
+        let terminal = ["cancelled", "completed", "failed"].contains(metadata["generationStatus"].string ?? "")
+        if metadata["generationLocallyInterrupted"].bool == true, !terminal { return nil }
+        return metadata["generationSettled"].bool == true && terminal ? nil : runID
     }
 
     /// The web app stores thinking time in seconds, one entry per reasoning

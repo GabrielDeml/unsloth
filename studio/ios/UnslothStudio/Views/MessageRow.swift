@@ -187,9 +187,13 @@ private struct AssistantMessageView: View {
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Theme.destructive.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
+            } else if !message.isStreaming, let note = Self.endNote(message.incompleteReason) {
+                Label(note, systemImage: "exclamationmark.circle")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.mutedForeground)
             }
 
-            if !message.isStreaming, hasAnswer || message.errorText != nil {
+            if !message.isStreaming, hasAnswer || message.errorText != nil || message.incompleteReason != nil {
                 actions
             }
         }
@@ -230,16 +234,23 @@ private struct AssistantMessageView: View {
                     .foregroundStyle(Theme.iconForeground)
                     .padding(.leading, 6)
             }
-            if message.stats?.finishReason == "length" {
-                Text("· hit token limit")
-                    .font(.caption)
-                    .foregroundStyle(Theme.mutedForeground)
-                    .padding(.leading, 4)
-            }
             Spacer(minLength: 0)
         }
         .padding(.leading, -8)
         .padding(.top, -4)
+    }
+
+    /// How a reply that ended early ended, in the web app's words.
+    private static func endNote(_ reason: String?) -> String? {
+        switch reason {
+        case "cancelled": return "Response stopped"
+        case "interrupted": return "Response interrupted"
+        case "length": return "Response hit the max tokens limit"
+        case "context_window": return "Response filled the model's context window"
+        case "empty": return "The model returned an empty response"
+        case "quote_cut": return "This response may have ended early"
+        default: return nil
+        }
     }
 
     private var statsBadge: String? {

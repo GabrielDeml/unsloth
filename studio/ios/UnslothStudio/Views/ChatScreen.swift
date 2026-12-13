@@ -247,7 +247,6 @@ struct ChatScreen: View {
                 chat.newChat()
                 Haptics.tap()
             }
-            .disabled(chat.isGenerating)
             .opacity(chat.currentThreadID == nil && chat.messages.isEmpty ? 0.35 : 1)
         }
         .padding(.horizontal, 8)

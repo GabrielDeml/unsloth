@@ -74,6 +74,7 @@ struct SidebarView: View {
         .onChange(of: isOpen) { _, open in
             // However the drawer closes, the keyboard goes with it.
             if !open { searchFocused = false }
+            if open { Task { await chat.refreshReplyingThreads() } }
         }
         .onChange(of: searchFocused) { _, focused in
             if focused { chat.search.prepare(threads: chat.threads) }
@@ -154,7 +155,6 @@ struct SidebarView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(chat.isGenerating)
         .padding(.horizontal, 8)
     }
 
@@ -268,23 +268,32 @@ struct SidebarView: View {
         let thread = row.thread
         let selected = row.panes.contains { $0.id == chat.currentThreadID }
         let pinned = chat.isPinned(thread)
+        let replying = chat.replyingThreadIDs
+        let isReplying = row.panes.contains { replying.contains($0.id) }
         return Button {
             chat.open(thread)
             onSelect()
         } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(thread.title)
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.foreground)
-                    .lineLimit(1)
-                if let snippet {
-                    Text(snippet)
-                        .font(.caption)
-                        .foregroundStyle(Theme.mutedForeground)
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(thread.title)
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.foreground)
                         .lineLimit(1)
+                    if let snippet {
+                        Text(snippet)
+                            .font(.caption)
+                            .foregroundStyle(Theme.mutedForeground)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if isReplying {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .accessibilityLabel("Replying")
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 12)
             .padding(.vertical, snippet == nil ? 8 : 7)
             .frame(minHeight: 40)

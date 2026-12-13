@@ -438,6 +438,22 @@ struct SettingsSheet: View {
                 }
 
                 Section {
+                    Toggle("Notify when a reply finishes", isOn: notifyBinding)
+                    if notifications.isBlocked {
+                        Button("Allow notifications in Settings") {
+                            if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                                UIApplication.shared.open(url)
+                            }
+                        }
+                    }
+                } header: {
+                    Text("Notifications")
+                } footer: {
+                    Text("For replies that finish while Unsloth is in the background. iOS pauses the app about half a minute after you leave it. A reply that takes longer keeps going on your server and is waiting when you come back, but can't send a notification.")
+                }
+                .task { await notifications.refreshPermission() }
+
+                Section {
                     NavigationLink("Archived chats") {
                         ArchivedChatsView()
                     }
@@ -480,6 +496,15 @@ struct SettingsSheet: View {
                 }
             }
         }
+    }
+
+    private var notifications: ReplyNotifications { app.chat.notifications }
+
+    private var notifyBinding: Binding<Bool> {
+        Binding(
+            get: { notifications.isEnabled },
+            set: { enabled in Task { await notifications.setEnabled(enabled) } }
+        )
     }
 
     private var temperatureIsDefault: Binding<Bool> {

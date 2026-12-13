@@ -209,6 +209,13 @@ extension ChatStore {
 
     // MARK: Live sync
 
+    /// Whether a reply followed or being saved here belongs to the open chat.
+    private var isWritingOpenChat: Bool {
+        guard let currentThreadID else { return false }
+        return replies.values.contains { $0.threadID == currentThreadID }
+            || settlingReplies.values.contains { $0.threadID == currentThreadID }
+    }
+
     /// Polls the server's change counters while the app is in front, as the
     /// web app does, so chats changed on another device show up here: the
     /// list is read again when anything changed, and the open chat when it
@@ -223,7 +230,7 @@ extension ChatStore {
             guard !Task.isCancelled else { return }
             // A reply here writes to the chat while it runs; what it wrote is
             // already on screen, so it is not read back.
-            if runningGenerations > 0 || isGenerating {
+            if isWritingOpenChat {
                 repliedHere = true
                 continue
             }
@@ -254,7 +261,7 @@ extension ChatStore {
             }
             if !ownWrites, let seen = openRevision, seen.threadID == open, seen.revision != threadRevision {
                 // Waits while something runs here; the change is read later.
-                guard runningGenerations == 0, !isGenerating, !isLoadingMessages else { continue }
+                guard !isWritingOpenChat, !isLoadingMessages else { continue }
                 await reloadMessages(for: open, showSpinner: false)
             }
             openRevision = (open, threadRevision)
