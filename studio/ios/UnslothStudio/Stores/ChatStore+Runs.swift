@@ -747,6 +747,12 @@ extension ChatStore {
             reply.stopRequested = true
             reply.task?.cancel()
             postLiveCancel(reply.runID)
+            // Nothing else will say that the reply was cut short.
+            notifications.replyFinished(
+                threadID: reply.threadID,
+                chatTitle: threads.first { $0.id == reply.threadID }?.title ?? ChatThread.untitled,
+                preview: "Paused when the app went to the background. Open the chat to continue."
+            )
         }
         releaseBackgroundTask()
     }

@@ -57,7 +57,11 @@ struct ToolCallCard: View {
     // MARK: Header
 
     private var header: some View {
-        let summary = ToolSummary(call: call, inProgress: phase == .running || phase == .waiting)
+        let summary = ToolSummary(
+            call: call,
+            inProgress: phase == .running || phase == .waiting,
+            didRun: phase != .declined && phase != .stopped
+        )
         return Button {
             withAnimation(.snappy(duration: 0.25)) { expanded.toggle() }
         } label: {
@@ -143,34 +147,38 @@ private struct ToolSummary {
     var title: String
     var detail: String?
 
-    init(call: ToolCall, inProgress: Bool) {
-        func tense(_ running: String, _ done: String) -> String { inProgress ? running : done }
+    /// `didRun` is false for a call that was denied or cut off, which is
+    /// named for what it was rather than as something that happened.
+    init(call: ToolCall, inProgress: Bool, didRun: Bool = true) {
+        func tense(_ running: String, _ done: String, _ never: String) -> String {
+            inProgress ? running : didRun ? done : never
+        }
         switch call.name {
         case "web_search", "web_fetch":
             if let url = call.argument("url") {
                 icon = "link"
-                title = tense("Reading", "Read")
+                title = tense("Reading", "Read", "Page")
                 detail = URL(string: url)?.host() ?? url
             } else {
                 icon = "globe"
-                title = tense("Searching", "Searched")
+                title = tense("Searching", "Searched", "Search")
                 detail = call.argument("query") ?? call.argument("q")
             }
         case "python":
             icon = "chevron.left.forwardslash.chevron.right"
-            title = tense("Running Python", "Ran Python")
+            title = tense("Running Python", "Ran Python", "Python")
             detail = Self.firstLine(call.argument("code"))
         case "terminal":
             icon = "terminal"
-            title = tense("Running a command", "Ran a command")
+            title = tense("Running a command", "Ran a command", "Command")
             detail = Self.firstLine(call.argument("command"))
         case "edit_file":
             icon = "pencil"
-            title = tense("Editing", "Edited")
+            title = tense("Editing", "Edited", "Edit")
             detail = call.argument("path")
         case "view_image":
             icon = "photo"
-            title = tense("Looking at", "Looked at")
+            title = tense("Looking at", "Looked at", "Image")
             detail = call.argument("path")
         default:
             if let mcp = ToolEnvelope.mcpTitle(toolName: call.name, provenance: call.provenance) {
