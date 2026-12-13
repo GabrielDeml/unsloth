@@ -65,6 +65,19 @@ extension ChatStore {
         refreshVersions(tree)
     }
 
+    /// Shows the branch that holds `messageID`, down to its newest turn.
+    func showBranch(of messageID: String) {
+        let tree = MessageTree(Array(records.values))
+        guard tree.contains(messageID) else { return }
+        show(tree.newestLeaf(under: messageID), in: tree)
+    }
+
+    /// A reply that was never saved is not on the server, so a chat that
+    /// remembered it as its branch end reopens on `fallback` instead.
+    func forgetUnsavedHead(_ replyID: String, threadID: String, fallback: String?) {
+        if branchHeads.head(for: threadID) == replyID { branchHeads.set(fallback, for: threadID) }
+    }
+
     /// Shows the branch that ends at `head` and updates the version pickers.
     private func show(_ head: String?, in tree: MessageTree) {
         let path = tree.path(to: head)

@@ -128,6 +128,25 @@ enum ToolEnvelope {
         return (String(text.reversed().drop(while: \.isWhitespace).reversed()), entries)
     }
 
+    /// A stored web search result that carried pictures.
+    static func isSearchImagesResult(_ stored: JSONValue) -> Bool {
+        let images = stored["webImages"].array
+        return stored["text"].string != nil && !images.isEmpty && images.allSatisfy(isSearchImage)
+    }
+
+    /// Search text without its `[[img:…]]` picture tokens (and the blank
+    /// line before a token on its own line), as the web app sends it back.
+    static func removingImageTokens(from text: String) -> String {
+        guard text.contains("[[img:") else { return text }
+        return imageToken.stringByReplacingMatches(
+            in: text, range: NSRange(text.startIndex..., in: text), withTemplate: ""
+        )
+    }
+
+    private static let imageToken = try! NSRegularExpression(
+        pattern: #"\n\n[ \t]*\[\[img:[0-9a-f]{12}\]\][ \t]*(?=\n\n|\n?$)|\[\[img:[0-9a-f]{12}\]\]"#
+    )
+
     private static func isSearchImage(_ entry: JSONValue) -> Bool {
         guard let id = entry["id"].string, id.count == 12, id.allSatisfy({ $0.isHexDigit && !$0.isUppercase }),
               entry["title"].string != nil, entry["domain"].string != nil,

@@ -12,6 +12,8 @@ import Foundation
 
 /// The partial reply a continuation starts from, and how its new text joins it.
 struct ContinuationSeed {
+    /// The stopped reply, shown again when the continuation adds nothing.
+    var partialID: String
     var text: String
     /// Providers that ignore the prefill can restate its last words or start
     /// over; local models resume at the exact token and are joined as is.
@@ -108,7 +110,8 @@ extension ChatStore {
         ]))
         let providerType = cloudModel?.providerType
         follower.continuation = ContinuationSeed(
-            text: text, repairs: providerType.map { !Self.exactResumeProviders.contains($0) } ?? false
+            partialID: partial.id, text: text,
+            repairs: providerType.map { !Self.exactResumeProviders.contains($0) } ?? false
         )
         follower.isLive = true
 
@@ -123,7 +126,7 @@ extension ChatStore {
 
         let request = ReplyRequest(
             thread: thread, unsavedUserMessage: nil, userMessageID: history.last?.id ?? "",
-            payload: payload, carriesImages: false, firstQuestion: nil
+            payload: payload, carriesImages: false, firstQuestion: history.first { $0.role == .user }?.text
         )
         register(follower)
         follower.task = Task { [weak self] in

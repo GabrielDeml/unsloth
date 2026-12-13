@@ -342,6 +342,7 @@ extension ChatStore {
     private func finishUnsent(_ reply: ReplyFollower, error: Error?) {
         guard owns(reply) else { return }
         endReply(reply)
+        forgetUnsavedHead(reply.assistantID, threadID: reply.threadID, fallback: reply.history.last?.id)
         guard let error, !(error is CancellationError) else {
             removeShown(reply.assistantID)
             return
@@ -381,9 +382,29 @@ extension ChatStore {
     /// picked up again, so it is saved from here when it ends.
     func streamLive(_ reply: ReplyFollower, request: ReplyRequest) async {
         reply.isLive = true
-        let (outcome, finished) = await runStream(payload: request.payload, reply: reply)
+        let seeded = reply.continuation.map { _ in reply.accumulator.parts(final: true) }
+        let (outcome, streamed) = await runStream(payload: request.payload, reply: reply)
         guard owns(reply) else { return }
+        var finished = streamed
         beginSettling(reply)
+        let thread = request.thread
+        if let seed = reply.continuation, outcome.error != nil || outcome.cancelled,
+           reply.accumulator.parts(final: true) == seeded {
+            // The continuation added nothing, so it is not a new version: the
+            // stopped reply it resumed is shown again.
+            removeShown(finished.id)
+            forgetUnsavedHead(finished.id, threadID: thread.id, fallback: seed.partialID)
+            if thread.id == currentThreadID, messages.last?.id == reply.history.last?.id {
+                showBranch(of: seed.partialID)
+            }
+            endReply(reply)
+            if let error = outcome.error { report(error) }
+            return
+        }
+        // As in the web app, a reply cut off by an error can be continued.
+        if outcome.error != nil, !finished.isEmpty, finished.incompleteReason == nil {
+            finished.incompleteReason = "interrupted"
+        }
         reply.message = finished
         if finished.isEmpty, outcome.error == nil {
             removeShown(finished.id)
@@ -392,7 +413,9 @@ extension ChatStore {
             if finished.isEmpty { unsavedReplyIDs.insert(finished.id) }
             showUpdate(finished)
         }
-        let thread = request.thread
+        if finished.isEmpty {
+            forgetUnsavedHead(finished.id, threadID: thread.id, fallback: reply.history.last?.id)
+        }
         guard !deletedThreadIDs.contains(thread.id) else { return endReply(reply) }
         if !finished.isEmpty {
             await saveMessage(finished)
@@ -412,8 +435,11 @@ extension ChatStore {
 
     /// Follows replies the server is writing, or finished without a client
     /// saving them: started on another device, or here before iOS closed
-    /// the app. Each is replayed from the start and then saved.
+    /// the app. Each is replayed from the start and then saved. A reply on
+    /// another branch than the one shown brings its branch on screen, since
+    /// versions cannot be switched while it runs.
     func recoverReplies(in all: [ChatMessage], threadID: String) {
+        var hidden: String?
         for message in all where message.role == .assistant {
             guard let runID = message.unsettledRunID, replies[message.id] == nil,
                   settlingReplies[message.id] == nil, !finishedRunIDs.contains(runID) else { continue }
@@ -423,10 +449,13 @@ extension ChatStore {
                 threadID: threadID, runID: runID, message: shown, history: [], startedHere: false
             )
             register(reply)
-            showUpdate(shown)
+            if !showUpdate(shown) { hidden = message.id }
             reply.task = Task { [weak self] in
                 _ = await self?.followAndSettle(reply)
             }
+        }
+        if let hidden, !messages.contains(where: { replies[$0.id] != nil }) {
+            showBranch(of: hidden)
         }
     }
 

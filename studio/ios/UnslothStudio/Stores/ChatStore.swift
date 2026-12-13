@@ -765,10 +765,13 @@ final class ChatStore {
         guard canSend, hasModel, !trimmed.isEmpty, let thread = currentThread,
               let index = messages.firstIndex(where: { $0.id == original.id }),
               !refusesImages(in: Array(messages[...index])) else { return false }
-        // The message shown before it is its parent, including in chats saved
-        // before parent links existed.
-        let parentID = index > 0 ? messages[index - 1].id : nil
-        let previous = index > 0 ? messages[index - 1] : nil
+        // The edit is a version of the original, so it shares the original's
+        // parent, which can be a system row that is not shown. Chats saved
+        // before parent links existed have the parent the tree infers.
+        let tree = MessageTree(Array(records.values))
+        let parentID = tree.contains(original.id)
+            ? tree.parent(of: original.id) : (index > 0 ? messages[index - 1].id : nil)
+        let previous = parentID.flatMap { records[$0] } ?? (index > 0 ? messages[index - 1] : nil)
         messages.removeSubrange(index...)
         var edited = ChatMessage(
             threadID: thread.id,
@@ -972,7 +975,23 @@ final class ChatStore {
             apiMessages.append(["role": "system", "content": systemPrompt])
         }
 
-        for message in history {
+        // As in the web app, a reply with nothing for the model is left out
+        // with the question it answered, so turns still alternate; the last
+        // question stays.
+        let replays = history.map { $0.role == .assistant ? $0.replayTurns : [] }
+        let abandoned = history.indices.map { history[$0].isAbandonedReplay(replays[$0]) }
+        let lastKept = abandoned.lastIndex(of: false) ?? -1
+        var kept: [Int] = []
+        for index in history.indices {
+            guard abandoned[index] else {
+                kept.append(index)
+                continue
+            }
+            if index < lastKept, let last = kept.last, history[last].role == .user { kept.removeLast() }
+        }
+
+        for index in kept {
+            let message = history[index]
             switch message.role {
             case .user:
                 // Documents travel as their stored text, which already carries
@@ -995,8 +1014,7 @@ final class ChatStore {
                     apiMessages.append(["role": "user", "content": parts])
                 }
             case .assistant:
-                guard !message.text.isEmpty else { continue }
-                apiMessages.append(["role": "assistant", "content": message.text])
+                apiMessages += replays[index]
             case .system:
                 continue
             }
@@ -1009,6 +1027,15 @@ final class ChatStore {
             "stream_options": ["include_usage": true],
             "thread_id": threadID,
         ]
+        // Calls the server's own tool loop made are marked as such, so the
+        // server does not read them as a client's tool contract.
+        let replayedCalls = kept.flatMap { history[$0].parts }.compactMap { part -> ToolCall? in
+            guard case .toolCall(let call) = part, call.isReplayed else { return nil }
+            return call
+        }
+        if !replayedCalls.isEmpty, replayedCalls.allSatisfy(\.isLocal) {
+            payload["studio_tool_history"] = true
+        }
         payload.merge(toolRequestFields(threadID: threadID)) { _, new in new }
         // Sampling fields are omitted unless overridden, so the server applies
         // the model's own recommended defaults.

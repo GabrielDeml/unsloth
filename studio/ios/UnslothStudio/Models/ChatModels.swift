@@ -448,6 +448,7 @@ struct ChatMessage: Identifiable, Equatable {
                 metadata["reasoningDurations"] = [rounded]
             }
         }
+        if role == .assistant, let incompleteReason { metadata["incomplete"] = ["reason": incompleteReason] }
         payload["metadata"] = metadata
         return payload
     }

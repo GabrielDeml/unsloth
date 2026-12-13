@@ -91,7 +91,208 @@ extension ToolCall {
     }
 }
 
+// MARK: - Replaying tool calls
+
+// An earlier reply goes back to the model the way the web app sends it: its
+// calls as `tool_calls` on an assistant turn, each followed by a `tool` turn
+// with the result's text.
+
+extension ToolCall {
+    /// Tools a provider can run on its own side. Such a call goes back only
+    /// as the provider's native part, never with a result.
+    private static let providerBuiltinTools: Set<String> = ["web_search", "web_fetch", "code_execution", "image_generation"]
+    /// Tools whose pictures the server reads as image output.
+    private static let imageTools: Set<String> = ["view_image", "computer", "browser_screenshot"]
+
+    private var googleArguments: JSONValue? {
+        let google = argumentValues["google"]
+        return google.object == nil ? nil : google
+    }
+
+    private var hasNativePart: Bool { googleArguments?["native_part"].object != nil }
+
+    fileprivate var isProviderBuiltin: Bool {
+        Self.providerBuiltinTools.contains(name.lowercased())
+            && (argumentValues["_server_tool"] == .bool(true) || hasNativePart)
+    }
+
+    fileprivate var hasResult: Bool { result != nil || resultObject != nil }
+
+    /// Run by the server's own tool loop, not by a provider or a client.
+    var isLocal: Bool { provenance?["source"].string == "local" }
+
+    /// The server's tool round the call ran in.
+    fileprivate var localRoundID: Int? {
+        guard isLocal, case .number(let round)? = provenance?["round_id"] else { return nil }
+        return Int(exactly: round)
+    }
+
+    /// Whether the call goes back to the model: with its result, or as a
+    /// provider's native part.
+    var isReplayed: Bool {
+        guard replayCall != nil else { return false }
+        return isProviderBuiltin || hasResult
+    }
+
+    /// The call in an assistant turn's `tool_calls`, or nil when the model
+    /// does not get it back.
+    fileprivate var replayCall: [String: Any]? {
+        if isProviderBuiltin, !hasNativePart { return nil }
+        // Strict chat templates refuse arguments that are not one JSON object.
+        let arguments = argumentValues.object == nil ? "{}" : arguments
+        var entry: [String: Any] = [
+            "id": id,
+            "type": "function",
+            "function": ["name": name, "arguments": arguments],
+        ]
+        if let googleArguments { entry["extra_content"] = ["google": googleArguments.any] }
+        return entry
+    }
+
+    /// The `tool` turn with the call's result, or nil when there is none.
+    fileprivate var replayResult: [String: Any]? {
+        guard !isProviderBuiltin else { return nil }
+        let text: String
+        if let object = resultObject {
+            text = Self.wrappedText(object, toolName: name) ?? Self.compactJSON(object)
+        } else if let result {
+            text = result
+        } else {
+            return nil
+        }
+        // The server refuses an empty tool turn.
+        var turn: [String: Any] = [
+            "role": "tool", "content": text.isEmpty ? #"{"result":""}"# : text, "tool_call_id": id,
+        ]
+        if !name.isEmpty { turn["name"] = name }
+        // A note for the model the server attached to the result.
+        if let suffix = provenance?["model_suffix"].string, !suffix.isEmpty {
+            turn["extra_content"] = ["studio_model_suffix": suffix]
+        }
+        return turn
+    }
+
+    /// The text of a result stored in one of the app's or server's wrappers
+    /// (sandbox output, MCP output with pictures or an app, a web search
+    /// with pictures). Any other structured result goes back as its JSON.
+    private static func wrappedText(_ object: JSONValue, toolName: String) -> String? {
+        guard let text = object["text"].string else { return nil }
+        let isMCP = toolName.hasPrefix("mcp__")
+        if isMCP, object["ui"]["resourceUri"].string != nil { return text }
+        let images = object["images"].array
+        let isImageWrapper = object["sessionId"].isNull && object["ui"].isNull && !images.isEmpty
+            && images.allSatisfy { $0["data"].string != nil && $0["mimeType"].string != nil }
+        if isImageWrapper,
+           isMCP || imageTools.contains(toolName) || object.object.map({ Set($0.keys) }) == ["text", "images"] {
+            return text
+        }
+        if ToolEnvelope.isSearchImagesResult(object) { return ToolEnvelope.removingImageTokens(from: text) }
+        if ToolEnvelope.sandboxFileTools.contains(toolName), isSandboxWrapper(object) { return text }
+        return nil
+    }
+
+    private static func isSandboxWrapper(_ object: JSONValue) -> Bool {
+        guard object["sessionId"].string != nil, case .array = object["images"] else { return false }
+        switch object["files"] {
+        case .null: return true
+        case .array(let files): return files.allSatisfy { $0["name"].string != nil }
+        default: return false
+        }
+    }
+
+    private static func compactJSON(_ value: JSONValue) -> String {
+        guard let data = try? JSONSerialization.data(
+            withJSONObject: value.any, options: [.fragmentsAllowed, .sortedKeys, .withoutEscapingSlashes]
+        ) else { return "" }
+        return String(decoding: data, as: UTF8.self)
+    }
+}
+
 extension ChatMessage {
+    private static let incompleteLabels = [
+        "length": "Response hit the Max Tokens limit",
+        "cancelled": "Response stopped",
+        "interrupted": "Response interrupted",
+        "context_window": "Response filled the model's context window",
+        "empty": "The model returned an empty response",
+        "quote_cut": "This response may have ended early",
+    ]
+
+    /// The reply as the turns the model gets back: text, calls and their
+    /// results, split where the reply moved on after a call.
+    var replayTurns: [[String: Any]] {
+        var turns: [[String: Any]] = []
+        var texts: [String] = []
+        var calls: [[String: Any]] = []
+        var results: [[String: Any]] = []
+        var openRound: Int?
+        func flush(force: Bool = false) {
+            let text = texts.joined(separator: "\n")
+            guard force || !text.isEmpty || !calls.isEmpty else { return }
+            var turn: [String: Any] = ["role": "assistant", "content": text]
+            if !calls.isEmpty {
+                turn["tool_calls"] = calls
+                // OpenAI wants no content on a turn that is only calls.
+                if text.isEmpty { turn["content"] = NSNull() }
+            }
+            turns.append(turn)
+            turns += results
+            texts = []
+            calls = []
+            results = []
+            openRound = nil
+        }
+        for part in parts {
+            switch part {
+            case .reasoning:
+                // Thinking after a call starts the next turn.
+                if !calls.isEmpty { flush() }
+            case .text(let value):
+                if !calls.isEmpty { flush() }
+                texts.append(value)
+            case .toolCall(let call):
+                // The server's skill preload card is not a call the model made.
+                guard call.name != "studio_load_skill", let entry = call.replayCall else { continue }
+                let result = call.replayResult
+                // A call that never got a result (the reply stopped while it ran
+                // or waited for an answer) is left out.
+                guard result != nil || call.isProviderBuiltin else { continue }
+                let callRound = call.localRoundID
+                if !calls.isEmpty, let openRound, let callRound, openRound != callRound { flush() }
+                if let callRound { openRound = callRound }
+                // Each finished call of the server's own tools is its own exchange.
+                let ownPair = callRound == nil && call.isLocal && result != nil
+                if ownPair, !calls.isEmpty { flush() }
+                calls.append(entry)
+                if let result { results.append(result) }
+                if ownPair { flush() }
+            case .image, .file:
+                continue
+            }
+        }
+        flush(force: turns.isEmpty)
+        // A reply stopped before it wrote anything says so, rather than
+        // leaving an empty turn.
+        if turns.count == 1, let label = incompleteReason.flatMap({ Self.incompleteLabels[$0] }),
+           (turns[0]["content"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true,
+           turns[0]["tool_calls"] == nil {
+            turns[0]["content"] = label
+        }
+        return turns
+    }
+
+    /// An earlier reply with nothing for the model: it is left out of the
+    /// history, with the question it answered.
+    func isAbandonedReplay(_ turns: [[String: Any]]) -> Bool {
+        guard role == .assistant, text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              imageSources.isEmpty, attachments.isEmpty else { return false }
+        // A reply that only thought is still a reply.
+        let endedEarly = incompleteReason.map { Self.incompleteLabels[$0] != nil } ?? false
+        if !endedEarly, !reasoning.isEmpty { return false }
+        guard turns.count == 1, turns[0]["tool_calls"] == nil else { return false }
+        return (turns[0]["content"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true
+    }
+
     /// Pages the reply drew on: the source parts saved with it, or else the
     /// pages its web searches and page reads returned.
     var sources: [SourceLink] {
