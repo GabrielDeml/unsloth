@@ -9,21 +9,46 @@ struct SearchImage: Equatable {
     var id: String
     var title: String
     var domain: String
+    /// What the picture was searched for, when the model asked for it by name.
+    var subject: String?
 }
 
 extension ChatMessage {
-    /// The pictures this reply's web searches returned, by id. Only these
+    /// The pictures this reply's web searches returned, in order. Only these
     /// tokens are drawn: one the model made up shows nothing, as on the web.
-    var searchImages: [String: SearchImage] {
-        var images: [String: SearchImage] = [:]
+    var searchImageList: [SearchImage] {
+        var images: [SearchImage] = []
+        var seen: Set<String> = []
         for case .toolCall(let call) in parts where call.name == "web_search" {
             guard let stored = call.resultObject, ToolEnvelope.isSearchImagesResult(stored) else { continue }
             for entry in stored["webImages"].array {
-                guard let id = entry["id"].string, images[id] == nil else { continue }
-                images[id] = SearchImage(id: id, title: entry["title"].string ?? "", domain: entry["domain"].string ?? "")
+                guard let id = entry["id"].string, seen.insert(id).inserted else { continue }
+                images.append(SearchImage(
+                    id: id, title: entry["title"].string ?? "", domain: entry["domain"].string ?? "",
+                    subject: entry["subject"].string
+                ))
             }
         }
         return images
+    }
+
+    /// Each text part of a finished reply as it is drawn: with the pictures
+    /// asked for by subject placed under their first mention. Only parts
+    /// that change are listed.
+    fileprivate func placedTexts(_ pictures: [SearchImage]) -> [String: String] {
+        guard !isStreaming, pictures.contains(where: { $0.subject != nil }) else { return [:] }
+        let texts = parts.compactMap { part -> String? in
+            if case .text(let text) = part { return text }
+            return nil
+        }
+        var placed: [String: String] = [:]
+        var seen: Set<String> = []
+        // A part repeated word for word is drawn as its first copy is.
+        for (text, shown) in zip(texts, SubjectImages.place(in: texts, pictures: pictures))
+        where seen.insert(text).inserted && shown != text {
+            placed[text] = shown
+        }
+        return placed
     }
 }
 
@@ -32,6 +57,8 @@ struct ReplyImageContext: Equatable {
     var messageID: String
     var threadID: String
     var searchImages: [String: SearchImage]
+    /// Text parts with pictures placed by subject, keyed by the part's text.
+    var placedTexts: [String: String]
 }
 
 private struct ReplyImageContextKey: EnvironmentKey {
@@ -49,8 +76,11 @@ extension View {
     /// Lets the Markdown of `message` draw its search pictures and the
     /// images it names in the chat's sandbox.
     func replyImages(of message: ChatMessage) -> some View {
-        environment(\.replyImageContext, ReplyImageContext(
-            messageID: message.id, threadID: message.threadID, searchImages: message.searchImages
+        let pictures = message.searchImageList
+        return environment(\.replyImageContext, ReplyImageContext(
+            messageID: message.id, threadID: message.threadID,
+            searchImages: Dictionary(pictures.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
+            placedTexts: message.placedTexts(pictures)
         ))
     }
 }

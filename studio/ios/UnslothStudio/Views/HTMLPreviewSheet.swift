@@ -94,19 +94,25 @@ enum HTMLPreview {
 
 /// An HTML block from a reply, running in a sandboxed web view: scripts
 /// on, nothing loaded from the network, no cookies or storage shared with
-/// the app or kept afterwards, and links opened in the browser.
+/// the app or kept afterwards, and links opened in the browser once the
+/// reader agrees.
 struct HTMLPreviewSheet: View {
     let html: String
 
     @Environment(\.dismiss) private var dismiss
     @State private var rules: WKContentRuleList?
     @State private var failed = false
+    /// A link the page wants to open, waiting for the reader's answer.
+    @State private var pendingLink: URL?
+    /// After a declined link the page is not heard for a moment, so a page
+    /// that keeps asking cannot keep the reader from reaching Done.
+    @State private var quietUntil = Date.distantPast
 
     var body: some View {
         NavigationStack {
             Group {
                 if let rules {
-                    SandboxedHTMLView(html: html, rules: rules)
+                    SandboxedHTMLView(html: html, rules: rules, onOpenLink: ask)
                         .ignoresSafeArea(edges: .bottom)
                 } else if failed {
                     ContentUnavailableView("Preview unavailable", systemImage: "exclamationmark.triangle")
@@ -123,6 +129,18 @@ struct HTMLPreviewSheet: View {
                     Button("Done") { dismiss() }
                 }
             }
+            // A page's script can click a link by itself, so leaving the app
+            // always takes the reader's answer, with the site named.
+            .alert(
+                "Open \(pendingLink?.host() ?? "this site")?",
+                isPresented: Binding(get: { pendingLink != nil }, set: { if !$0 { pendingLink = nil } }),
+                presenting: pendingLink
+            ) { url in
+                Button("Open") { UIApplication.shared.open(url) }
+                Button("Cancel", role: .cancel) { quietUntil = .now.addingTimeInterval(2) }
+            } message: { _ in
+                Text("The preview wants to open this site in your browser.")
+            }
         }
         .task {
             do {
@@ -132,13 +150,20 @@ struct HTMLPreviewSheet: View {
             }
         }
     }
+
+    private func ask(_ url: URL) {
+        guard pendingLink == nil, Date.now >= quietUntil,
+              let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return }
+        pendingLink = url
+    }
 }
 
 private struct SandboxedHTMLView: UIViewRepresentable {
     let html: String
     let rules: WKContentRuleList
+    let onOpenLink: (URL) -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeCoordinator() -> Coordinator { Coordinator(onOpenLink: onOpenLink) }
 
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
@@ -158,12 +183,20 @@ private struct SandboxedHTMLView: UIViewRepresentable {
         return webView
     }
 
-    func updateUIView(_ webView: WKWebView, context: Context) {}
+    func updateUIView(_ webView: WKWebView, context: Context) {
+        context.coordinator.onOpenLink = onOpenLink
+    }
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+        var onOpenLink: (URL) -> Void
+
+        init(onOpenLink: @escaping (URL) -> Void) {
+            self.onOpenLink = onOpenLink
+        }
+
         /// Only the page itself and the frames it builds from its own
-        /// content load inside the preview. A tapped web link opens in the
-        /// browser; any other navigation is refused.
+        /// content load inside the preview. An activated web link is offered
+        /// to the browser; any other navigation is refused.
         func webView(
             _ webView: WKWebView,
             decidePolicyFor navigationAction: WKNavigationAction,
@@ -175,12 +208,12 @@ private struct SandboxedHTMLView: UIViewRepresentable {
                 decisionHandler(.allow)
                 return
             }
-            if navigationAction.navigationType == .linkActivated, let url { openInBrowser(url) }
+            if navigationAction.navigationType == .linkActivated, let url { onOpenLink(url) }
             decisionHandler(.cancel)
         }
 
-        /// `target="_blank"` links open in the browser; pages the script
-        /// opens on its own are refused.
+        /// `target="_blank"` links are offered to the browser; pages the
+        /// script opens on its own are refused.
         func webView(
             _ webView: WKWebView,
             createWebViewWith configuration: WKWebViewConfiguration,
@@ -188,14 +221,9 @@ private struct SandboxedHTMLView: UIViewRepresentable {
             windowFeatures: WKWindowFeatures
         ) -> WKWebView? {
             if navigationAction.navigationType == .linkActivated, let url = navigationAction.request.url {
-                openInBrowser(url)
+                onOpenLink(url)
             }
             return nil
-        }
-
-        private func openInBrowser(_ url: URL) {
-            guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return }
-            UIApplication.shared.open(url)
         }
     }
 }

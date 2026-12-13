@@ -9,8 +9,10 @@ struct MarkdownView: View {
     let text: String
     var isStreaming = false
 
+    @Environment(\.replyImageContext) private var imageContext
+
     var body: some View {
-        let blocks = MarkdownCache.blocks(for: text, cache: !isStreaming)
+        let blocks = MarkdownCache.blocks(for: imageContext?.placedTexts[text] ?? text, cache: !isStreaming)
         MarkdownBlocksView(blocks: blocks)
             .environment(\.isStreamingTail, isStreaming)
             .environment(\.isReplyStreaming, isStreaming)

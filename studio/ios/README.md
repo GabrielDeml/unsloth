@@ -18,11 +18,13 @@ Native:
   and operators as symbols, real superscripts and subscripts, fractions and
   roots on one line. Prices like $5 stay text
 - Pictures in replies: the web search pictures the model places in its
-  answer, images from the chat's sandbox and embedded images. Tap one to view
-  it full screen
+  answer (in text, lists, headings or tables) and the ones it looks up by
+  name after answering, drawn where the answer first names them, as in the
+  web app; also images from the chat's sandbox and embedded images. Tap one
+  to view it full screen
 - Preview for HTML code blocks in a finished reply: the page runs in a
   sandboxed view with no network access and no access to the app's sign-in;
-  links open in Safari
+  a link opens in Safari only after you confirm the site
 - Replies run on the server, as in the web app: a reply keeps going when you
   lock the phone, switch apps or open another chat, and is picked up again
   when you come back. Stop also stops a reply started on another device. The

@@ -119,7 +119,9 @@ enum MarkdownParser {
 
             if let heading = heading(trimmed) {
                 flushParagraph()
-                blocks.append(.heading(level: heading.level, text: heading.text))
+                let (text, images) = takingImageTokens(from: heading.text)
+                if !text.isEmpty || images.isEmpty { blocks.append(.heading(level: heading.level, text: text)) }
+                blocks += images.map(MarkdownBlock.image)
                 index += 1
                 continue
             }
@@ -149,14 +151,25 @@ enum MarkdownParser {
             if isTableRow(trimmed), index + 1 < lines.count,
                isTableSeparator(lines[index + 1].trimmingCharacters(in: .whitespaces)) {
                 flushParagraph()
-                let header = tableCells(trimmed)
+                // Pictures named in cells are drawn under the table.
+                var tableImages: [MarkdownImage] = []
+                func rowCells(_ row: String) -> [String] {
+                    let cells = tableCells(row)
+                    guard mayHoldImageToken(row) else { return cells }
+                    return cells.map { cell in
+                        let (text, images) = takingImageTokens(from: cell)
+                        tableImages += images
+                        return text
+                    }
+                }
+                let header = rowCells(trimmed)
                 index += 2
                 var rows: [[String]] = []
                 while index < lines.count {
                     let candidate = lines[index].trimmingCharacters(in: .whitespaces)
                     // A row that is still streaming has only its leading pipe.
                     guard isTableRow(candidate) || candidate.hasPrefix("|") else { break }
-                    var cells = tableCells(candidate)
+                    var cells = rowCells(candidate)
                     if cells.count < header.count {
                         cells += Array(repeating: "", count: header.count - cells.count)
                     }
@@ -164,6 +177,7 @@ enum MarkdownParser {
                     index += 1
                 }
                 blocks.append(.table(header: header, rows: rows))
+                blocks += tableImages.map(MarkdownBlock.image)
                 continue
             }
 
@@ -273,14 +287,20 @@ enum MarkdownParser {
                     childLines.append(dropIndent(raw, upTo: continuationIndent))
                 }
             }
-            if !textLines.isEmpty {
-                items[items.count - 1].text += "\n" + textLines.joined(separator: "\n")
+            var lines: [String] = []
+            for line in textLines {
+                let (text, images) = takingImageTokens(from: line)
+                if !text.isEmpty { lines.append(text) }
+                items[items.count - 1].children += images.map(MarkdownBlock.image)
+            }
+            if !lines.isEmpty {
+                items[items.count - 1].text += (items[items.count - 1].text.isEmpty ? "" : "\n") + lines.joined(separator: "\n")
             }
             while let last = childLines.last, last.trimmingCharacters(in: .whitespaces).isEmpty {
                 childLines.removeLast()
             }
             if !childLines.isEmpty {
-                items[items.count - 1].children = parse(lines: childLines, depth: depth + 1)
+                items[items.count - 1].children += parse(lines: childLines, depth: depth + 1)
             }
             continuation.removeAll()
             openFence = nil
@@ -309,11 +329,13 @@ enum MarkdownParser {
                 // A fence opened on the marker line ("1. ```bash") is the
                 // item's first child block, not its text.
                 let opensFence = fenceOpening(text) != nil
+                // Pictures named on the item's lines are drawn under its text.
+                let (itemText, images) = opensFence ? ("", []) : takingImageTokens(from: text)
                 items.append(MarkdownListItem(
                     depth: max(indentStack.count - 1, 0),
                     marker: marker.marker,
-                    text: opensFence ? "" : text,
-                    children: []
+                    text: itemText,
+                    children: images.map(MarkdownBlock.image)
                 ))
                 continuationIndent = marker.indent + 2
                 if opensFence {
@@ -535,7 +557,7 @@ enum MarkdownParser {
     /// Takes the picture tokens out of a line of prose, leaving code spans
     /// alone, so they can be drawn after the paragraph.
     private static func takingImageTokens(from line: String) -> (String, [MarkdownImage]) {
-        guard line.contains("[[img:") else { return (line, []) }
+        guard mayHoldImageToken(line) else { return (line, []) }
         var text = ""
         var images: [MarkdownImage] = []
         var rest = Substring(line)
@@ -552,6 +574,17 @@ enum MarkdownParser {
             rest = rest.dropFirst()
         }
         return (text.trimmingCharacters(in: .whitespaces), images)
+    }
+
+    /// Whether `text` has a "[[" a token could start with. Run on most lines
+    /// of every snapshot while a reply streams, so it only looks at bytes.
+    private static func mayHoldImageToken(_ text: String) -> Bool {
+        var previous: UInt8 = 0
+        for byte in text.utf8 {
+            if byte == UInt8(ascii: "["), previous == byte { return true }
+            previous = byte
+        }
+        return false
     }
 
     // MARK: Indentation helpers

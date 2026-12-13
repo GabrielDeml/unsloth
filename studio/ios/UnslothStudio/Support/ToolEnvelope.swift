@@ -136,11 +136,16 @@ enum ToolEnvelope {
 
     /// Search text without its `[[img:…]]` picture tokens (and the blank
     /// line before a token on its own line), as the web app sends it back.
+    /// Tokens inside code are code, and stay.
     static func removingImageTokens(from text: String) -> String {
         guard text.contains("[[img:") else { return text }
-        return imageToken.stringByReplacingMatches(
-            in: text, range: NSRange(text.startIndex..., in: text), withTemplate: ""
-        )
+        let code = MarkdownCode.regions(in: text)
+        let result = NSMutableString(string: text)
+        for match in imageToken.matches(in: text, range: NSRange(location: 0, length: result.length)).reversed()
+        where !MarkdownCode.contains(code, match.range.location) {
+            result.deleteCharacters(in: match.range)
+        }
+        return result as String
     }
 
     private static let imageToken = try! NSRegularExpression(
