@@ -174,7 +174,7 @@ extension ChatStore {
             return TitleRequest(payload: payload, streamed: true)
         }
         guard let status, status.hasModel, let model = status.activeModel else { return nil }
-        payload["model"] = model
+        payload["model"] = chosenLoadedCheckpoint ?? model
         payload["top_p"] = 0.9
         payload["top_k"] = 20
         payload["repetition_penalty"] = 1.0

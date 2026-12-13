@@ -195,6 +195,11 @@ extension ChatStore {
             )
         }
         // The id the model is loaded by, which is what the web app records.
+        // A model picked from several loaded is named by itself, not by a
+        // status that may still describe the model before it.
+        if let answering = answeringLoadedModel {
+            return ModelStamp(modelID: answering.loadID, ggufVariant: answering.quant, label: activeModelTitle, providerType: "local")
+        }
         guard let status, status.hasModel, let modelID = status.modelIdentifier ?? status.activeModel else { return nil }
         return ModelStamp(modelID: modelID, ggufVariant: status.ggufVariant, label: activeModelTitle, providerType: "local")
     }

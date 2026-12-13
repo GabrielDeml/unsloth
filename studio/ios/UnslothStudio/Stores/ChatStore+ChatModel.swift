@@ -17,12 +17,15 @@ struct ChatModelHint: Equatable {
 struct ModelSwapConfirmation: Identifiable, Equatable {
     enum Action: Equatable {
         case load(LocalModel, variant: String?, options: LoadOptions? = nil)
-        case unload
+        /// One of several models kept loaded, or `nil` for the active one.
+        case unload(LoadedModel?)
     }
 
     let id = UUID()
     var action: Action
     var running: Int
+    /// The model an unload stops replies on.
+    var modelName: String?
 
     var title: String { running == 1 ? "Stop the reply in progress?" : "Stop \(running) replies in progress?" }
 
@@ -31,7 +34,7 @@ struct ModelSwapConfirmation: Identifiable, Equatable {
         let stops = running == 1 ? "stops it where it is" : "stops them where they are"
         switch action {
         case .load: return "\(what) with the model on the server. Loading another model \(stops)."
-        case .unload: return "\(what) with this model. Unloading it \(stops)."
+        case .unload: return "\(what) with \(modelName ?? "this model"). Unloading it \(stops)."
         }
     }
 
@@ -51,6 +54,7 @@ extension ChatStore {
     /// model on the server.
     var modelRecord: (id: String, variant: String?)? {
         if let cloudModel { return (cloudModel.id, nil) }
+        if let answering = answeringLoadedModel { return (answering.loadID, answering.quant) }
         guard let status, status.hasModel else { return nil }
         let id = status.modelIdentifier ?? status.activeModel ?? ""
         return id.isEmpty ? nil : (id, status.ggufVariant)
@@ -69,6 +73,10 @@ extension ChatStore {
                       $0.id == target.providerID && $0.models.contains(target.modelID)
                   }) else { return }
             adoptCloudModel(target.modelID, in: connection)
+        } else if let loaded = loadedModel(answering: id, variant: thread.modelGgufVariant) {
+            // Already in memory beside others: answers with no reload.
+            if cloudModel != nil { selectCloudModel(nil) }
+            switchLoadedModel(to: loaded)
         } else if isServing(modelID: id, variant: thread.modelGgufVariant) {
             if cloudModel != nil { selectCloudModel(nil) }
         } else {
@@ -87,7 +95,7 @@ extension ChatStore {
 
     /// Ollama, connection and file-path ids are compared exactly; Hugging
     /// Face repo ids ignore case, as in the web app.
-    static func sameModel(_ lhs: String, _ rhs: String) -> Bool {
+    nonisolated static func sameModel(_ lhs: String, _ rhs: String) -> Bool {
         if lhs == rhs { return true }
         func isOpaque(_ id: String) -> Bool {
             id.hasPrefix("external::") || id.hasPrefix("ollama") || id.hasPrefix("/")
@@ -108,6 +116,11 @@ extension ChatStore {
     /// quantization has to be chosen in the model list first.
     func loadHintedModel() async -> Bool {
         guard let (hint, model) = openChatModelHint else { return true }
+        // Loaded beside others since the chat was opened: no load needed.
+        if let loaded = loadedModel(answering: hint.modelID, variant: hint.variant) {
+            await useLoadedModel(loaded)
+            return true
+        }
         var variant = model.requiresVariant ? hint.variant : nil
         if model.requiresVariant, variant == nil {
             let variants = await downloadedVariants(of: model)
@@ -151,13 +164,13 @@ extension ChatStore {
     /// How full the loaded model's context was after the open chat's latest
     /// reply, when the server reports the model's window.
     var openChatContextUsage: (used: Int, window: Int)? {
-        guard cloudModel == nil, let status, status.hasModel,
+        guard cloudModel == nil, let status, status.hasModel, statusDescribesAnsweringModel,
               let window = status.contextLength, window > 0,
               let usage = messages.last(where: { $0.role == .assistant && $0.contextUsage != nil })?.contextUsage,
               usage.usedTokens <= window else { return nil }
         // Figures from another model count tokens differently.
         if let model = usage.modelID {
-            let served = [status.modelIdentifier, status.activeModel].compactMap { $0 }
+            let served = [status.modelIdentifier, status.activeModel, answeringLoadedModel?.loadID].compactMap { $0 }
             guard served.contains(where: { Self.sameModel($0, model) }) else { return nil }
         }
         return (usage.usedTokens, window)
@@ -186,8 +199,8 @@ extension ChatStore {
         switch confirmation.action {
         case .load(let model, let variant, let options):
             return await load(model, variant: variant, options: options, stoppingReplies: true)
-        case .unload:
-            return await unloadActiveModel(stoppingReplies: true)
+        case .unload(let loaded):
+            return await unloadActiveModel(loaded, stoppingReplies: true)
         }
     }
 }

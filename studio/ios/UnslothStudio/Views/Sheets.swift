@@ -180,7 +180,9 @@ struct ModelPickerSheet: View {
                 }
             }
         }
-        if let status = chat.status, status.hasModel {
+        if chat.choosesAmongLoadedModels {
+            loadedModelsSection
+        } else if let status = chat.status, status.hasModel {
             // The buttons go under the name at the largest text sizes.
             let layout = dynamicTypeSize.isAccessibilitySize
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
@@ -220,9 +222,47 @@ struct ModelPickerSheet: View {
                     .font(.subheadline.weight(.medium))
                     .buttonStyle(.bordered)
                     .tint(Theme.mutedForeground)
+                    .accessibilityLabel("Unload \(serverModelTitle(status))")
                 }
             }
         }
+    }
+
+    /// Every model the server keeps loaded, each one selectable, when there
+    /// is more than one.
+    private var loadedModelsSection: some View {
+        Section {
+            ForEach(chat.loadedModels) { loaded in
+                LoadedModelRow(
+                    loaded: loaded,
+                    subtitle: loadedModelSubtitle(loaded),
+                    onChoose: {
+                        failure = nil
+                        Haptics.tap()
+                        Task { await chat.useLoadedModel(loaded) }
+                        dismiss()
+                    },
+                    onUnload: {
+                        failure = nil
+                        Task { failure = await chat.unloadActiveModel(loaded) }
+                    }
+                )
+            }
+        } header: {
+            Text(chat.cloudModel == nil ? "Loaded" : "Loaded on the server")
+        } footer: {
+            Text("The server keeps these models loaded. Choose the one that answers.")
+        }
+    }
+
+    /// The quantization, and for the model that answers, what its status reports.
+    private func loadedModelSubtitle(_ loaded: LoadedModel) -> String {
+        var pieces = [loaded.quant].compactMap { $0 }
+        if let status = chat.status, chat.answeringLoadedModel?.isSame(as: loaded) == true,
+           chat.statusDescribesAnsweringModel {
+            pieces += loadedDetails(status)
+        }
+        return pieces.isEmpty ? "Ready" : pieces.joined(separator: " · ")
     }
 
     private func serverModelTitle(_ status: InferenceStatus) -> String {
@@ -231,10 +271,18 @@ struct ModelPickerSheet: View {
 
     private func modelRow(_ model: LocalModel) -> some View {
         let isServing = chat.status?.isServing(model) ?? false
-        let isActive = isServing && chat.cloudModel == nil
+        // With several models loaded, only the one that answers is checked.
+        let loaded = chat.loadedModel(for: model)
+        let isAnswering = loaded.map { $0.isSame(as: chat.answeringLoadedModel ?? $0) } ?? isServing
+        let isActive = isAnswering && chat.cloudModel == nil
         let isLoading = chat.loadProgress?.loadID == model.loadID || resolvingVariants == model.loadID
         return Button {
-            if isServing {
+            if let loaded {
+                // Already in memory beside others: answers with no reload.
+                Haptics.tap()
+                Task { await chat.useLoadedModel(loaded) }
+                dismiss()
+            } else if isServing {
                 // Already in memory: just switch back to it.
                 chat.useServerModel()
                 Haptics.tap()
@@ -319,13 +367,18 @@ struct ModelPickerSheet: View {
     }
 
     private func loadedSubtitle(_ status: InferenceStatus) -> String {
+        let pieces = loadedDetails(status)
+        return pieces.isEmpty ? "Ready" : pieces.joined(separator: " · ")
+    }
+
+    private func loadedDetails(_ status: InferenceStatus) -> [String] {
         var pieces: [String] = []
         if let context = status.contextLength, context > 0 {
             pieces.append("\(context.formatted(.number.notation(.compactName))) context")
         }
         if status.isVision { pieces.append("Vision") }
         if status.supportsReasoning { pieces.append("Reasoning") }
-        return pieces.isEmpty ? "Ready" : pieces.joined(separator: " · ")
+        return pieces
     }
 
     private func refresh() async {

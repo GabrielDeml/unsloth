@@ -562,6 +562,8 @@ struct InferenceStatus: Equatable {
     var ggufVariant: String?
     var loading: [String]
     var loaded: [String]
+    /// Every model kept in memory, the one this status describes first.
+    var servingModels: [LoadedModel]
     var isVision: Bool
     var isGGUF: Bool
     var isMLX: Bool
@@ -599,6 +601,7 @@ struct InferenceStatus: Equatable {
         reasoningEffortDefault = json["reasoning_effort_default"].string
         reasoningAlwaysOn = json["reasoning_always_on"].bool ?? false
         supportsTools = json["supports_tools"].bool ?? false
+        servingModels = LoadedModel.list(in: json, activeModel: activeModel, activeQuant: ggufVariant)
     }
 
     /// Model name without the size/quant suffix some sources append.

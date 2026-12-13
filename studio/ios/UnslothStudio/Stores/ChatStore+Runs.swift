@@ -94,6 +94,8 @@ final class ReplyFollower {
     var saveFailed = false
     /// The model the reply was sent to, which its context figures belong to.
     var modelID: String?
+    /// Its quantization: two of one repository can be loaded side by side.
+    var modelVariant: String?
 
     var assistantID: String { message.id }
 
@@ -269,6 +271,8 @@ extension ChatStore {
         // Stop ends the wait for the reads.
         let stopped: @MainActor () -> Bool = { [weak reply] in reply?.stopRequested ?? true }
         let context = Task { await refreshReplyContext(threadID: thread.id, endedBy: stopped) }
+        // A model just picked from those loaded: the request describes it, not the one before.
+        let answering = Task { await readAnsweringModelStatus() }
         if studioToolsOn { Task { await refreshToolCallsPaused() } }
         // History writes are ordered: thread, then the user turn, then the reply.
         // The thread is created again on a later turn if an earlier
@@ -283,12 +287,13 @@ extension ChatStore {
             await saveMessage(user)
         }
         await context.value
+        await answering.value
         guard owns(reply) else { return }
         guard !reply.stopRequested else { return finishUnsent(reply, error: nil) }
         // The request is built again from what was read, unless another
         // model was selected meanwhile (opening another chat does that): the
         // reply then goes to the model it was sent to, as built at the tap.
-        if modelRecord?.id == reply.modelID {
+        if modelRecord?.id == reply.modelID, modelRecord?.variant == reply.modelVariant {
             request.payload = completionPayload(history: reply.history, cancelID: reply.runID, threadID: thread.id)
         }
 

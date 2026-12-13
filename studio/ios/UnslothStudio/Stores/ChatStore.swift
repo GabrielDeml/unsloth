@@ -40,6 +40,9 @@ final class ChatStore {
     private(set) var connections: [ProviderConnection] = []
     /// A cloud model chosen in place of the model loaded on the server.
     private(set) var cloudModel: CloudModel?
+    /// The model that answers when the server keeps several loaded (see
+    /// ChatStore+LoadedModels); `nil` is the server's active model.
+    var loadedChoice: LoadedModel?
 
     /// Bumped on every streamed flush so the transcript can follow the tail.
     var streamTick = 0
@@ -178,6 +181,7 @@ final class ChatStore {
     var activeModelTitle: String {
         if let cloudModel { return cloudModel.title }
         guard let status, status.hasModel else { return "Select model" }
+        if let answering = answeringLoadedModel { return title(of: answering) }
         if let match = models.first(where: { status.isServing($0) }) { return match.displayName }
         return status.title
     }
@@ -222,6 +226,9 @@ final class ChatStore {
     func start() async throws {
         let statusJSON = try await api.send("GET", "/api/inference/status")
         status = InferenceStatus(json: statusJSON)
+        // A model kept loaded with none active (the active one was unloaded
+        // beside it) answers; its own status is read for it.
+        if settleLoadedChoice() { await refreshStatus() }
         cloudModel = CloudModel.restore()
         async let threads: Void = refreshThreads()
         async let models = refreshModels()
@@ -250,6 +257,7 @@ final class ChatStore {
         providerTraits = [:]
         cloudModel = nil
         CloudModel.persist(nil)
+        loadedChoice = nil
         loadProgress = nil
         decidedApprovals = []
         pendingTitleThreads = []
@@ -512,7 +520,15 @@ final class ChatStore {
 
     func refreshStatus() async {
         do {
-            status = InferenceStatus(json: try await api.send("GET", "/api/inference/status"))
+            // With several models loaded, the status of the chosen one: its
+            // context window, vision, thinking and tools.
+            let choice = loadedChoice
+            let query = choice.map { [URLQueryItem(name: "model", value: $0.checkpoint)] } ?? []
+            let fresh = InferenceStatus(json: try await api.send("GET", "/api/inference/status", query: query))
+            // Another model was chosen meanwhile; its own read follows.
+            guard choice == loadedChoice else { return }
+            status = fresh
+            if settleLoadedChoice() { await refreshStatus() }
         } catch {
             report(error)
         }
@@ -603,8 +619,10 @@ final class ChatStore {
                 let detail = deferred["detail"].string ?? deferred["detail"]["message"].string ?? "The model failed to load."
                 throw APIError.server(status: deferred["status_code"].int ?? 500, message: detail)
             }
-            // A model loaded on the server replaces a cloud selection.
+            // A model loaded on the server replaces a cloud selection, and
+            // answers from now on even when others stay loaded.
             selectCloudModel(nil)
+            loadedChoice = nil
             Haptics.success()
         } catch {
             guard session == self.session else { return nil }
@@ -619,16 +637,21 @@ final class ChatStore {
         }
         await refreshStatus()
         guard session == self.session else { return nil }
+        if failure == nil { await answer(with: model, variant: variant) }
         if failure == nil, let threadID, status?.isServing(model) == true { rememberModel(inThread: threadID) }
         return failure
     }
 
     /// Returns an error message when the model could not be unloaded.
+    /// `loaded` names one of several models kept loaded; `nil` is the
+    /// model the status describes.
     @discardableResult
-    func unloadActiveModel(stoppingReplies: Bool = false) async -> String? {
-        guard let status, let path = status.modelIdentifier ?? status.activeModel else { return nil }
+    func unloadActiveModel(_ loaded: LoadedModel? = nil, stoppingReplies: Bool = false) async -> String? {
+        guard let status, let path = loaded?.checkpoint ?? status.modelIdentifier ?? status.activeModel else { return nil }
         let session = self.session
-        if stoppingReplies, openReplyIsLocal { stop() }
+        // The open chat's reply is stopped only when it comes from this model.
+        let answers = loaded.map { $0.isSame(as: answeringLoadedModel ?? $0) } ?? true
+        if stoppingReplies, answers, openReplyIsLocal { stop() }
         var failure: String?
         var body: [String: Any] = ["model_path": path]
         if stoppingReplies { body["force_cancel_active"] = true }
@@ -637,7 +660,8 @@ final class ChatStore {
         } catch {
             guard session == self.session else { return nil }
             if !stoppingReplies, let running = Self.repliesBlockingSwap(error) {
-                swapConfirmation = ModelSwapConfirmation(action: .unload, running: running)
+                let name = loaded.map(title(of:)) ?? models.first(where: { status.isServing($0) })?.displayName ?? status.title
+                swapConfirmation = ModelSwapConfirmation(action: .unload(loaded), running: running, modelName: name)
             } else {
                 failure = report(error)
             }
@@ -962,6 +986,7 @@ final class ChatStore {
             threadID: thread.id, runID: runID, message: assistant, history: history, startedHere: true
         )
         reply.modelID = modelRecord?.id
+        reply.modelVariant = modelRecord?.variant
         // Noted first, so the request below offers the hand-off.
         noteResearchHandoff(runID: runID, threadID: thread.id)
         let request = ReplyRequest(
@@ -1141,7 +1166,7 @@ final class ChatStore {
         }
 
         var payload: [String: Any] = [
-            "model": cloudModel?.modelID ?? status?.activeModel ?? "default",
+            "model": cloudModel?.modelID ?? chosenLoadedCheckpoint ?? status?.activeModel ?? "default",
             "messages": apiMessages,
             "stream": true,
             "stream_options": ["include_usage": true],

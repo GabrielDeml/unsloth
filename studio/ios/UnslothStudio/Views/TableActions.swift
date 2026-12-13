@@ -52,11 +52,19 @@ struct TableFullScreenSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView([.horizontal, .vertical]) {
-                TableGrid(header: header, rows: rows)
-                    .padding(16)
+            GeometryReader { geometry in
+                ScrollView([.horizontal, .vertical]) {
+                    TableGrid(header: header, rows: rows)
+                        .padding(16)
+                        // A two-way scroll view centres content smaller
+                        // than itself; a small table belongs at the top.
+                        .frame(
+                            minWidth: geometry.size.width,
+                            minHeight: geometry.size.height,
+                            alignment: .topLeading
+                        )
+                }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Theme.background)
             .navigationTitle("Table")
             .navigationBarTitleDisplayMode(.inline)

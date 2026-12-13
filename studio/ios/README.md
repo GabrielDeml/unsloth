@@ -64,6 +64,11 @@ Native:
   when that needs no loading, and offers a one-tap Load otherwise. The slider
   button on a GGUF model loads it with a chosen context length and KV cache
   type, showing the server's memory estimate
+- When Full Studio keeps several models loaded at once, the model list
+  shows each loaded model as its own row. Tap one to choose which model
+  answers, or unload any of them on its own. Each chat remembers the loaded
+  model it last used and switches back to it with no reload. The model name
+  at the top and the context ring follow the chosen model
 - Cloud models: chat through the connections saved on the server (OpenAI,
   Anthropic, OpenRouter, another OpenAI-compatible server, and so on) without
   loading anything locally
@@ -258,8 +263,11 @@ server, is listed with a note and will not answer from the phone.
 - Projects are created, renamed, deleted and given files in the web app
   (Full Studio). The phone lists projects by recent use; the web app's
   manual order, and projects pinned or filed in a section there, are not
-  followed. Unread marks are per device and are not set by snoozed chats
-  waking or by scheduled tasks.
+  followed. Unread marks are per device and are not set by scheduled
+  tasks.
+- Turning "Keep multiple models loaded" on or off is done in Full Studio.
+  Loading a model from the phone still replaces the server's active model
+  rather than adding one beside it.
 - Response length and the advanced sampling values are per device, not per
   chat. Which tools are on is per device too.
 - Drafts are kept on the device only and cleared on sign-out.

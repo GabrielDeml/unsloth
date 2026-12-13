@@ -115,22 +115,38 @@ extension ChatStore {
         )
         follower.isLive = true
 
-        var payload = completionPayload(history: history, cancelID: runID, threadID: thread.id)
+        let request = ReplyRequest(
+            thread: thread, unsavedUserMessage: nil, userMessageID: history.last?.id ?? "",
+            payload: continuationPayload(history: history, text: text, runID: runID, threadID: thread.id),
+            carriesImages: false, firstQuestion: history.first { $0.role == .user }?.text
+        )
+        let record = modelRecord
+        register(follower)
+        follower.task = Task { [weak self] in
+            guard let self else { return }
+            var request = request
+            // A model just picked from those loaded: built again once its
+            // status is read, unless another model was selected meanwhile.
+            if !self.statusDescribesAnsweringModel {
+                await self.readAnsweringModelStatus()
+                if self.modelRecord?.id == record?.id, self.modelRecord?.variant == record?.variant {
+                    request.payload = self.continuationPayload(history: history, text: text, runID: runID, threadID: thread.id)
+                }
+            }
+            await self.streamLive(follower, request: request)
+        }
+    }
+
+    /// The request that resumes `text` as the last assistant turn.
+    private func continuationPayload(history: [ChatMessage], text: String, runID: String, threadID: String) -> [String: Any] {
+        var payload = completionPayload(history: history, cancelID: runID, threadID: threadID)
         var outbound = payload["messages"] as? [[String: Any]] ?? []
         outbound.append(["role": "assistant", "content": text])
-        if let providerType, Self.prefillRejectingProviders.contains(providerType) {
+        if let providerType = cloudModel?.providerType, Self.prefillRejectingProviders.contains(providerType) {
             outbound.append(["role": "user", "content": Self.continueInstruction])
         }
         payload["messages"] = outbound
         payload["continue_final_message"] = true
-
-        let request = ReplyRequest(
-            thread: thread, unsavedUserMessage: nil, userMessageID: history.last?.id ?? "",
-            payload: payload, carriesImages: false, firstQuestion: history.first { $0.role == .user }?.text
-        )
-        register(follower)
-        follower.task = Task { [weak self] in
-            await self?.streamLive(follower, request: request)
-        }
+        return payload
     }
 }
