@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026-present the Unsloth AI Inc. team. All rights reserved. See /studio/LICENSE.AGPL-3.0
+
+import Foundation
+import Observation
+
+/// How tool calls are approved, as the web app's permission levels. Full
+/// access and the no-prompt level are left to the web app.
+enum ToolPermissionMode: String, CaseIterable, Identifiable {
+    /// Every call waits for Allow or Deny.
+    case ask
+    /// Only calls that look risky wait; the rest run.
+    case auto
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .ask: return "Ask for approval"
+        case .auto: return "Approve for me"
+        }
+    }
+}
+
+/// The server's tools as this device uses them: which are switched on (kept
+/// per device, like web search), and what the account offers.
+@MainActor
+@Observable
+final class ChatTools {
+    private enum Keys {
+        static let code = "chat.codeToolsEnabled"
+        static let mcp = "chat.mcpEnabled"
+        static let permission = "chat.toolPermissionMode"
+    }
+
+    private let defaults = UserDefaults.standard
+
+    /// Python, the terminal and file edits in the chat's sandbox.
+    var codeEnabled: Bool { didSet { defaults.set(codeEnabled, forKey: Keys.code) } }
+    var mcpEnabled: Bool { didSet { defaults.set(mcpEnabled, forKey: Keys.mcp) } }
+    var permissionMode: ToolPermissionMode {
+        didSet { defaults.set(permissionMode.rawValue, forKey: Keys.permission) }
+    }
+
+    /// MCP servers switched on for the account; MCP is offered only with one.
+    var enabledMCPServers = 0
+    /// Tools the user chose to always allow, by chat, until the app quits.
+    var alwaysAllowed: [String: Set<String>] = [:]
+
+    init() {
+        codeEnabled = defaults.bool(forKey: Keys.code)
+        mcpEnabled = defaults.bool(forKey: Keys.mcp)
+        permissionMode = defaults.string(forKey: Keys.permission).flatMap(ToolPermissionMode.init(rawValue:)) ?? .ask
+    }
+}
+
+extension ChatStore {
+    // MARK: What the model can use
+
+    /// Python, the terminal and file edits run on the Studio server. Cloud
+    /// providers that run code in their own sandbox (OpenAI, Anthropic,
+    /// Gemini) do not get them, as in the web app.
+    var canRunCode: Bool {
+        if let cloudModel {
+            return cloudModel.supportsStudioTools
+                && !["openai", "anthropic", "gemini"].contains(cloudModel.providerType)
+        }
+        return status?.supportsTools ?? false
+    }
+
+    var canUseMCP: Bool { canSearchWeb && tools.enabledMCPServers > 0 }
+
+    /// How many tools the next message can use.
+    var activeToolCount: Int {
+        (settings.webSearchEnabled && canSearchWeb ? 1 : 0)
+            + (tools.codeEnabled && canRunCode ? 1 : 0)
+            + (tools.mcpEnabled && canUseMCP ? 1 : 0)
+    }
+
+    /// The sandbox a chat's tools run in: the project's for a project chat,
+    /// else the chat's own.
+    func sandboxSessionID(for threadID: String) -> String {
+        if let project = threads.first(where: { $0.id == threadID })?.projectID, !project.isEmpty {
+            return "project-\(project)"
+        }
+        return threadID
+    }
+
+    /// The tool fields of a chat request, as the web app sends them.
+    func toolRequestFields(threadID: String) -> [String: Any] {
+        var names: [String] = []
+        if settings.webSearchEnabled, canSearchWeb { names.append("web_search") }
+        if tools.codeEnabled, canRunCode { names += ["python", "terminal", "edit_file", "view_image"] }
+        let mcp = tools.mcpEnabled && canUseMCP
+        guard !names.isEmpty || mcp else { return ["enable_tools": false] }
+        let mode = tools.permissionMode
+        var fields: [String: Any] = [
+            "enable_tools": true,
+            "enabled_tools": names,
+            "mcp_enabled": mcp,
+            "permission_mode": mode.rawValue,
+            "sandbox_level": "high",
+            "bypass_permissions": false,
+            "session_id": sandboxSessionID(for: threadID),
+            // MCP chains run long, so the web app lifts the cap while MCP is on.
+            "max_tool_calls_per_message": mcp ? 9999 : 50,
+            "tool_call_timeout": 600,
+            "background_tool_calls": true,
+            "nudge_tool_calls": cloudModel == nil,
+        ]
+        // "auto" leaves it out, so the server still runs safe calls without asking.
+        if mode == .ask { fields["confirm_tool_calls"] = true }
+        return fields
+    }
+
+    // MARK: MCP servers
+
+    /// Counts the MCP servers switched on for the account. Quiet on failure:
+    /// a server without MCP support offers none.
+    func refreshMCPServers() async {
+        let session = self.session
+        guard let json = try? await api.send("GET", "/api/mcp/servers/", timeout: 20),
+              session == self.session else { return }
+        let count = json.array.filter { $0["is_enabled"].bool ?? true }.count
+        if count != tools.enabledMCPServers { tools.enabledMCPServers = count }
+    }
+
+    // MARK: Approvals
+
+    /// Answers approvals for tools the user chose to always allow in this
+    /// chat. A call that would share the user's image always asks.
+    func allowRemembered(in message: ChatMessage) {
+        guard let allowed = tools.alwaysAllowed[message.threadID], !allowed.isEmpty else { return }
+        for case .toolCall(let call) in message.parts {
+            guard let approvalID = call.approvalID, call.result == nil, call.imageDisclosure == nil,
+                  allowed.contains(call.name), !decidedApprovals.contains(approvalID) else { continue }
+            decide(call, allow: true)
+        }
+    }
+
+    /// Forgets the account's tool state on sign-out or a server change.
+    func resetTools() {
+        tools.enabledMCPServers = 0
+        tools.alwaysAllowed = [:]
+        ToolImageLoader.clear()
+    }
+}

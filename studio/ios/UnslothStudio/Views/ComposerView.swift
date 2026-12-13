@@ -92,13 +92,7 @@ struct ComposerView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         if chat.canSearchWeb {
-                            ToggleChip(
-                                title: "Search",
-                                systemImage: "globe",
-                                isOn: chat.settings.webSearchEnabled
-                            ) {
-                                chat.settings.webSearchEnabled.toggle()
-                            }
+                            ComposerToolsMenu()
                         }
                         reasoningControls
                     }
@@ -305,7 +299,7 @@ struct ComposerView: View {
     }
 }
 
-/// A pill toggle in the composer's control row (Search, Think).
+/// A pill toggle in the composer's control row (Think).
 private struct ToggleChip: View {
     let title: String
     let systemImage: String

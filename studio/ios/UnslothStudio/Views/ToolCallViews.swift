@@ -1,0 +1,614 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026-present the Unsloth AI Inc. team. All rights reserved. See /studio/LICENSE.AGPL-3.0
+
+import SwiftUI
+import UIKit
+
+/// One tool call in a reply: a compact row that says what ran and how it
+/// went, opening to show what went in and what came out. Asks for approval
+/// while the server holds the call, and shows the images the call produced.
+struct ToolCallCard: View {
+    @Environment(AppModel.self) private var app
+    let call: ToolCall
+    /// The reply is still being written, so a call without a result is running.
+    let isStreaming: Bool
+
+    @State private var expanded = false
+
+    private enum Phase {
+        case waiting, running, done, failed, declined, stopped
+    }
+
+    /// The server is holding this call until the user allows or denies it.
+    private var needsApproval: Bool {
+        guard let approvalID = call.approvalID, call.result == nil else { return false }
+        return !app.chat.decidedApprovals.contains(approvalID)
+    }
+
+    private var phase: Phase {
+        if needsApproval { return .waiting }
+        guard call.result != nil else { return isStreaming ? .running : .stopped }
+        switch call.outcome {
+        case .failed?: return .failed
+        case .declined?: return .declined
+        default: return .done
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            header
+            if needsApproval {
+                ToolApprovalCard(call: call)
+            } else if phase == .running, !expanded, !call.liveOutput.isEmpty {
+                ToolTextBox(title: "Output", text: call.liveOutput, followsTail: true)
+            }
+            if expanded {
+                details
+                    .transition(.opacity)
+            }
+            let images = call.images
+            if !images.isEmpty {
+                ToolImagesView(images: images)
+            }
+        }
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        let summary = ToolSummary(call: call, inProgress: phase == .running || phase == .waiting)
+        return Button {
+            withAnimation(.snappy(duration: 0.25)) { expanded.toggle() }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: summary.icon)
+                    .font(.caption.weight(.medium))
+                    .frame(minWidth: 16)
+                    .accessibilityHidden(true)
+                (Text(summary.title).font(.subheadline.weight(.medium))
+                    + Text(summary.detail.map { "  \($0)" } ?? "").font(.footnote.monospaced()))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                statusMark
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .rotationEffect(.degrees(expanded ? 90 : 0))
+                    .accessibilityHidden(true)
+            }
+            .foregroundStyle(Theme.mutedForeground)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(statusText ?? "")
+        .accessibilityHint(expanded ? "Hides the details" : "Shows the details")
+    }
+
+    @ViewBuilder
+    private var statusMark: some View {
+        switch phase {
+        case .running:
+            ProgressView().controlSize(.mini).accessibilityHidden(true)
+        case .failed:
+            Label("Failed", systemImage: "exclamationmark.circle.fill")
+                .labelStyle(.iconOnly)
+                .font(.caption)
+                .foregroundStyle(Theme.destructive)
+        case .declined, .stopped:
+            Text(statusText ?? "")
+                .font(.caption)
+                .foregroundStyle(Theme.mutedForeground)
+                .fixedSize()
+        case .waiting, .done:
+            EmptyView()
+        }
+    }
+
+    private var statusText: String? {
+        switch phase {
+        case .waiting: return "Waiting for approval"
+        case .running: return "In progress"
+        case .failed: return "Failed"
+        case .declined: return "Not run"
+        case .stopped: return "Stopped"
+        case .done: return nil
+        }
+    }
+
+    // MARK: Details
+
+    @ViewBuilder
+    private var details: some View {
+        let input = ToolSummary.input(of: call)
+        let output = call.result ?? call.liveOutput
+        if input.isEmpty, output.isEmpty {
+            Text(phase == .running ? "Nothing to show yet." : "This call returned nothing.")
+                .font(.footnote)
+                .foregroundStyle(Theme.mutedForeground)
+        }
+        if !input.isEmpty {
+            ToolTextBox(title: ToolSummary.inputTitle(of: call), text: input)
+        }
+        if !output.isEmpty {
+            ToolTextBox(title: phase == .failed ? "Error" : "Output", text: output, followsTail: call.result == nil)
+        }
+    }
+}
+
+// MARK: - What a call is
+
+/// The words and symbol a tool call is shown with.
+private struct ToolSummary {
+    var icon: String
+    var title: String
+    var detail: String?
+
+    init(call: ToolCall, inProgress: Bool) {
+        func tense(_ running: String, _ done: String) -> String { inProgress ? running : done }
+        switch call.name {
+        case "web_search", "web_fetch":
+            if let url = call.argument("url") {
+                icon = "link"
+                title = tense("Reading", "Read")
+                detail = URL(string: url)?.host() ?? url
+            } else {
+                icon = "globe"
+                title = tense("Searching", "Searched")
+                detail = call.argument("query") ?? call.argument("q")
+            }
+        case "python":
+            icon = "chevron.left.forwardslash.chevron.right"
+            title = tense("Running Python", "Ran Python")
+            detail = Self.firstLine(call.argument("code"))
+        case "terminal":
+            icon = "terminal"
+            title = tense("Running a command", "Ran a command")
+            detail = Self.firstLine(call.argument("command"))
+        case "edit_file":
+            icon = "pencil"
+            title = tense("Editing", "Edited")
+            detail = call.argument("path")
+        case "view_image":
+            icon = "photo"
+            title = tense("Looking at", "Looked at")
+            detail = call.argument("path")
+        default:
+            if let mcp = ToolEnvelope.mcpTitle(toolName: call.name, provenance: call.provenance) {
+                icon = "server.rack"
+                title = mcp
+            } else {
+                icon = "wrench.and.screwdriver"
+                title = Self.readableName(call.name)
+            }
+            detail = nil
+        }
+    }
+
+    /// "search_knowledge_base" reads as "Search knowledge base".
+    static func readableName(_ name: String) -> String {
+        let words = name.replacingOccurrences(of: "_", with: " ").trimmingCharacters(in: .whitespaces)
+        guard let first = words.first else { return "Tool" }
+        return first.uppercased() + words.dropFirst()
+    }
+
+    private static func firstLine(_ text: String?) -> String? {
+        guard let text else { return nil }
+        let line = text.split(whereSeparator: \.isNewline).first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        return line.map { String($0.trimmingCharacters(in: .whitespaces).prefix(80)) }
+    }
+
+    /// What the call was given, in the most readable form for its tool.
+    static func input(of call: ToolCall) -> String {
+        switch call.name {
+        case "python": return call.argument("code") ?? call.formattedArguments
+        case "terminal": return call.argument("command") ?? call.formattedArguments
+        case "web_search", "web_fetch":
+            return call.argument("url") ?? call.argument("query") ?? call.formattedArguments
+        default: return call.formattedArguments
+        }
+    }
+
+    static func inputTitle(of call: ToolCall) -> String {
+        switch call.name {
+        case "python": return "Code"
+        case "terminal": return "Command"
+        case "web_search", "web_fetch": return call.argument("url") != nil ? "Page" : "Search"
+        default: return "Input"
+        }
+    }
+
+    /// What the user is asked to allow.
+    static func approvalPrompt(for call: ToolCall) -> String {
+        switch call.name {
+        case "web_search", "web_fetch":
+            if let url = call.argument("url") { return "Open \(URL(string: url)?.host() ?? url)?" }
+            return "Search the web?"
+        case "python": return "Run this Python code?"
+        case "terminal": return "Run this command?"
+        case "edit_file": return call.argument("path").map { "Change \($0)?" } ?? "Change a file?"
+        case "view_image": return call.argument("path").map { "Look at \($0)?" } ?? "Look at an image?"
+        default:
+            if let mcp = ToolEnvelope.mcpTitle(toolName: call.name, provenance: call.provenance) { return "Use \(mcp)?" }
+            return "Use \(readableName(call.name).lowercased())?"
+        }
+    }
+}
+
+// MARK: - Approval
+
+/// Allow, Always allow and Deny for a call the server holds, with what it
+/// would run.
+private struct ToolApprovalCard: View {
+    @Environment(AppModel.self) private var app
+    let call: ToolCall
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(ToolSummary.approvalPrompt(for: call))
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(Theme.foreground)
+            if let disclosure = call.imageDisclosure {
+                Text(disclosure)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.mutedForeground)
+            }
+            let input = ToolSummary.input(of: call)
+            if !input.isEmpty {
+                ApprovalPreview(text: input)
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { buttons }
+                VStack(alignment: .leading, spacing: 8) { buttons }
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Theme.border, lineWidth: 0.5)
+        )
+    }
+
+    @ViewBuilder
+    private var buttons: some View {
+        Button {
+            app.chat.decide(call, allow: true)
+            Haptics.tap()
+        } label: {
+            capsule(call.imageDisclosure == nil ? "Allow" : "Share once", primary: true)
+        }
+        .keyboardShortcut(.defaultAction)
+        if call.imageDisclosure == nil {
+            Button {
+                app.chat.decide(call, allow: true, always: true)
+                Haptics.tap()
+            } label: {
+                capsule("Always allow", primary: false)
+            }
+            .accessibilityHint("Allows this tool for the rest of this chat without asking")
+        }
+        Button {
+            app.chat.decide(call, allow: false)
+            Haptics.tap()
+        } label: {
+            capsule("Deny", primary: false)
+        }
+        .keyboardShortcut(.cancelAction)
+    }
+
+    private func capsule(_ title: String, primary: Bool) -> some View {
+        Text(title)
+            .font(.subheadline.weight(.semibold))
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
+            .frame(minHeight: 34)
+            .foregroundStyle(primary ? Theme.primaryForeground : Theme.foreground)
+            .background(primary ? Theme.primary : Theme.secondary, in: Capsule())
+    }
+}
+
+/// What an approval would run, cut to a few lines until asked for all of it.
+private struct ApprovalPreview: View {
+    let text: String
+    @State private var showAll = false
+
+    private static let lineLimit = 8
+    private static let charLimit = 20_000
+
+    private var isLong: Bool {
+        text.utf16.count > 600 || text.split(separator: "\n", omittingEmptySubsequences: false).count > Self.lineLimit
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(showAll ? String(text.prefix(Self.charLimit)) : text)
+                .font(.caption.monospaced())
+                .foregroundStyle(Theme.foreground)
+                .lineLimit(showAll ? nil : Self.lineLimit)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(10)
+                .background(Theme.codeBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            if isLong {
+                Button(showAll ? "Show less" : "Show all") {
+                    withAnimation(.snappy(duration: 0.2)) { showAll.toggle() }
+                }
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(Theme.link)
+                .buttonStyle(.plain)
+            }
+        }
+    }
+}
+
+// MARK: - Input and output
+
+/// Monospaced text in a box that scrolls once it is tall. Long text is cut
+/// until "Show more"; live output shows its latest part.
+struct ToolTextBox: View {
+    let title: String
+    let text: String
+    /// Output still arriving: the end is the part worth seeing.
+    var followsTail = false
+
+    @State private var showAll = false
+
+    private static let previewLimit = 3_000
+    private static let fullLimit = 100_000
+
+    var body: some View {
+        let length = text.utf16.count
+        let limit = showAll ? Self.fullLimit : Self.previewLimit
+        let shown = length <= limit ? text : String(followsTail ? text.suffix(limit) : text.prefix(limit))
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Theme.mutedForeground)
+            ViewThatFits(in: .vertical) {
+                monospaced(shown)
+                ScrollView { monospaced(shown) }
+            }
+            .frame(maxHeight: 280)
+            if length > limit, !followsTail {
+                if showAll {
+                    Text("Showing the first \(Self.fullLimit.formatted()) characters.")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.mutedForeground)
+                } else {
+                    Button("Show more") { showAll = true }
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(Theme.link)
+                        .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.codeBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private func monospaced(_ value: String) -> some View {
+        Text(value)
+            .font(.caption.monospaced())
+            .foregroundStyle(Theme.foreground)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+// MARK: - Images
+
+/// Images a call produced, side by side; tapping one opens it full screen.
+private struct ToolImagesView: View {
+    let images: [ToolImage]
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(images) { image in
+                    ToolImageThumbnail(image: image, large: images.count == 1)
+                }
+            }
+        }
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+    }
+}
+
+private struct ToolImageThumbnail: View {
+    @Environment(AppModel.self) private var app
+    let image: ToolImage
+    let large: Bool
+
+    @State private var loaded: UIImage?
+    @State private var failed = false
+    @State private var attempt = 0
+    @State private var viewing = false
+
+    private var size: CGSize { large ? CGSize(width: 280, height: 210) : CGSize(width: 160, height: 120) }
+
+    var body: some View {
+        Button {
+            if loaded != nil {
+                viewing = true
+            } else if failed {
+                failed = false
+                attempt += 1
+            }
+        } label: {
+            ZStack {
+                Theme.secondary
+                if let loaded {
+                    Image(uiImage: loaded)
+                        .resizable()
+                        .scaledToFill()
+                } else if failed {
+                    VStack(spacing: 4) {
+                        Image(systemName: "arrow.clockwise")
+                        Text("Tap to retry").font(.caption2)
+                    }
+                    .foregroundStyle(Theme.mutedForeground)
+                } else {
+                    ProgressView()
+                }
+            }
+            .frame(width: size.width, height: size.height)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Theme.border, lineWidth: 0.5)
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(failed ? "Image \(image.name) didn't load. Tap to retry." : "Image \(image.name)")
+        .task(id: "\(image.id)#\(attempt)") { await load() }
+        .fullScreenCover(isPresented: $viewing) {
+            if let loaded {
+                ToolImageViewer(image: loaded, name: image.name)
+            }
+        }
+    }
+
+    private func load() async {
+        if loaded != nil { return }
+        if let cached = ToolImageLoader.cached(image) {
+            loaded = cached
+            return
+        }
+        do {
+            let fetched = try await ToolImageLoader.load(image, api: app.chat.api)
+            guard !Task.isCancelled else { return }
+            loaded = fetched
+        } catch {
+            guard !Task.isCancelled, !(error is CancellationError) else { return }
+            failed = true
+        }
+    }
+}
+
+/// Fetches and keeps tool images. Sandbox files need the session's
+/// credentials, so they cannot be loaded by URL.
+enum ToolImageLoader {
+    private static let cache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.totalCostLimit = 64 * 1024 * 1024
+        return cache
+    }()
+
+    private struct Unreadable: Error {}
+
+    static func cached(_ image: ToolImage) -> UIImage? {
+        cache.object(forKey: image.id as NSString)
+    }
+
+    static func load(_ image: ToolImage, api: APIClient) async throws -> UIImage {
+        let data: Data
+        switch image {
+        case .sandbox(let session, let file):
+            let route = ToolEnvelope.sandboxRoute(session: session, file: file)
+            data = try await api.data(route.path, query: route.query)
+        case .inline(let encoded, _):
+            guard let decoded = Data(base64Encoded: encoded, options: .ignoreUnknownCharacters) else { throw Unreadable() }
+            data = decoded
+        }
+        guard let decoded = UIImage(data: data) else { throw Unreadable() }
+        let prepared = await decoded.byPreparingForDisplay() ?? decoded
+        cache.setObject(prepared, forKey: image.id as NSString, cost: data.count)
+        return prepared
+    }
+
+    static func clear() {
+        cache.removeAllObjects()
+    }
+}
+
+/// A tool's image on its own: pinch or double-tap to zoom, and share.
+private struct ToolImageViewer: View {
+    let image: UIImage
+    let name: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ZoomableImage(image: image)
+                .ignoresSafeArea(edges: .bottom)
+                .background(Theme.background)
+                .navigationTitle(name)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Done") { dismiss() }
+                    }
+                    ToolbarItem(placement: .primaryAction) {
+                        ShareLink(
+                            item: Image(uiImage: image),
+                            preview: SharePreview(name, image: Image(uiImage: image))
+                        ) {
+                            Image(systemName: "square.and.arrow.up")
+                        }
+                        .accessibilityLabel("Share")
+                    }
+                }
+        }
+    }
+}
+
+/// UIKit's zooming scroll view, which pans and zooms an image the way
+/// Photos does.
+private struct ZoomableImage: UIViewRepresentable {
+    let image: UIImage
+
+    func makeUIView(context: Context) -> UIScrollView {
+        let scrollView = UIScrollView()
+        scrollView.delegate = context.coordinator
+        scrollView.minimumZoomScale = 1
+        scrollView.maximumZoomScale = 6
+        scrollView.showsHorizontalScrollIndicator = false
+        scrollView.showsVerticalScrollIndicator = false
+        scrollView.backgroundColor = .clear
+        let imageView = UIImageView(image: image)
+        imageView.contentMode = .scaleAspectFit
+        imageView.isAccessibilityElement = true
+        imageView.accessibilityTraits = .image
+        imageView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.addSubview(imageView)
+        NSLayoutConstraint.activate([
+            imageView.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
+            imageView.heightAnchor.constraint(equalTo: scrollView.frameLayoutGuide.heightAnchor),
+            imageView.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
+            imageView.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
+            imageView.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
+            imageView.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
+        ])
+        context.coordinator.imageView = imageView
+        let doubleTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.toggleZoom(_:)))
+        doubleTap.numberOfTapsRequired = 2
+        scrollView.addGestureRecognizer(doubleTap)
+        return scrollView
+    }
+
+    func updateUIView(_ scrollView: UIScrollView, context: Context) {}
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    final class Coordinator: NSObject, UIScrollViewDelegate {
+        weak var imageView: UIImageView?
+
+        func viewForZooming(in scrollView: UIScrollView) -> UIView? { imageView }
+
+        @objc func toggleZoom(_ gesture: UITapGestureRecognizer) {
+            guard let scrollView = gesture.view as? UIScrollView else { return }
+            if scrollView.zoomScale > 1 {
+                scrollView.setZoomScale(1, animated: true)
+            } else {
+                let point = gesture.location(in: imageView)
+                let size = CGSize(width: scrollView.bounds.width / 2.5, height: scrollView.bounds.height / 2.5)
+                scrollView.zoom(to: CGRect(origin: CGPoint(x: point.x - size.width / 2, y: point.y - size.height / 2), size: size), animated: true)
+            }
+        }
+    }
+}

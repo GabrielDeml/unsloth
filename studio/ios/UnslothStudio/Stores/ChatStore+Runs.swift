@@ -118,6 +118,7 @@ extension ChatStore {
 
     func register(_ reply: ReplyFollower) {
         replies[reply.assistantID] = reply
+        reply.accumulator.sandboxSession = sandboxSessionID(for: reply.threadID)
         updateBackgroundWork()
     }
 
@@ -541,6 +542,7 @@ extension ChatStore {
         reply.message.activity = reply.accumulator.activity
         showUpdate(reply.message)
         if !reply.startedHere { recheckApprovals(in: reply) }
+        allowRemembered(in: reply.message)
     }
 
     /// A reply picked up from the server can show approval requests that

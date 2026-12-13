@@ -71,6 +71,7 @@ final class ChatStore {
     var sendShortcut = SendShortcut.enter
 
     let settings = ChatSettings()
+    let tools = ChatTools()
 
     // MARK: Private
 
@@ -181,7 +182,8 @@ final class ChatStore {
         async let models = refreshModels()
         async let connections: Void = refreshConnections()
         async let chatSettings: Void = refreshChatSettings()
-        _ = await (threads, models, connections, chatSettings)
+        async let mcpServers: Void = refreshMCPServers()
+        _ = await (threads, models, connections, chatSettings, mcpServers)
     }
 
     func reset() {
@@ -210,6 +212,7 @@ final class ChatStore {
         autoTitle = false
         drafts.clear()
         search.reset()
+        resetTools()
         banner = nil
     }
 
@@ -221,6 +224,7 @@ final class ChatStore {
         await refreshThreads()
         await refreshConnections()
         await refreshChatSettings()
+        await refreshMCPServers()
         // A chat with a reply followed here is kept current by its follower;
         // any other open chat is read again, which also picks up a reply
         // started on another device.
@@ -723,10 +727,13 @@ final class ChatStore {
         return max(now, previous.createdAt.addingTimeInterval(0.001))
     }
 
-    /// Allows or denies a tool call that is waiting for approval, such as web
-    /// search opening a page the model chose.
-    func decide(_ call: ToolCall, allow: Bool) {
+    /// Allows or denies a tool call that is waiting for approval. `always`
+    /// also allows later calls of the same tool in this chat, until the app
+    /// quits, once the server has taken this answer.
+    func decide(_ call: ToolCall, allow: Bool, always: Bool = false) {
         guard let approvalID = call.approvalID, decidedApprovals.insert(approvalID).inserted else { return }
+        let threadID = currentThreadID
+        let session = self.session
         Task { [api] in
             do {
                 try await api.send(
@@ -734,7 +741,17 @@ final class ChatStore {
                     body: ["approval_id": approvalID, "decision": allow ? "allow" : "deny"],
                     timeout: 20
                 )
+                guard session == self.session else { return }
+                if always, allow, let threadID, call.imageDisclosure == nil {
+                    self.tools.alwaysAllowed[threadID, default: []].insert(call.name)
+                    // Other calls of the tool already waiting are answered too.
+                    if let last = self.messages.last { self.allowRemembered(in: last) }
+                }
+            } catch APIError.server(status: 404, message: _) {
+                // Answered elsewhere, timed out, or the reply ended: the
+                // server is no longer waiting, so there is nothing to ask.
             } catch {
+                guard session == self.session else { return }
                 self.decidedApprovals.remove(approvalID)
                 self.report(error)
             }
@@ -908,12 +925,7 @@ final class ChatStore {
             "stream_options": ["include_usage": true],
             "thread_id": threadID,
         ]
-        if settings.webSearchEnabled, canSearchWeb {
-            payload["enable_tools"] = true
-            payload["enabled_tools"] = ["web_search"]
-        } else {
-            payload["enable_tools"] = false
-        }
+        payload.merge(toolRequestFields(threadID: threadID)) { _, new in new }
         // Sampling fields are omitted unless overridden, so the server applies
         // the model's own recommended defaults.
         if let temperature = settings.temperature { payload["temperature"] = temperature }
@@ -1163,6 +1175,15 @@ struct StreamAccumulator {
     private var reasoningStarted: Date?
     private var reasoningEnded: Date?
 
+    /// The sandbox the reply's tools run in; finished calls record it.
+    var sandboxSession: String?
+    /// Segments of calls that have not finished, by the server's call id.
+    /// Ids restart with each model turn, so a finished call's id can come
+    /// back for a new call.
+    private var openTools: [String: Int] = [:]
+    /// Argument text streamed for calls whose arguments are not final yet.
+    private var streamingArguments: [Int: String] = [:]
+
     /// `now` is when the chunk was produced; a replayed reply passes the
     /// server's time so thinking time is measured as it happened.
     mutating func consume(_ chunk: JSONValue, at now: Date = Date()) {
@@ -1215,47 +1236,93 @@ struct StreamAccumulator {
             }
         case "tool_approved":
             // Allowed on this or another device; the call now runs.
-            let id = frame["tool_call_id"].string
-            for index in segments.indices {
-                guard case .tool(var call) = segments[index], call.id == id else { continue }
-                call.approvalID = nil
-                segments[index] = .tool(call)
+            let approvalID = frame["approval_id"].string
+            let match = openTools[frame["tool_call_id"].string ?? ""] ?? segments.firstIndex {
+                if case .tool(let call) = $0 { return approvalID != nil && call.approvalID == approvalID }
+                return false
             }
+            guard let index = match, case .tool(var call) = segments[index] else { return }
+            call.approvalID = nil
+            call.imageDisclosure = nil
+            segments[index] = .tool(call)
         case "tool_status":
             let text = frame["content"].string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             activity = text.isEmpty ? nil : text
         case "tool_start":
-            let id = frame["tool_call_id"].string ?? UUID().uuidString
+            let serverID = frame["tool_call_id"].string ?? ""
             // Time spent in tools is not thinking time.
             if reasoningStarted != nil, reasoningEnded == nil { reasoningEnded = now }
             let approvalID = frame["awaiting_confirmation"].bool == true ? frame["approval_id"].string : nil
-            if let index = segments.firstIndex(where: {
-                if case .tool(let call) = $0 { return call.id == id } else { return false }
-            }) {
-                // A repeated start for the same call only updates its approval state.
-                if case .tool(var call) = segments[index] {
-                    call.approvalID = approvalID
-                    segments[index] = .tool(call)
+            let arguments = Self.argumentsText(frame)
+            if approvalID != nil { activity = nil }
+            if let index = openTools[serverID], case .tool(var call) = segments[index] {
+                // A repeated start for a running call (once its arguments are
+                // complete, or once it waits for approval) updates it.
+                call.approvalID = approvalID
+                if !ToolCall.isEmptyArguments(arguments) {
+                    call.arguments = arguments
+                    streamingArguments[index] = nil
                 }
+                Self.merge(frame, into: &call)
+                segments[index] = .tool(call)
                 return
             }
-            segments.append(.tool(ToolCall(
-                id: id,
+            let taken = serverID.isEmpty || segments.contains {
+                if case .tool(let call) = $0 { return call.id == serverID } else { return false }
+            }
+            var call = ToolCall(
+                // The position keeps the id the same when the reply is replayed.
+                id: taken ? "\(serverID.isEmpty ? "tool" : serverID):\(segments.count)" : serverID,
                 name: frame["tool_name"].string ?? "tool",
-                arguments: frame["arguments_text"].string ?? "",
+                arguments: arguments,
                 result: nil,
                 approvalID: approvalID
-            )))
-            if approvalID != nil { activity = nil }
+            )
+            Self.merge(frame, into: &call)
+            segments.append(.tool(call))
+            if !serverID.isEmpty { openTools[serverID] = segments.count - 1 }
+            if ToolCall.isEmptyArguments(arguments) { streamingArguments[segments.count - 1] = "" }
+        case "tool_args":
+            // The model is still writing the call's arguments (code, a command).
+            guard let index = openTools[frame["tool_call_id"].string ?? ""],
+                  let streamed = streamingArguments[index],
+                  let text = frame["text"].string, !text.isEmpty,
+                  case .tool(var call) = segments[index] else { return }
+            streamingArguments[index] = streamed + text
+            call.arguments = streamed + text
+            segments[index] = .tool(call)
+        case "tool_output":
+            // What a running call prints, as it prints it.
+            guard let index = openTools[frame["tool_call_id"].string ?? ""],
+                  let text = frame["text"].string, !text.isEmpty,
+                  case .tool(var call) = segments[index] else { return }
+            call.liveOutput += text
+            // Only the latest output is shown while it runs; the result keeps all of it.
+            if call.liveOutput.utf8.count > 200_000 { call.liveOutput = String(call.liveOutput.suffix(100_000)) }
+            segments[index] = .tool(call)
         case "tool_end":
-            let id = frame["tool_call_id"].string
-            for index in segments.indices.reversed() {
-                guard case .tool(var call) = segments[index], call.id == id || id == nil else { continue }
-                call.result = frame["result"].string ?? ""
-                call.approvalID = nil
-                segments[index] = .tool(call)
-                break
+            let serverID = frame["tool_call_id"].string ?? ""
+            let open = openTools[serverID]
+            let fallback = segments.indices.last {
+                if case .tool(let call) = segments[$0] { return call.result == nil } else { return false }
             }
+            guard let index = open ?? (serverID.isEmpty ? fallback : nil),
+                  case .tool(var call) = segments[index] else { return }
+            openTools[serverID] = nil
+            streamingArguments[index] = nil
+            let parsed = ToolEnvelope.parse(
+                toolName: call.name, raw: frame["result"].string ?? "", sessionID: sandboxSession ?? "_default"
+            )
+            call.result = parsed.text
+            call.resultObject = parsed.stored.string == nil ? parsed.stored : nil
+            call.approvalID = nil
+            call.imageDisclosure = nil
+            call.liveOutput = ""
+            if ToolCall.isEmptyArguments(call.arguments), frame["arguments"].object?.isEmpty == false {
+                call.arguments = Self.argumentsText(frame)
+            }
+            Self.merge(frame, into: &call)
+            segments[index] = .tool(call)
             activity = nil
         default:
             break

@@ -93,6 +93,17 @@ struct ToolCall: Equatable, Identifiable {
     /// Set while the server holds the call until the user allows or denies
     /// it. Transient: never saved with the message.
     var approvalID: String?
+    /// The result as stored when it is not plain text: the web app's
+    /// structured shape (`{text, images, sessionId, files}` and others),
+    /// written back unchanged. `result` holds its text.
+    var resultObject: JSONValue?
+    /// Where the call came from (an MCP server, say), as the server sent it.
+    var provenance: JSONValue?
+    /// Output the call printed while running. Transient.
+    var liveOutput = ""
+    /// What the server asks before sharing the user's image with a tool.
+    /// Such a call is never allowed automatically. Transient.
+    var imageDisclosure: String?
 }
 
 enum MessagePart: Equatable {
@@ -149,6 +160,8 @@ struct ChatMessage: Identifiable, Equatable {
     var modelStamp: ModelStamp?
     /// When the reply finished, where the web app recorded it.
     var finishedAt: Date?
+    /// Source parts saved with the reply (see `sources`).
+    var storedSources: [SourceLink] = []
 
     // Transient, never persisted.
     var isStreaming = false
@@ -216,6 +229,7 @@ struct ChatMessage: Identifiable, Equatable {
         createdAt = Date(milliseconds: json["createdAt"].double) ?? Date()
 
         var parts: [MessagePart] = []
+        var sources: [SourceLink] = []
         if let text = json["content"].string {
             parts.append(.text(text))
         }
@@ -229,12 +243,18 @@ struct ChatMessage: Identifiable, Equatable {
                 let arguments = part["argsText"].string
                     ?? Self.compactJSON(part["args"])
                     ?? ""
-                parts.append(.toolCall(ToolCall(
+                let result = part["result"]
+                var call = ToolCall(
                     id: part["toolCallId"].string ?? UUID().uuidString,
                     name: part["toolName"].string ?? "tool",
                     arguments: arguments,
-                    result: part["result"].string ?? Self.compactJSON(part["result"])
-                )))
+                    result: result.string ?? result["text"].string ?? Self.compactJSON(result)
+                )
+                if result.object != nil { call.resultObject = result }
+                if !part["provenance"].isNull { call.provenance = part["provenance"] }
+                parts.append(.toolCall(call))
+            case "source":
+                if let source = SourceLink(part: part) { sources.append(source) }
             case "image":
                 if let source = part["image"].string { parts.append(.image(source)) }
             case "file":
@@ -244,6 +264,7 @@ struct ChatMessage: Identifiable, Equatable {
             }
         }
         self.parts = parts
+        storedSources = sources
 
         attachments = json["attachments"].array.compactMap { item in
             guard let id = item["id"].string else { return nil }
@@ -343,12 +364,18 @@ struct ChatMessage: Identifiable, Equatable {
                 } else {
                     item["args"] = [String: Any]()
                 }
-                if let result = call.result { item["result"] = result }
+                if let object = call.resultObject {
+                    item["result"] = object.any
+                } else if let result = call.result {
+                    item["result"] = result
+                }
+                if let provenance = call.provenance { item["provenance"] = provenance.any }
                 content.append(item)
             case .file:
                 break
             }
         }
+        if role == .assistant { content += sources.map(\.storagePart) }
 
         var payload: [String: Any] = [
             "id": id,

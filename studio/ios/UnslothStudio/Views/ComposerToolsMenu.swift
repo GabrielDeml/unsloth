@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026-present the Unsloth AI Inc. team. All rights reserved. See /studio/LICENSE.AGPL-3.0
+
+import SwiftUI
+
+/// The composer's Tools button: switches the server's tools on and off for
+/// the next messages and picks how their calls are approved. Lit, with a
+/// count, while any tool is on.
+struct ComposerToolsMenu: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        let chat = app.chat
+        let tools = chat.tools
+        let count = chat.activeToolCount
+        Menu {
+            Section {
+                if chat.canSearchWeb {
+                    Toggle(isOn: Binding(
+                        get: { chat.settings.webSearchEnabled },
+                        set: { chat.settings.webSearchEnabled = $0 }
+                    )) {
+                        Label("Web search", systemImage: "globe")
+                    }
+                }
+                if chat.canRunCode {
+                    Toggle(isOn: Binding(get: { tools.codeEnabled }, set: { tools.codeEnabled = $0 })) {
+                        Label("Code", systemImage: "chevron.left.forwardslash.chevron.right")
+                    }
+                }
+                if chat.canUseMCP {
+                    Toggle(isOn: Binding(get: { tools.mcpEnabled }, set: { tools.mcpEnabled = $0 })) {
+                        Label("MCP servers", systemImage: "server.rack")
+                    }
+                }
+            }
+            Picker(selection: Binding(get: { tools.permissionMode }, set: { tools.permissionMode = $0 })) {
+                ForEach(ToolPermissionMode.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            } label: {
+                Label("Approvals", systemImage: "hand.raised")
+            }
+            .pickerStyle(.menu)
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "wrench.and.screwdriver")
+                if count > 0 {
+                    Text(count, format: .number)
+                        .monospacedDigit()
+                }
+            }
+            .font(.subheadline.weight(.medium))
+            .padding(.horizontal, 12)
+            .frame(minHeight: 36)
+            .foregroundStyle(count > 0 ? Theme.primary : Theme.iconForeground)
+            .background(count > 0 ? Theme.primary.opacity(0.14) : Theme.secondary, in: Capsule())
+        }
+        .menuOrder(.fixed)
+        .accessibilityLabel("Tools")
+        .accessibilityValue(count == 0 ? "Off" : "\(count) on")
+    }
+}

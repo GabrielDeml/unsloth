@@ -332,6 +332,37 @@ actor APIClient {
         }
     }
 
+    /// Downloads a file the server serves behind the session (an image a
+    /// tool wrote, say) and returns its bytes.
+    func data(_ path: String, query: [URLQueryItem] = [], timeout: TimeInterval = 60) async throws -> Data {
+        var didRefresh = false
+        while true {
+            var request = try makeRequest("GET", path, query: query, body: nil, authenticated: true, timeout: timeout)
+            request.setValue("*/*", forHTTPHeaderField: "Accept")
+            let data: Data
+            let response: URLResponse
+            do {
+                (data, response) = try await session.data(for: request, delegate: redirectGuard)
+            } catch let error as URLError where error.code == .cancelled {
+                throw CancellationError()
+            } catch {
+                throw APIError.transport(Self.describe(error))
+            }
+            try ensureCurrentServer(request)
+            guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }
+            if CloudflareAccess.isChallenge(http) { throw APIError.cloudflareAccessRequired }
+            if http.statusCode == 401, !didRefresh {
+                didRefresh = true
+                try await refreshSession()
+                continue
+            }
+            guard (200..<300).contains(http.statusCode) else {
+                throw Self.error(status: http.statusCode, data: data, authenticated: true, refreshed: didRefresh)
+            }
+            return data
+        }
+    }
+
     /// Opens a streaming POST and yields its server-sent events. `timeout` is
     /// how long the stream may stay silent before it counts as dropped.
     nonisolated func events(

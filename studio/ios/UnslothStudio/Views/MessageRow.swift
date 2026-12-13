@@ -191,7 +191,7 @@ private struct AssistantMessageView: View {
                     MarkdownView(text: text, isStreaming: message.isStreaming)
                         .foregroundStyle(Theme.foreground)
                 case .toolCall(let call):
-                    ToolCallView(call: call)
+                    ToolCallCard(call: call, isStreaming: message.isStreaming)
                 case .image(let source):
                     MessageImage(source: source)
                         .frame(maxWidth: 280, maxHeight: 280)
@@ -202,6 +202,13 @@ private struct AssistantMessageView: View {
                         .foregroundStyle(Theme.mutedForeground)
                 case .reasoning:
                     EmptyView()
+                }
+            }
+
+            if !message.isStreaming {
+                let sources = message.sources
+                if !sources.isEmpty {
+                    SourcesRow(sources: sources)
                 }
             }
 
@@ -440,156 +447,6 @@ private struct ReasoningView: View {
             return nil
         }
         return String(last.suffix(160))
-    }
-}
-
-// MARK: - Tool calls (from chats created in the web UI)
-
-private struct ToolCallView: View {
-    @Environment(AppModel.self) private var app
-    let call: ToolCall
-    @State private var expanded = false
-
-    /// The server is holding this call until the user allows or denies it.
-    private var needsApproval: Bool {
-        guard let approvalID = call.approvalID, call.result == nil else { return false }
-        return !app.chat.decidedApprovals.contains(approvalID)
-    }
-
-    /// What the user is being asked to allow.
-    private var approvalPrompt: String {
-        if let url = Self.argument("url", in: call.arguments) {
-            return "Open \(URL(string: url)?.host() ?? url)?"
-        }
-        return "Run \(call.name.replacingOccurrences(of: "_", with: " "))?"
-    }
-
-    private var icon: String {
-        switch call.name {
-        case "web_search": return "globe"
-        case "web_fetch": return "link"
-        case "python", "terminal", "code_execution": return "chevron.left.forwardslash.chevron.right"
-        default: return "wrench.and.screwdriver"
-        }
-    }
-
-    private var title: String {
-        if call.name == "web_search", let query = Self.argument("query", in: call.arguments) {
-            return (call.result == nil ? "Searching: " : "Searched: ") + query
-        }
-        if call.name == "web_search", let url = Self.argument("url", in: call.arguments) {
-            return (call.result == nil ? "Reading: " : "Read: ") + (URL(string: url)?.host() ?? url)
-        }
-        return call.name.replacingOccurrences(of: "_", with: " ").capitalized
-    }
-
-    private static func argument(_ key: String, in arguments: String) -> String? {
-        guard let data = arguments.data(using: .utf8),
-              let json = try? JSONValue(data: data) else { return nil }
-        return json[key].string
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Button {
-                withAnimation(.snappy(duration: 0.25)) { expanded.toggle() }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: icon)
-                        .font(.caption.weight(.medium))
-                        .accessibilityHidden(true)
-                    Text(title)
-                        .font(.subheadline.weight(.medium))
-                        .lineLimit(1)
-                    if call.result == nil, !needsApproval {
-                        ProgressView().controlSize(.mini)
-                            .accessibilityHidden(true)
-                    }
-                    Image(systemName: "chevron.right")
-                        .font(.caption2.weight(.semibold))
-                        .rotationEffect(.degrees(expanded ? 90 : 0))
-                        .accessibilityHidden(true)
-                }
-                .foregroundStyle(Theme.mutedForeground)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityValue(call.result == nil && !needsApproval ? "In progress" : "")
-            .accessibilityHint(expanded ? "Hides the details" : "Shows the details")
-
-            if needsApproval {
-                approvalCard
-            }
-
-            if expanded {
-                VStack(alignment: .leading, spacing: 8) {
-                    if !call.arguments.isEmpty {
-                        Text(String(call.arguments.prefix(2000)))
-                    }
-                    if let result = call.result, !result.isEmpty {
-                        Divider()
-                        Text(String(result.prefix(4000)))
-                    }
-                }
-                .font(.system(.caption, design: .monospaced))
-                .foregroundStyle(Theme.mutedForeground)
-                .textSelection(.enabled)
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.codeBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            }
-        }
-    }
-
-    private var approvalCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(approvalPrompt)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(Theme.foreground)
-            if let url = Self.argument("url", in: call.arguments) {
-                Text(url)
-                    .font(.caption)
-                    .foregroundStyle(Theme.mutedForeground)
-                    .lineLimit(3)
-                    .textSelection(.enabled)
-            }
-            HStack(spacing: 8) {
-                Button {
-                    app.chat.decide(call, allow: true)
-                    Haptics.tap()
-                } label: {
-                    Text("Allow")
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 6)
-                        .frame(minHeight: 34)
-                        .foregroundStyle(Theme.primaryForeground)
-                        .background(Theme.primary, in: Capsule())
-                }
-                .keyboardShortcut(.defaultAction)
-                Button {
-                    app.chat.decide(call, allow: false)
-                    Haptics.tap()
-                } label: {
-                    Text("Deny")
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 6)
-                        .frame(minHeight: 34)
-                        .foregroundStyle(Theme.foreground)
-                        .background(Theme.secondary, in: Capsule())
-                }
-                .keyboardShortcut(.cancelAction)
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Theme.border, lineWidth: 0.5)
-        )
     }
 }
 
