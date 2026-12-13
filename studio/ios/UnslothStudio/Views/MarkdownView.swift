@@ -191,6 +191,8 @@ struct CodeBlockView: View {
 
     @Environment(\.isStreamingTail) private var isStreamingTail
     @State private var copied = false
+    /// Follows the reader's text size, starting from the web app's code size.
+    @ScaledMetric(relativeTo: .footnote) private var codeSize: CGFloat = 13.5
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -222,7 +224,7 @@ struct CodeBlockView: View {
 
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(SyntaxHighlighter.highlight(code, language: language, isStreaming: isStreamingTail))
-                    .font(.system(size: 13.5, design: .monospaced))
+                    .font(.system(size: codeSize, design: .monospaced))
                     .lineSpacing(3)
                     .textSelection(.enabled)
                     .padding(14)

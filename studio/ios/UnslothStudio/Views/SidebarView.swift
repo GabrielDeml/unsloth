@@ -9,6 +9,8 @@ struct SidebarView: View {
 
     /// Whether the drawer is on screen.
     var isOpen: Bool
+    /// Bumped to put the cursor in the search field.
+    var focusSearch = 0
     var onSelect: () -> Void
     var onSettings: () -> Void
     var onOpenStudio: () -> Void
@@ -82,6 +84,9 @@ struct SidebarView: View {
         .onChange(of: chat.threads) { _, threads in
             if isSearching { chat.search.update(query: query, threads: threads) }
         }
+        .onChange(of: focusSearch) { _, _ in
+            searchFocused = true
+        }
         .alert("Rename chat", isPresented: renamePresented) {
             TextField("Title", text: $renameText)
             Button("Cancel", role: .cancel) { renaming = nil }
@@ -118,8 +123,10 @@ struct SidebarView: View {
                 .resizable()
                 .frame(width: 30, height: 30)
                 .clipShape(Circle())
+                .accessibilityHidden(true)
             Text("unsloth")
-                .font(.system(size: 21, weight: .semibold, design: .rounded))
+                .font(.title2.weight(.semibold))
+                .fontDesign(.rounded)
                 .foregroundStyle(Theme.foreground)
             Spacer()
         }
@@ -135,14 +142,15 @@ struct SidebarView: View {
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: "square.and.pencil")
-                    .font(.system(size: 16, weight: .medium))
+                    .font(.body.weight(.medium))
+                    .accessibilityHidden(true)
                 Text("New chat")
                     .font(.body.weight(.medium))
                 Spacer()
             }
             .foregroundStyle(Theme.foreground)
             .padding(.horizontal, 12)
-            .frame(height: 44)
+            .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -153,8 +161,9 @@ struct SidebarView: View {
     private var searchField: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 14, weight: .medium))
+                .font(.subheadline.weight(.medium))
                 .foregroundStyle(Theme.mutedForeground)
+                .accessibilityHidden(true)
             TextField("Search chats", text: $query)
                 .focused($searchFocused)
                 .font(.subheadline)
@@ -168,10 +177,12 @@ struct SidebarView: View {
                         .foregroundStyle(Theme.mutedForeground)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
             }
         }
         .padding(.horizontal, 12)
-        .frame(height: 38)
+        .padding(.vertical, 6)
+        .frame(minHeight: 38)
         .background(Theme.secondary, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
         .padding(.horizontal, 12)
         .padding(.top, 4)
@@ -275,15 +286,18 @@ struct SidebarView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 12)
-            .padding(.vertical, snippet == nil ? 0 : 7)
+            .padding(.vertical, snippet == nil ? 8 : 7)
             .frame(minHeight: 40)
             .background(
                 selected ? Theme.accent : Color.clear,
                 in: RoundedRectangle(cornerRadius: 10, style: .continuous)
             )
             .contentShape(Rectangle())
+            .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .hoverEffect(.highlight)
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .listRowInsets(EdgeInsets(top: 1, leading: 8, bottom: 1, trailing: 8))
         .listRowSeparator(.hidden)
         .listRowBackground(Color.clear)
@@ -368,7 +382,8 @@ struct SidebarView: View {
             Button(action: onOpenStudio) {
                 HStack(spacing: 10) {
                     Image(systemName: "macwindow")
-                        .font(.system(size: 16, weight: .medium))
+                        .font(.body.weight(.medium))
+                        .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Full Studio")
                             .font(.subheadline.weight(.medium))
@@ -379,7 +394,8 @@ struct SidebarView: View {
                     }
                     Spacer()
                     Image(systemName: "arrow.up.right")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.caption.weight(.semibold))
+                        .accessibilityHidden(true)
                         .foregroundStyle(Theme.mutedForeground)
                 }
                 .foregroundStyle(Theme.iconForeground)
@@ -399,7 +415,8 @@ struct SidebarView: View {
         Button(action: onSettings) {
             HStack(spacing: 10) {
                 Image(systemName: "gearshape")
-                    .font(.system(size: 16, weight: .medium))
+                    .font(.body.weight(.medium))
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Settings")
                         .font(.subheadline.weight(.medium))

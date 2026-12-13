@@ -13,6 +13,7 @@ struct UnslothStudioApp: App {
                 .environment(app)
                 .tint(Theme.primary)
         }
+        .commands { ChatCommands() }
     }
 }
 
@@ -86,6 +87,7 @@ private struct LaunchView: View {
                 .resizable()
                 .frame(width: 84, height: 84)
                 .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .accessibilityHidden(true)
             ProgressView()
         }
     }

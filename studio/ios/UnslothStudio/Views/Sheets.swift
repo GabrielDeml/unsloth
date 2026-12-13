@@ -10,6 +10,7 @@ import SwiftUI
 struct ModelPickerSheet: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @State private var query = ""
     @State private var isRefreshing = false
@@ -148,6 +149,7 @@ struct ModelPickerSheet: View {
                 HStack(spacing: 12) {
                     Image(systemName: "checkmark.circle.fill")
                         .foregroundStyle(Theme.primary)
+                        .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(cloud.title)
                             .font(.body.weight(.medium))
@@ -159,11 +161,16 @@ struct ModelPickerSheet: View {
             }
         }
         if let status = chat.status, status.hasModel {
+            // The buttons go under the name at the largest text sizes.
+            let layout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+                : AnyLayout(HStackLayout(spacing: 12))
             Section(chat.cloudModel == nil ? "Loaded" : "Loaded on the server") {
-                HStack(spacing: 12) {
+                layout {
                     if chat.cloudModel == nil {
                         Image(systemName: "checkmark.circle.fill")
                             .foregroundStyle(Theme.primary)
+                            .accessibilityLabel("In use")
                     }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(serverModelTitle(status))
@@ -172,7 +179,7 @@ struct ModelPickerSheet: View {
                             .font(.caption)
                             .foregroundStyle(Theme.mutedForeground)
                     }
-                    Spacer()
+                    if !dynamicTypeSize.isAccessibilitySize { Spacer() }
                     if chat.cloudModel != nil {
                         Button("Use") {
                             chat.useServerModel()
@@ -232,12 +239,14 @@ struct ModelPickerSheet: View {
                     Image(systemName: "checkmark")
                         .font(.body.weight(.semibold))
                         .foregroundStyle(Theme.primary)
+                        .accessibilityHidden(true)
                 }
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(chat.loadProgress != nil || resolvingVariants != nil || isActive)
+        .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 
     private func cloudRow(_ model: String, in connection: ProviderConnection) -> some View {
@@ -257,12 +266,14 @@ struct ModelPickerSheet: View {
                     Image(systemName: "checkmark")
                         .font(.body.weight(.semibold))
                         .foregroundStyle(Theme.primary)
+                        .accessibilityHidden(true)
                 }
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(chat.loadProgress != nil || isActive)
+        .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 
     private func loadedSubtitle(_ status: InferenceStatus) -> String {
@@ -436,6 +447,9 @@ struct SettingsSheet: View {
                     LabeledContent("Address", value: app.serverURL?.absoluteString ?? "—")
                     if let version = app.serverVersion {
                         LabeledContent("Studio version", value: version)
+                    }
+                    NavigationLink("Change password") {
+                        ChangePasswordForm()
                     }
                     Button("Change server") {
                         dismiss()

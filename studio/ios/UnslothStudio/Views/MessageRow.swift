@@ -49,6 +49,7 @@ private struct UserMessageView: View {
                                 MessageImage(source: images[index])
                                     .frame(width: images.count == 1 ? 200 : 96, height: images.count == 1 ? 200 : 96)
                                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                    .accessibilityLabel("Your image")
                             }
                         }
                     }
@@ -67,6 +68,7 @@ private struct UserMessageView: View {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
                     .background(Theme.userBubble, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .accessibilityLabel("You: \(message.text)")
                     .contextMenu {
                         Button {
                             UIPasteboard.general.string = message.text
@@ -192,6 +194,10 @@ private struct AssistantMessageView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        // Names the speaker when VoiceOver moves into the reply; its text,
+        // cards and buttons stay separate elements inside.
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Reply")
     }
 
     private var actions: some View {
@@ -213,13 +219,14 @@ private struct AssistantMessageView: View {
                         .contentShape(Rectangle())
                 }
                 .foregroundStyle(Theme.iconForeground)
+                .accessibilityLabel("Share")
             }
             if showRegenerate {
                 ActionButton(systemImage: "arrow.clockwise", label: "Regenerate", action: onRegenerate)
             }
             if let badge = statsBadge {
                 Text(badge)
-                    .font(.system(size: 12, design: .monospaced))
+                    .font(.caption.monospaced())
                     .foregroundStyle(Theme.iconForeground)
                     .padding(.leading, 6)
             }
@@ -286,22 +293,26 @@ private struct ReasoningView: View {
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "lightbulb")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.footnote.weight(.medium))
+                        .accessibilityHidden(true)
                     Text(title)
                         .font(.subheadline.weight(.medium))
                     if isThinking {
                         ProgressView()
                             .controlSize(.mini)
                             .padding(.leading, 2)
+                            .accessibilityHidden(true)
                     }
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.caption2.weight(.semibold))
                         .rotationEffect(.degrees(expanded ? 90 : 0))
+                        .accessibilityHidden(true)
                 }
                 .foregroundStyle(Theme.mutedForeground)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityHint(expanded ? "Hides the reasoning" : "Shows the reasoning")
 
             if expanded {
                 HStack(alignment: .top, spacing: 12) {
@@ -323,6 +334,8 @@ private struct ReasoningView: View {
                     .foregroundStyle(Theme.mutedForeground.opacity(0.8))
                     .lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    // Changes with every token; the header already says it is thinking.
+                    .accessibilityHidden(true)
             }
         }
     }
@@ -390,21 +403,26 @@ private struct ToolCallView: View {
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: icon)
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.caption.weight(.medium))
+                        .accessibilityHidden(true)
                     Text(title)
                         .font(.subheadline.weight(.medium))
                         .lineLimit(1)
                     if call.result == nil, !needsApproval {
                         ProgressView().controlSize(.mini)
+                            .accessibilityHidden(true)
                     }
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.caption2.weight(.semibold))
                         .rotationEffect(.degrees(expanded ? 90 : 0))
+                        .accessibilityHidden(true)
                 }
                 .foregroundStyle(Theme.mutedForeground)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityValue(call.result == nil && !needsApproval ? "In progress" : "")
+            .accessibilityHint(expanded ? "Hides the details" : "Shows the details")
 
             if needsApproval {
                 approvalCard
@@ -420,7 +438,7 @@ private struct ToolCallView: View {
                         Text(String(result.prefix(4000)))
                     }
                 }
-                .font(.system(size: 12.5, design: .monospaced))
+                .font(.system(.caption, design: .monospaced))
                 .foregroundStyle(Theme.mutedForeground)
                 .textSelection(.enabled)
                 .padding(12)
@@ -450,10 +468,12 @@ private struct ToolCallView: View {
                     Text("Allow")
                         .font(.subheadline.weight(.semibold))
                         .padding(.horizontal, 16)
-                        .frame(height: 34)
+                        .padding(.vertical, 6)
+                        .frame(minHeight: 34)
                         .foregroundStyle(Theme.primaryForeground)
                         .background(Theme.primary, in: Capsule())
                 }
+                .keyboardShortcut(.defaultAction)
                 Button {
                     app.chat.decide(call, allow: false)
                     Haptics.tap()
@@ -461,10 +481,12 @@ private struct ToolCallView: View {
                     Text("Deny")
                         .font(.subheadline.weight(.semibold))
                         .padding(.horizontal, 16)
-                        .frame(height: 34)
+                        .padding(.vertical, 6)
+                        .frame(minHeight: 34)
                         .foregroundStyle(Theme.foreground)
                         .background(Theme.secondary, in: Capsule())
                 }
+                .keyboardShortcut(.cancelAction)
             }
             .buttonStyle(.plain)
         }

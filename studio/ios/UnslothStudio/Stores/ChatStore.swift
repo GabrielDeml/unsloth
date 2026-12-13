@@ -50,6 +50,9 @@ final class ChatStore {
     /// A user-facing error for the banner; cleared by the view.
     var banner: String?
 
+    /// Which Return chord sends from a hardware keyboard (the account's web preference).
+    var sendShortcut = SendShortcut.enter
+
     let settings = ChatSettings()
 
     // MARK: Private

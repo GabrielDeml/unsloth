@@ -261,11 +261,7 @@ struct ChangePasswordView: View {
     @State private var confirm = ""
 
     private var problem: String? {
-        if new.isEmpty { return nil }
-        if new.count < 8 { return "Use at least 8 characters." }
-        if new.contains(where: \.isWhitespace) { return "Passwords can't contain spaces." }
-        if !confirm.isEmpty, new != confirm { return "The two passwords don't match." }
-        return nil
+        PasswordRules.problem(current: current, new: new, confirm: confirm)
     }
 
     var body: some View {
@@ -289,7 +285,7 @@ struct ChangePasswordView: View {
                 PrimaryButton(
                     title: "Save and continue",
                     isBusy: app.isBusy,
-                    isEnabled: !current.isEmpty && new.count >= 8 && new == confirm && problem == nil
+                    isEnabled: PasswordRules.isComplete(current: current, new: new, confirm: confirm)
                 ) {
                     Task { await app.changePassword(current: current, new: new) }
                 }

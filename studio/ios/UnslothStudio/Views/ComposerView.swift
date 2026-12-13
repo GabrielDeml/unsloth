@@ -22,6 +22,8 @@ struct ComposerView: View {
     @State private var showPrompts = false
     @State private var clipboardHasImage = false
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     private var chat: ChatStore { app.chat }
 
     private var canSubmit: Bool {
@@ -34,6 +36,7 @@ struct ComposerView: View {
             if editing != nil {
                 HStack(spacing: 8) {
                     Image(systemName: "pencil")
+                        .accessibilityHidden(true)
                     Text("Editing message")
                     Spacer()
                     Button {
@@ -63,10 +66,11 @@ struct ComposerView: View {
             }
 
             TextField("Ask anything", text: $text, axis: .vertical)
-                .lineLimit(1...7)
+                .lineLimit(1...(dynamicTypeSize.isAccessibilitySize ? 4 : 7))
                 .font(.body)
                 .foregroundStyle(Theme.foreground)
                 .focused(focused)
+                .onKeyPress(keys: [.return, .escape], phases: [.down, .repeat], action: handleKey)
                 .padding(.horizontal, 6)
                 .padding(.top, 4)
 
@@ -227,11 +231,11 @@ struct ComposerView: View {
                     HStack(spacing: 4) {
                         Text(effortBinding(controls).wrappedValue.capitalized)
                         Image(systemName: "chevron.up.chevron.down")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.caption2.weight(.semibold))
                     }
                     .font(.subheadline.weight(.medium))
                     .padding(.horizontal, 12)
-                    .frame(height: 36)
+                    .frame(minHeight: 36)
                     .foregroundStyle(Theme.iconForeground)
                     .background(Theme.secondary, in: Capsule())
                 }
@@ -275,6 +279,30 @@ struct ComposerView: View {
         editing = nil
         attachments.discardAll()
     }
+
+    /// Return and Escape from a hardware keyboard; the on-screen keyboard
+    /// sends no key presses, so typing there is unchanged. Return follows the
+    /// account's send preference, and answers a pending tool approval when
+    /// the draft is empty; Escape denies it.
+    private func handleKey(_ press: KeyPress) -> KeyPress.Result {
+        let approval = chat.pendingApproval
+        if press.key == .escape {
+            guard let approval else { return .ignored }
+            if press.phase == .down { chat.decide(approval, allow: false) }
+            return .handled
+        }
+        guard chat.sendShortcut.sends(modifiers: press.modifiers, draft: text) else { return .ignored }
+        // A held key sends once.
+        guard press.phase == .down else { return .handled }
+        if chat.isGenerating {
+            if let approval, text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                chat.decide(approval, allow: true)
+            }
+        } else {
+            primaryAction()
+        }
+        return .handled
+    }
 }
 
 /// A pill toggle in the composer's control row (Search, Think).
@@ -292,7 +320,7 @@ private struct ToggleChip: View {
             Label(title, systemImage: systemImage)
                 .font(.subheadline.weight(.medium))
                 .padding(.horizontal, 12)
-                .frame(height: 36)
+                .frame(minHeight: 36)
                 .foregroundStyle(isOn ? Theme.primary : Theme.iconForeground)
                 .background(isOn ? Theme.primary.opacity(0.14) : Theme.secondary, in: Capsule())
         }

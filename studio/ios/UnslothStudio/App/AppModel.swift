@@ -34,7 +34,7 @@ final class AppModel {
     private(set) var loginMode = "single"
     private(set) var defaultUsername = "unsloth"
     /// The account of the current sign-in; only kept in memory.
-    private var sessionUsername: String?
+    private(set) var sessionUsername: String?
     private(set) var serverVersion: String?
 
     var accessClientID: String
@@ -207,7 +207,7 @@ final class AppModel {
     /// Gives the embedded web app a session of its own for this sign-in.
     /// Whatever an earlier sign-in left in the web view is wiped first, so on
     /// a shared device nobody opens Full Studio on the previous account's data.
-    private func startWebSession(username: String, password: String) async {
+    func startWebSession(username: String, password: String) async {
         await StudioWebSession.clear()
         await api.mintWebSession(username: username, password: password)
     }
@@ -303,7 +303,7 @@ final class AppModel {
         return components.url
     }
 
-    private static func describe(_ error: Error) -> String {
+    static func describe(_ error: Error) -> String {
         (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
     }
 }

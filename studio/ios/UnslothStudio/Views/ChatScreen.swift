@@ -4,12 +4,20 @@
 import SwiftUI
 
 /// The main screen: top bar, transcript, composer, with the thread list in a
-/// slide-over drawer.
+/// slide-over drawer on compact widths and docked beside the conversation on
+/// regular widths (iPad). Both layouts are one view tree, so rotating or
+/// resizing keeps drafts, attachments, open sheets and a running reply.
 struct ChatScreen: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var sidebarOpen = false
     @State private var dragOffset: CGFloat = 0
+    /// Whether the docked sidebar was hidden; the drawer ignores it.
+    @SceneStorage("chat.sidebarHidden") private var sidebarHidden = false
+    /// Bumped to move focus into the chat search field.
+    @State private var searchRequest = 0
     @State private var showModels = false
     @State private var showSettings = false
     @State private var showStudio = false
@@ -19,42 +27,64 @@ struct ChatScreen: View {
 
     private var chat: ChatStore { app.chat }
 
+    private static let dockedSidebarWidth: CGFloat = 300
+
+    /// The sidebar sits beside the conversation instead of over it.
+    private var isDocked: Bool { sizeClass == .regular }
+
+    private var sidebarVisible: Bool { isDocked ? !sidebarHidden : sidebarOpen }
+
     var body: some View {
         GeometryReader { geometry in
-            let drawerWidth = min(geometry.size.width * 0.84, 340)
-            let progress = drawerProgress(width: drawerWidth)
+            let docked = isDocked
+            let sidebarWidth = docked ? Self.dockedSidebarWidth : min(geometry.size.width * 0.84, 340)
+            let progress = docked ? 0 : drawerProgress(width: sidebarWidth)
 
             ZStack(alignment: .leading) {
                 mainColumn
-                    .offset(x: progress * drawerWidth * 0.25)
-                    .disabled(sidebarOpen)
-                    .accessibilityHidden(sidebarOpen)
+                    .padding(.leading, docked && !sidebarHidden ? sidebarWidth : 0)
+                    .offset(x: reduceMotion ? 0 : progress * sidebarWidth * 0.25)
+                    .disabled(!docked && sidebarOpen)
+                    .accessibilityHidden(!docked && sidebarOpen)
 
                 Color.black
                     .opacity(0.32 * progress)
                     .ignoresSafeArea()
-                    .allowsHitTesting(sidebarOpen)
+                    .allowsHitTesting(!docked && sidebarOpen)
                     .onTapGesture { setSidebar(false) }
+                    .accessibilityHidden(true)
 
                 SidebarView(
-                    isOpen: sidebarOpen,
-                    onSelect: { setSidebar(false) },
+                    isOpen: sidebarVisible,
+                    focusSearch: searchRequest,
+                    onSelect: closeDrawer,
                     onSettings: {
-                        setSidebar(false)
+                        closeDrawer()
                         showSettings = true
                     },
                     onOpenStudio: {
-                        setSidebar(false)
+                        closeDrawer()
                         showStudio = true
                     }
                 )
-                .frame(width: drawerWidth)
+                .frame(width: sidebarWidth)
+                .overlay(alignment: .trailing) {
+                    if docked {
+                        Rectangle()
+                            .fill(Theme.border)
+                            .frame(width: 0.5)
+                            .ignoresSafeArea()
+                    }
+                }
                 .compositingGroup()
-                .offset(x: (progress - 1) * drawerWidth)
-                .accessibilityHidden(!sidebarOpen)
+                .offset(x: docked ? (sidebarHidden ? -sidebarWidth : 0) : (progress - 1) * sidebarWidth)
+                // VoiceOver's escape gesture closes the drawer.
+                .accessibilityElement(children: .contain)
+                .accessibilityAction(.escape) { closeDrawer() }
+                .accessibilityHidden(!sidebarVisible)
                 .shadow(color: .black.opacity(0.12 * progress), radius: 16, x: 4, y: 0)
             }
-            .gesture(drawerGesture(width: drawerWidth))
+            .gesture(drawerGesture(width: sidebarWidth), including: docked ? .subviews : .all)
         }
         .background(Theme.background.ignoresSafeArea())
         .sheet(isPresented: $showModels) {
@@ -84,6 +114,43 @@ struct ChatScreen: View {
         .task {
             if editing == nil { draft = chat.drafts.text(for: chat.currentThreadID) }
         }
+        .onChange(of: sizeClass) { _, _ in
+            // The drawer is closed whenever the layout switches, so a later
+            // switch back to compact does not find it half open.
+            sidebarOpen = false
+            dragOffset = 0
+        }
+        .focusedSceneValue(\.chatShell, shellActions)
+        .task { await chat.refreshSendShortcut() }
+    }
+
+    /// What the keyboard shortcuts in `ChatCommands` act on. Shortcuts are
+    /// off while a sheet covers the chat.
+    private var shellActions: ChatShellActions {
+        ChatShellActions(
+            isAvailable: !(showModels || showSettings || showStudio),
+            canStartNewChat: !chat.isGenerating,
+            isGenerating: chat.isGenerating,
+            sidebarVisible: sidebarVisible,
+            isDocked: isDocked,
+            reducesMotion: reduceMotion,
+            newChat: {
+                chat.newChat()
+                closeDrawer()
+                composerFocused = true
+            },
+            stop: { chat.stop() },
+            searchChats: focusSearch,
+            toggleSidebar: toggleSidebar,
+            openSettings: {
+                closeDrawer()
+                showSettings = true
+            },
+            chooseModel: {
+                composerFocused = false
+                showModels = true
+            }
+        )
     }
 
     // MARK: Main column
@@ -105,7 +172,8 @@ struct ChatScreen: View {
                     BannerView(message: banner) { chat.banner = nil }
                         .padding(.horizontal, 12)
                         .padding(.top, 6)
-                        .transition(.move(edge: .top).combined(with: .opacity))
+                        .frame(maxWidth: 760)
+                        .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                         .task(id: banner) {
                             try? await Task.sleep(for: .seconds(7))
                             if chat.banner == banner { chat.banner = nil }
@@ -119,6 +187,9 @@ struct ChatScreen: View {
                 .padding(.horizontal, 10)
                 .padding(.top, 6)
                 .padding(.bottom, 8)
+                // Lines up with the transcript's reading width on wide screens.
+                .frame(maxWidth: 760)
+                .frame(maxWidth: .infinity)
                 .background(
                     LinearGradient(
                         colors: [Theme.background.opacity(0), Theme.background],
@@ -133,9 +204,8 @@ struct ChatScreen: View {
 
     private var topBar: some View {
         HStack(spacing: 4) {
-            BarButton(systemImage: "sidebar.left", label: "Chats") {
-                composerFocused = false
-                setSidebar(true)
+            BarButton(systemImage: "sidebar.left", label: isDocked ? (sidebarHidden ? "Show sidebar" : "Hide sidebar") : "Chats") {
+                toggleSidebar()
             }
 
             Spacer(minLength: 4)
@@ -153,16 +223,21 @@ struct ChatScreen: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 11, weight: .bold))
+                        .font(.caption2.weight(.bold))
                         .foregroundStyle(Theme.mutedForeground)
+                        .accessibilityHidden(true)
                 }
                 .foregroundStyle(Theme.foreground)
                 .padding(.horizontal, 14)
-                .frame(height: 36)
+                .padding(.vertical, 4)
+                .frame(minHeight: 36)
                 .background(Theme.secondary, in: Capsule())
+                .contentShape(.hoverEffect, Capsule())
+                .hoverEffect(.highlight)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Model: \(chat.activeModelTitle)")
+            .accessibilityHint("Choose which model answers")
 
             Spacer(minLength: 4)
 
@@ -176,7 +251,7 @@ struct ChatScreen: View {
             .opacity(chat.currentThreadID == nil && chat.messages.isEmpty ? 0.35 : 1)
         }
         .padding(.horizontal, 8)
-        .frame(height: 48)
+        .frame(minHeight: 48)
     }
 
     // MARK: Drawer
@@ -186,11 +261,39 @@ struct ChatScreen: View {
         return min(max(base + dragOffset / width, 0), 1)
     }
 
+    private var sidebarAnimation: Animation? {
+        reduceMotion ? nil : .snappy(duration: 0.28)
+    }
+
     private func setSidebar(_ open: Bool) {
-        withAnimation(.snappy(duration: 0.28)) {
+        withAnimation(sidebarAnimation) {
             sidebarOpen = open
             dragOffset = 0
         }
+    }
+
+    /// Closes the drawer after a choice in it; the docked sidebar stays.
+    private func closeDrawer() {
+        if !isDocked, sidebarOpen { setSidebar(false) }
+    }
+
+    private func toggleSidebar() {
+        if isDocked {
+            withAnimation(sidebarAnimation) { sidebarHidden.toggle() }
+        } else {
+            if !sidebarOpen { composerFocused = false }
+            setSidebar(!sidebarOpen)
+        }
+    }
+
+    private func focusSearch() {
+        if isDocked {
+            if sidebarHidden { withAnimation(sidebarAnimation) { sidebarHidden = false } }
+        } else if !sidebarOpen {
+            composerFocused = false
+            setSidebar(true)
+        }
+        searchRequest += 1
     }
 
     private func drawerGesture(width: CGFloat) -> some Gesture {
@@ -231,6 +334,8 @@ private struct TranscriptView: View {
     @State private var shownCount = TranscriptView.pageSize
 
     private static let pageSize = 40
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var chat: ChatStore { app.chat }
     private let bottomID = "transcript-bottom"
@@ -284,7 +389,7 @@ private struct TranscriptView: View {
                     if !isFollowing {
                         Button {
                             isFollowing = true
-                            withAnimation(.snappy) { proxy.scrollTo(bottomID, anchor: .bottom) }
+                            withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo(bottomID, anchor: .bottom) }
                         } label: {
                             Image(systemName: "arrow.down")
                                 .font(.system(size: 14, weight: .semibold))
@@ -296,7 +401,7 @@ private struct TranscriptView: View {
                         }
                         .buttonStyle(.plain)
                         .padding(.bottom, 16)
-                        .transition(.scale.combined(with: .opacity))
+                        .transition(reduceMotion ? .opacity : .scale.combined(with: .opacity))
                         .accessibilityLabel("Scroll to latest")
                     }
                 }
@@ -309,7 +414,7 @@ private struct TranscriptView: View {
                     // A new turn always jumps to the tail, even if scrolled up.
                     guard new > old else { return }
                     isFollowing = true
-                    withAnimation(.snappy) { proxy.scrollTo(bottomID, anchor: .bottom) }
+                    withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo(bottomID, anchor: .bottom) }
                 }
             }
             }
@@ -368,6 +473,7 @@ private struct TranscriptView: View {
                 Image(systemName: "exclamationmark.bubble")
                     .font(.system(size: 34, weight: .light))
                     .foregroundStyle(Theme.mutedForeground)
+                    .accessibilityHidden(true)
                 Text("Couldn't load this chat.")
                     .font(.subheadline)
                     .foregroundStyle(Theme.mutedForeground)
@@ -377,7 +483,8 @@ private struct TranscriptView: View {
                     Text("Try again")
                         .font(.subheadline.weight(.semibold))
                         .padding(.horizontal, 18)
-                        .frame(height: 40)
+                        .padding(.vertical, 6)
+                        .frame(minHeight: 40)
                         .foregroundStyle(Theme.primaryForeground)
                         .background(Theme.primary, in: Capsule())
                 }
@@ -392,6 +499,7 @@ private struct TranscriptView: View {
                         .scaledToFit()
                         .frame(width: 88, height: 88)
                         .padding(.bottom, 14)
+                        .accessibilityHidden(true)
                     Text("How can I help?")
                         .font(.title2.weight(.semibold))
                         .foregroundStyle(Theme.foreground)
@@ -408,7 +516,8 @@ private struct TranscriptView: View {
                                 Text("Choose a model")
                                     .font(.subheadline.weight(.semibold))
                                     .padding(.horizontal, 18)
-                                    .frame(height: 40)
+                                    .padding(.vertical, 6)
+                                    .frame(minHeight: 40)
                                     .foregroundStyle(Theme.primaryForeground)
                                     .background(Theme.primary, in: Capsule())
                             }
@@ -439,16 +548,19 @@ private struct TranscriptView: View {
     ]
 
     private var suggestionGrid: some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible())], spacing: 10) {
+        // One column at the largest text sizes, so titles are not squeezed.
+        let columns = dynamicTypeSize.isAccessibilitySize ? 1 : 2
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: columns), spacing: 10) {
             ForEach(Self.suggestions, id: \.title) { suggestion in
                 Button {
                     draft = suggestion.prompt
                 } label: {
                     VStack(alignment: .leading, spacing: 8) {
                         Image(systemName: suggestion.icon)
-                            .font(.system(size: 15, weight: .medium))
+                            .font(.subheadline.weight(.medium))
                             .foregroundStyle(Theme.primary)
-                            .frame(height: 20)
+                            .frame(minHeight: 20)
+                            .accessibilityHidden(true)
                         Text(suggestion.title)
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(Theme.foreground)
@@ -560,10 +672,16 @@ struct BarButton: View {
                 .font(.system(size: 18, weight: .medium))
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
+                .contentShape(.hoverEffect, Circle())
+                .hoverEffect(.highlight)
         }
         .buttonStyle(.plain)
         .foregroundStyle(Theme.iconForeground)
         .accessibilityLabel(label)
+        // The glyph keeps its size; at large text sizes a long press shows it enlarged.
+        .accessibilityShowsLargeContentViewer {
+            Label(label, systemImage: systemImage)
+        }
     }
 }
 
@@ -575,6 +693,7 @@ private struct BannerView: View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "exclamationmark.circle.fill")
                 .foregroundStyle(Theme.destructive)
+                .accessibilityHidden(true)
             Text(message)
                 .font(.footnote)
                 .foregroundStyle(Theme.foreground)
