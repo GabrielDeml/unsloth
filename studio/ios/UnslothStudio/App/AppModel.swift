@@ -97,6 +97,7 @@ final class AppModel {
             // out every other device of the account as well.
             isBusy = true
             chat.reset()
+            chat.drafts.clear()
             await api.clearSession()
             CloudflareAccess.clearCookies(for: previous)
             await StudioWebSession.clear()
@@ -136,7 +137,10 @@ final class AppModel {
                 serverVersion = health["studio_version"].string ?? health["version"].string
             }
 
+            // Whoever signs in next may be someone else, so nothing of the
+            // chat the server form kept stays.
             guard await api.hasSession else {
+                chat.reset()
                 phase = .login
                 return
             }
@@ -144,6 +148,7 @@ final class AppModel {
                 try await chat.start()
                 phase = .ready
             } catch APIError.sessionExpired {
+                chat.reset()
                 phase = .login
             } catch APIError.passwordChangeRequired {
                 phase = .changePassword
@@ -162,7 +167,7 @@ final class AppModel {
     // MARK: Auth
 
     func signIn(username: String, password: String) async {
-        guard !password.isEmpty else { return }
+        guard !password.isEmpty, !isBusy else { return }
         isBusy = true
         errorMessage = nil
         defer { isBusy = false }
@@ -194,7 +199,7 @@ final class AppModel {
         defer { isBusy = false }
         do {
             try await api.changePassword(current: current, new: new)
-            await startWebSession(username: sessionUsername ?? defaultUsername, password: new)
+            await restartWebSession(password: new)
             try await chat.start()
             phase = .ready
         } catch is CancellationError {
@@ -214,16 +219,21 @@ final class AppModel {
 
     func signOut() async {
         chat.reset()
+        chat.drafts.clear()
+        // The chat screen goes at once, so nothing reads the old account back
+        // into the store meanwhile; signing in waits until the server knows.
+        phase = .login
+        isBusy = true
+        defer { isBusy = false }
         await api.logout()
         await StudioWebSession.clear()
-        phase = .login
     }
 
     /// Returns to the server form, keeping the address for editing. The
-    /// session stays until `connect` is given a different server, so coming
-    /// back to the same one does not ask for the password again.
+    /// session and the chat stay until `connect` is given a different server,
+    /// so coming back to the same one does not ask for the password again,
+    /// and drafts and replies still coming in are kept.
     func changeServer() async {
-        chat.reset()
         phase = .setup
     }
 

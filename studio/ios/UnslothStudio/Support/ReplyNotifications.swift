@@ -59,6 +59,14 @@ final class ReplyNotifications: NSObject, UNUserNotificationCenterDelegate {
         UNUserNotificationCenter.current().add(request)
     }
 
+    /// Takes this app's notifications off the lock screen and out of
+    /// Notification Center: they quote the account's chats.
+    func removeAll() {
+        let center = UNUserNotificationCenter.current()
+        center.removeAllPendingNotificationRequests()
+        center.removeAllDeliveredNotifications()
+    }
+
     private func store(_ enabled: Bool) {
         isEnabled = enabled
         UserDefaults.standard.set(enabled, forKey: Self.enabledKey)

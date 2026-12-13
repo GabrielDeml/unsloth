@@ -27,7 +27,7 @@ extension ChatStore {
     /// forked once its messages are on the server.
     func canFork(_ thread: ChatThread) -> Bool {
         thread.pairID == nil && !unsyncedThreadIDs.contains(thread.id)
-            && !(isGenerating && thread.id == currentThreadID)
+            && !(isWritingOpenChat && thread.id == currentThreadID)
     }
 
     /// Copies the chat into a new one on the server, which names it
@@ -88,7 +88,7 @@ extension ChatStore {
 
         await refreshStatus()
         let title: String
-        if let request = titleRequest(for: thread, excerpt: excerpt) {
+        if let request = titleRequest(for: thread, excerpt: excerpt, prompt: Self.titleRefreshPrompt) {
             let answer = await withTaskGroup(of: String?.self) { group -> String? in
                 group.addTask { await self.titleText(payload: request.payload, streamed: request.streamed) }
                 group.addTask {
@@ -129,19 +129,21 @@ extension ChatStore {
         }
     }
 
-    private struct TitleRequest {
+    struct TitleRequest {
         var payload: [String: Any]
         var streamed: Bool
     }
 
-    private func titleRequest(for thread: ChatThread, excerpt: String) -> TitleRequest? {
+    /// The request that titles a chat from `excerpt`, written by the model
+    /// that answered the chat, else by the model on the server.
+    func titleRequest(for thread: ChatThread, excerpt: String, prompt: String) -> TitleRequest? {
         var payload: [String: Any] = [
             "stream": false,
             "temperature": 0.2,
             "max_tokens": 24,
             "enable_tools": false,
             "messages": [
-                ["role": "system", "content": Self.titleRefreshPrompt],
+                ["role": "system", "content": prompt],
                 ["role": "user", "content": excerpt],
             ],
         ]
@@ -225,17 +227,13 @@ extension ChatStore {
     /// once on a server without the counters.
     func followRemoteChanges() async {
         var historyRevision: Int?
-        var openRevision: (threadID: String, revision: Int)?
-        var repliedHere = false
+        var openRevision: (threadID: String, revision: Int, replyChanges: Int)?
         while !Task.isCancelled {
             try? await Task.sleep(for: .seconds(4))
             guard !Task.isCancelled else { return }
             // A reply here writes to the chat while it runs; what it wrote is
             // already on screen, so it is not read back.
-            if isWritingOpenChat {
-                repliedHere = true
-                continue
-            }
+            if isWritingOpenChat { continue }
             let open = currentThreadID.flatMap { unsyncedThreadIDs.contains($0) ? nil : $0 }
             let json: JSONValue
             do {
@@ -255,18 +253,20 @@ extension ChatStore {
             }
             historyRevision = revision
 
-            let ownWrites = repliedHere
-            repliedHere = false
             guard let open, open == currentThreadID, let threadRevision = json["threads"][open].int else {
                 openRevision = nil
                 continue
             }
-            if !ownWrites, let seen = openRevision, seen.threadID == open, seen.revision != threadRevision {
+            // A reply that started or ended here since the last look made
+            // the change itself.
+            let changes = replyChanges[open, default: 0]
+            if let seen = openRevision, seen.threadID == open, seen.revision != threadRevision,
+               seen.replyChanges == changes {
                 // Waits while something runs here; the change is read later.
                 guard !isWritingOpenChat, !isLoadingMessages else { continue }
                 await reloadMessages(for: open, showSpinner: false)
             }
-            openRevision = (open, threadRevision)
+            openRevision = (open, threadRevision, changes)
         }
     }
 }

@@ -26,7 +26,6 @@ struct ChatRunSnapshot: Equatable {
     var id: String
     var status: String
     var lastEventSeq: Int
-    var finishReason: String?
     var error: String?
     var createdAt: Date?
     var startedAt: Date?
@@ -37,7 +36,6 @@ struct ChatRunSnapshot: Equatable {
         self.id = id
         self.status = status
         lastEventSeq = json["lastEventSeq"].int ?? 0
-        finishReason = json["finishReason"].string
         error = json["error"].string
         createdAt = Date(milliseconds: json["createdAt"].double)
         startedAt = Date(milliseconds: json["startedAt"].double)
@@ -120,6 +118,7 @@ extension ChatStore {
 
     func register(_ reply: ReplyFollower) {
         replies[reply.assistantID] = reply
+        replyChanges[reply.threadID, default: 0] += 1
         reply.accumulator.sandboxSession = sandboxSessionID(for: reply.threadID)
         updateBackgroundWork()
     }
@@ -142,6 +141,7 @@ extension ChatStore {
         guard owns(reply) else { return }
         replies[reply.assistantID] = nil
         settlingReplies[reply.assistantID] = nil
+        replyChanges[reply.threadID, default: 0] += 1
         if reply.saveFailed {
             finishedRunIDs.remove(reply.runID)
         } else {
@@ -307,7 +307,15 @@ extension ChatStore {
             } catch APIError.server(let status, let message) where Self.runsOnLiveStream(status: status, message: message) {
                 return .liveStream
             } catch {
-                guard owns(reply), !reply.stopRequested else { return .failed(CancellationError()) }
+                guard owns(reply) else { return .failed(CancellationError()) }
+                if reply.stopRequested {
+                    // The server may have created the run before its answer
+                    // was lost, so it is cancelled by its id and left for the
+                    // next load of the chat to save.
+                    await cancelRun(reply)
+                    reply.saveFailed = true
+                    return .failed(CancellationError())
+                }
                 guard !Self.isPermanent(error), failures < 3 else { return .failed(error) }
                 failures += 1
                 await pause(Self.backoff(failures), for: reply)
@@ -349,6 +357,7 @@ extension ChatStore {
             failed.errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             report(error)
         }
+        unsavedReplyIDs.insert(failed.id)
         showUpdate(failed)
     }
 
@@ -379,6 +388,8 @@ extension ChatStore {
         if finished.isEmpty, outcome.error == nil {
             removeShown(finished.id)
         } else {
+            // An empty reply only shows its error; it is not saved below.
+            if finished.isEmpty { unsavedReplyIDs.insert(finished.id) }
             showUpdate(finished)
         }
         let thread = request.thread
@@ -434,6 +445,11 @@ extension ChatStore {
             } else {
                 partial.errorText = (failure as? LocalizedError)?.errorDescription ?? failure.localizedDescription
                 report(failure)
+            }
+            // Once signed in again, the next load of the chat follows the run again.
+            if let error = failure as? APIError,
+               [.cloudflareAccessRequired, .passwordChangeRequired, .sessionExpired].contains(error) {
+                reply.saveFailed = true
             }
             showUpdate(partial)
             endReply(reply)
@@ -577,16 +593,9 @@ extension ChatStore {
         finished.unsettledRunID = nil
 
         let timings = accumulator.timings
-        var stats = GenerationStats()
-        stats.tokensPerSecond = GenerationStats.shownRate(timings)
-        stats.completionTokens = timings["predicted_n"].int ?? accumulator.usage["completion_tokens"].int
-        stats.promptTokens = timings["prompt_n"].int ?? accumulator.usage["prompt_tokens"].int
-        if let started = run?.startedAt, let ended = run?.completedAt {
-            stats.durationSeconds = ended.timeIntervalSince(started)
-        }
-        stats.reasoningSeconds = accumulator.reasoningDuration
-        stats.finishReason = run?.status == "cancelled" ? "cancelled" : accumulator.finishReason
-        finished.stats = stats
+        var duration: Double?
+        if let started = run?.startedAt, let ended = run?.completedAt { duration = ended.timeIntervalSince(started) }
+        finished.stats = accumulator.stats(durationSeconds: duration, cancelled: run?.status == "cancelled")
         finished.serverTimings = timings.isNull ? nil : timings
         applyContextRecords(of: reply, to: &finished)
 
@@ -622,8 +631,14 @@ extension ChatStore {
             saved.incompleteReason = stored["metadata"]["incomplete"]["reason"].string
             return saved
         } catch APIError.server(409, _) {
-            // Another device saved this reply first: show its copy.
-            guard let json = try? await api.send("GET", path), var saved = ChatMessage(json: json) else { return nil }
+            // Another device saved this reply first: show its copy. A row
+            // still unsettled was only written to meanwhile, so this copy
+            // stays and the next load of the chat saves it.
+            guard let json = try? await api.send("GET", path), var saved = ChatMessage(json: json),
+                  saved.unsettledRunID == nil else {
+                reply.saveFailed = true
+                return nil
+            }
             saved.errorText = finished.errorText
             return saved
         } catch {

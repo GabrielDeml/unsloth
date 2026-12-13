@@ -62,6 +62,9 @@ final class ChatStore {
     /// Set when switching versions adds turns below, so the transcript keeps
     /// its place instead of jumping to the end.
     @ObservationIgnored var keepsScrollPosition = false
+    /// Replies of the open chat shown with an error that never reached the
+    /// server, so they are not taken as the parent of the next turn.
+    @ObservationIgnored var unsavedReplyIDs = Set<String>()
     let branchHeads = BranchHeads()
 
     /// A user-facing error for the banner; cleared by the view.
@@ -97,7 +100,10 @@ final class ChatStore {
     private var providerTraits: [String: ProviderTraits] = [:]
     @ObservationIgnored var backgroundTask = UIBackgroundTaskIdentifier.invalid
     /// Finished replies whose final save is still on its way to the server.
-    @ObservationIgnored var settlingReplies: [String: ReplyFollower] = [:]
+    var settlingReplies: [String: ReplyFollower] = [:]
+    /// Counts the replies that started or ended here, by chat, so reading a
+    /// chat in the background can tell this device's writes from others'.
+    @ObservationIgnored var replyChanges: [String: Int] = [:]
     /// Runs this session followed to the end or gave up on, so a reload does
     /// not pick them up again.
     @ObservationIgnored var finishedRunIDs = Set<String>()
@@ -222,7 +228,7 @@ final class ChatStore {
         settingsWrites.reset()
         modelHint = nil
         swapConfirmation = nil
-        drafts.clear()
+        notifications.removeAll()
         search.reset()
         resetTools()
         banner = nil
@@ -320,12 +326,16 @@ final class ChatStore {
     func reloadMessages(for threadID: String, showSpinner: Bool) async {
         if showSpinner { isLoadingMessages = true }
         defer { if currentThreadID == threadID { isLoadingMessages = false } }
+        let changes = replyChanges[threadID]
         do {
             let json = try await api.send(
                 "GET", "/api/chat/threads/\(Self.pathComponent(threadID))/messages"
             )
             let all = json["messages"].array.compactMap(ChatMessage.init(json:))
             guard currentThreadID == threadID, !Task.isCancelled else { return }
+            // A reply started or ended here while a background read was out:
+            // the screen is newer than what was read.
+            guard showSpinner || replyChanges[threadID] == changes else { return }
             showStored(all, threadID: threadID)
             messagesLoadFailed = false
             recoverReplies(in: all, threadID: threadID)
@@ -674,6 +684,9 @@ final class ChatStore {
             banner = "Choose a model first — tap the model name at the top."
             return false
         }
+        // The chat's images go out again; a chat gone from the list (see
+        // below) is followed by a new one without them.
+        guard !refusesImages(in: currentThread == nil ? [] : messages) else { return false }
         drafts.remove(for: currentThreadID)
 
         // The open chat can vanish from the list (deleted or archived on
@@ -719,7 +732,8 @@ final class ChatStore {
     /// on the server as a sibling branch, as it does in the web UI.
     func regenerate() {
         guard canSend, hasModel, let thread = currentThread,
-              let last = messages.last, last.role == .assistant else { return }
+              let last = messages.last, last.role == .assistant,
+              !refusesImages(in: messages) else { return }
         messages.removeLast()
         guard messages.last?.role == .user else {
             messages.append(last)
@@ -735,7 +749,8 @@ final class ChatStore {
     func resend(editing original: ChatMessage, text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard canSend, hasModel, !trimmed.isEmpty, let thread = currentThread,
-              let index = messages.firstIndex(where: { $0.id == original.id }) else { return false }
+              let index = messages.firstIndex(where: { $0.id == original.id }),
+              !refusesImages(in: Array(messages[...index])) else { return false }
         // The message shown before it is its parent, including in chats saved
         // before parent links existed.
         let parentID = index > 0 ? messages[index - 1].id : nil
@@ -758,9 +773,20 @@ final class ChatStore {
     /// A reply that failed before producing anything stays on screen to show
     /// its error but was never saved, so it must not become a parent.
     private func dropUnsavedReplies() {
-        while let last = messages.last, last.role == .assistant, last.isEmpty {
+        while let last = messages.last, last.role == .assistant, unsavedReplyIDs.contains(last.id) {
             messages.removeLast()
         }
+    }
+
+    /// Every turn's images go out with the conversation, and a model that
+    /// cannot read them refuses the whole request. As in the web app, the
+    /// turn is not sent; returns whether it was refused.
+    func refusesImages(in history: [ChatMessage]) -> Bool {
+        guard !canAttachImages,
+              history.contains(where: { $0.role == .user && !$0.imageSources.isEmpty }) else { return false }
+        banner = "This chat has images that \(activeModelShortTitle) can't read. "
+            + "Choose a vision model or start a new chat."
+        return true
     }
 
     /// A timestamp after `previous`. A question and its reply are created in
@@ -901,13 +927,9 @@ final class ChatStore {
 
         let accumulator = reply.accumulator
         let timings = accumulator.timings
-        var stats = GenerationStats()
-        stats.tokensPerSecond = GenerationStats.shownRate(timings)
-        stats.completionTokens = timings["predicted_n"].int ?? accumulator.usage["completion_tokens"].int
-        stats.promptTokens = timings["prompt_n"].int ?? accumulator.usage["prompt_tokens"].int
-        stats.durationSeconds = Date().timeIntervalSince(started)
-        stats.reasoningSeconds = accumulator.reasoningDuration
-        stats.finishReason = outcome.cancelled ? "cancelled" : accumulator.finishReason
+        let stats = accumulator.stats(
+            durationSeconds: Date().timeIntervalSince(started), cancelled: outcome.cancelled
+        )
 
         var finished = reply.message
         finished.parts = accumulator.parts(final: true)
@@ -1064,34 +1086,13 @@ final class ChatStore {
     func generateTitle(for threadID: String, question: String?, reply: String) async {
         pendingTitleThreads.remove(threadID)
         // Off by default in the web app: the first line of the question is the title.
-        guard autoTitle, hasModel, let question, !question.isEmpty, !reply.isEmpty,
-              let provisional = threads.first(where: { $0.id == threadID })?.title else { return }
+        guard autoTitle, let question, !question.isEmpty, !reply.isEmpty,
+              let thread = threads.first(where: { $0.id == threadID }) else { return }
+        let provisional = thread.title
 
         let excerpt = "User: \(String(question.prefix(600)))\nAssistant: \(String(reply.prefix(600)))"
-        var payload: [String: Any] = [
-            "model": cloudModel?.modelID ?? status?.activeModel ?? "default",
-            "stream": false,
-            "temperature": 0.2,
-            "max_tokens": 24,
-            "enable_tools": false,
-            "messages": [
-                ["role": "system", "content": Self.titlePrompt],
-                ["role": "user", "content": excerpt],
-            ],
-        ]
-        if let cloudModel {
-            payload.merge(cloudModel.routingFields) { _, new in new }
-            // Reasoning models spend a small budget on thinking alone.
-            payload["max_tokens"] = 64
-            if cloudModel.reasoning?.canTurnOff == true { payload["reasoning_effort"] = "none" }
-        } else {
-            payload["top_p"] = 0.9
-            payload["top_k"] = 20
-            payload["repetition_penalty"] = 1.0
-            payload["enable_thinking"] = false
-            payload["reasoning_effort"] = "none"
-        }
-        guard let raw = await titleText(payload: payload, streamed: cloudModel != nil),
+        guard let request = titleRequest(for: thread, excerpt: excerpt, prompt: Self.titlePrompt),
+              let raw = await titleText(payload: request.payload, streamed: request.streamed),
               let title = Self.normalizeTitle(raw),
               let index = threads.firstIndex(where: { $0.id == threadID }),
               // A rename made while the title was being written wins.
@@ -1211,6 +1212,12 @@ struct StreamAccumulator {
     }
 
     private var segments: [Segment] = []
+    /// Inline thinking in the last content segment, followed as it grows,
+    /// and whether the content segments before it held thinking or answer
+    /// text.
+    private var inlineThinking = InlineThinkingScan()
+    private var earlierSawThinking = false
+    private var earlierSawAnswer = false
     private(set) var reasoning = ""
     private(set) var finishReason: String?
     private(set) var usage: JSONValue = .null
@@ -1269,11 +1276,7 @@ struct StreamAccumulator {
                 clearProgress()
             }
             if let piece = delta["content"].string, !piece.isEmpty {
-                if case .content(let existing)? = segments.last {
-                    segments[segments.count - 1] = .content(existing + piece)
-                } else {
-                    segments.append(.content(piece))
-                }
+                appendContent(piece)
                 activity = nil
                 activityIsProgress = false
             }
@@ -1281,15 +1284,41 @@ struct StreamAccumulator {
         }
 
         // Models that inline their thinking as <think>…</think> in `content`.
-        var sawInlineThinking = false
-        var sawAnswer = false
-        for case .content(let text) in segments {
-            let split = Self.split(content: text)
-            if !split.reasoning.isEmpty { sawInlineThinking = true }
-            if !split.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { sawAnswer = true }
-        }
+        let sawInlineThinking = earlierSawThinking || inlineThinking.hasThinking
+        let sawAnswer = earlierSawAnswer || inlineThinking.hasAnswer
         if sawInlineThinking, reasoningStarted == nil { reasoningStarted = now }
         if sawAnswer, reasoningStarted != nil, reasoningEnded == nil { reasoningEnded = now }
+    }
+
+    /// Adds streamed text to the last content segment, growing it in place,
+    /// or starts a new one after a tool call.
+    private mutating func appendContent(_ piece: String) {
+        guard case .content(var text)? = segments.last else {
+            earlierSawThinking = earlierSawThinking || inlineThinking.hasThinking
+            earlierSawAnswer = earlierSawAnswer || inlineThinking.hasAnswer
+            inlineThinking = InlineThinkingScan()
+            inlineThinking.read(piece)
+            segments.append(.content(piece))
+            return
+        }
+        // Emptied first, so `text` is the only copy and grows without being copied.
+        segments[segments.count - 1] = .content("")
+        text += piece
+        segments[segments.count - 1] = .content(text)
+        inlineThinking.read(piece)
+    }
+
+    /// Speed, token counts and thinking time of the reply.
+    func stats(durationSeconds: Double?, cancelled: Bool) -> GenerationStats {
+        let timings = self.timings
+        var stats = GenerationStats()
+        stats.tokensPerSecond = GenerationStats.shownRate(timings)
+        stats.completionTokens = timings["predicted_n"].int ?? usage["completion_tokens"].int
+        stats.promptTokens = timings["prompt_n"].int ?? usage["prompt_tokens"].int
+        stats.durationSeconds = durationSeconds
+        stats.reasoningSeconds = reasoningDuration
+        stats.finishReason = cancelled ? "cancelled" : finishReason
+        return stats
     }
 
     private mutating func showProgress(_ text: String) {
@@ -1505,6 +1534,125 @@ struct StreamAccumulator {
             break
         }
         return (thinking, "")
+    }
+}
+
+/// Whether a streaming content segment holds thinking and answer text, as
+/// `StreamAccumulator.split(content:)` divides it, worked out from each new
+/// piece alone instead of the whole segment.
+private struct InlineThinkingScan {
+    private enum Stage {
+        /// Only whitespace, or the start of "<think>", so far.
+        case opening
+        /// Inside a leading <think> block.
+        case thinkBlock
+        /// Content that does not open with <think>; a "</think>" at its
+        /// first "<" still ends silent thinking.
+        case plain
+    }
+
+    private static let open = Array("<think>".unicodeScalars)
+    private static let close = Array("</think>".unicodeScalars)
+
+    private(set) var hasThinking = false
+    private(set) var hasAnswer = false
+
+    private var stage = Stage.opening
+    private var sawLeadingSpace = false
+    /// What follows the leading whitespace while it may still be "<think>".
+    private var head: [Unicode.Scalar] = []
+    /// Characters of "</think>" matched so far; `nil` once it can no longer
+    /// end the thinking.
+    private var closeMatched: Int? = 0
+    private var closed = false
+    /// In a <think> block: its text so far is still a start of "</think>".
+    private var bodyIsCloseStart = true
+    private var bodyCount = 0
+    /// Plain content: text came before its first "<".
+    private var sawTextBeforeTag = false
+    private var plainHasText = false
+
+    mutating func read(_ piece: String) {
+        for scalar in piece.unicodeScalars { read(scalar) }
+    }
+
+    private mutating func read(_ scalar: Unicode.Scalar) {
+        switch stage {
+        case .opening:
+            if head.isEmpty, scalar.properties.isWhitespace {
+                sawLeadingSpace = true
+                return
+            }
+            head.append(scalar)
+            if head.count <= Self.open.count, Array(Self.open.prefix(head.count)) == head { return }
+            if head.count == Self.open.count + 1, Array(head.prefix(Self.open.count)) == Self.open {
+                stage = .thinkBlock
+                readThinkBlock(scalar)
+                return
+            }
+            stage = .plain
+            if sawLeadingSpace { sawTextBeforeTag = true }
+            for scalar in head { readPlain(scalar) }
+            head = []
+        case .thinkBlock:
+            readThinkBlock(scalar)
+        case .plain:
+            readPlain(scalar)
+        }
+    }
+
+    /// In a <think> block, the text up to "</think>" is thinking and the
+    /// text after it the answer.
+    private mutating func readThinkBlock(_ scalar: Unicode.Scalar) {
+        if closed {
+            if !Self.isBlank(scalar) { hasAnswer = true }
+            return
+        }
+        bodyIsCloseStart = bodyIsCloseStart && bodyCount < Self.close.count && Self.close[bodyCount] == scalar
+        bodyCount += 1
+        let matched = closeMatched ?? 0
+        if Self.close[matched] == scalar {
+            closeMatched = matched + 1
+        } else {
+            closeMatched = scalar == "<" ? 1 : 0
+        }
+        if closeMatched == Self.close.count {
+            closed = true
+            hasThinking = bodyCount > Self.close.count
+        } else {
+            // A partly streamed "</think>" at the end is not shown as thinking.
+            hasThinking = !bodyIsCloseStart
+        }
+    }
+
+    /// Plain content is all answer, unless its first "<" opens "</think>":
+    /// then what came before it is thinking.
+    private mutating func readPlain(_ scalar: Unicode.Scalar) {
+        if closed {
+            if !Self.isBlank(scalar) { hasAnswer = true }
+            return
+        }
+        if !Self.isBlank(scalar) { plainHasText = true }
+        if let matched = closeMatched {
+            if matched == 0 {
+                if scalar == "<" { closeMatched = 1 } else { sawTextBeforeTag = true }
+            } else if Self.close[matched] == scalar {
+                closeMatched = matched + 1
+                if matched + 1 == Self.close.count {
+                    closed = true
+                    hasThinking = sawTextBeforeTag
+                    hasAnswer = false
+                    return
+                }
+            } else {
+                closeMatched = nil
+            }
+        }
+        hasAnswer = plainHasText
+    }
+
+    private static func isBlank(_ scalar: Unicode.Scalar) -> Bool {
+        CharacterSet.whitespacesAndNewlines.contains(scalar)
     }
 }
 

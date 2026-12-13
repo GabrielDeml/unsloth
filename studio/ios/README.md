@@ -28,12 +28,19 @@ Native:
 - Changes made on other devices (new chats, renames, new messages in the open
   chat) show up within a few seconds while the app is open
 - Model picker: load and unload the models on the server, choose a GGUF
-  variant, watch load progress
+  variant, watch load progress. Opening a chat picks the model it last used
+  when that needs no loading, and offers a one-tap Load otherwise
 - Cloud models: chat through the connections saved on the server (OpenAI,
   Anthropic, OpenRouter, another OpenAI-compatible server, and so on) without
   loading anything locally
-- Web search with tool activity shown inline, when the model supports tools.
-  When the model wants to open a page it chose itself, the app asks first
+- Tools menu in the composer, when the model supports tools: web search,
+  code (Python, terminal and file edits in the chat's sandbox on the server)
+  and the account's MCP servers. Each call shows as a card with its
+  arguments, live output, result, images and sources
+- Tool approvals: "Approve for me" asks only about risky calls and pages the
+  model chose itself; "Ask for approval" asks about every call. A call is
+  allowed or denied by tapping its card, and "Always allow" lasts for that
+  tool in that chat until the app quits
 - Thinking on/off and reasoning effort, when the model supports them
 - Attach menu: photos from the library, the camera, Files or the clipboard for
   vision models; documents for any model (PDF, Word, Excel, PowerPoint,
@@ -41,10 +48,21 @@ Native:
   format the web app uses, so they open in either app
 - A YouTube link in a message offers to attach the video's transcript
 - Saved prompts from Studio can be added to a message
-- Stop, regenerate, edit and resend a message, copy and share replies,
-  tokens per second
-- Chat titles follow the server's "Auto-title new chats" setting; system
-  prompt, temperature and max tokens
+- Stop, regenerate, edit and resend a message, copy and share replies
+- Every version of an edited question or a regenerated reply is kept, with a
+  "2/3" picker to move between them, as in the web app
+- Continue a reply that stopped early; delete a single message
+- Reply details: the model that answered, when, tokens and speed
+- Each chat keeps its own system prompt (with the web app's date and custom
+  variables), temperature and thinking setting, shared with the web app.
+  Settings also holds this device's defaults, the response length and the
+  advanced sampling values (top-p, top-k, min-p, penalties, seed)
+- Long chats drop their oldest turns instead of failing when the model's
+  context fills up, with a marker where that happened; a ring on the model
+  button shows a nearly full context
+- While waiting for the first words, the reply says what the server is doing
+  (waiting for a slot, reading the conversation, compacting)
+- Chat titles follow the server's "Auto-title new chats" setting
 - Optional notification when a reply finishes shortly after you leave the app
 - Light and dark mode, following the system or set in Settings
 - iPad: the chat list is a docked sidebar at full width and a drawer in Slide
@@ -128,9 +146,12 @@ server, is listed with a note and will not answer from the phone.
 - Turns with photos, and servers or connections that refuse server-owned
   replies, use a live stream instead. Those stop if iOS suspends the app; the
   part received so far is kept.
-- Chats made in the web app with compare mode, projects, or code tools open
-  read-write, but new chats from the phone are plain ones.
-- Sampling settings and the system prompt are per device, not per chat.
+- Replies that use tools also run on a live stream, as the server requires,
+  so they stop if iOS suspends the app.
+- Chats made in the web app with compare mode or projects open read-write,
+  but new chats from the phone are plain ones.
+- Response length and the advanced sampling values are per device, not per
+  chat. Which tools are on is per device too.
 - Drafts are kept on the device only and cleared on sign-out.
 - Documents are limited like the web app: 20 MB for text files, 200 MB for
   other documents.

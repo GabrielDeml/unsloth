@@ -21,10 +21,15 @@ extension AppModel {
             }
             throw error
         }
-        // The account's own name: after a relaunch the sign-in that named it
-        // is gone, and a multi-user server needs the right one.
+        await restartWebSession(password: new)
+    }
+
+    /// Opens Full Studio's session again after a password change, under the
+    /// account's own name: after a relaunch the sign-in that named it is
+    /// gone, and a multi-user server needs the right one.
+    func restartWebSession(password: String) async {
         let account = try? await api.send("GET", "/api/auth/account", timeout: 20)
         let username = account?["username"].string ?? sessionUsername ?? defaultUsername
-        await startWebSession(username: username, password: new)
+        await startWebSession(username: username, password: password)
     }
 }

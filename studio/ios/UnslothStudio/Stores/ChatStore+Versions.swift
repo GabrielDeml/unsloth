@@ -19,6 +19,7 @@ extension ChatStore {
 
     func clearVersions() {
         records = [:]
+        unsavedReplyIDs = []
         shownChild = [:]
         keepsScrollPosition = false
         if !versionPositions.isEmpty { versionPositions = [:] }
@@ -55,9 +56,7 @@ extension ChatStore {
         // A reply that failed before writing anything was never saved, so
         // it is not a version once it leaves the screen.
         let shown = Set(messages.map(\.id))
-        records = records.filter { id, message in
-            shown.contains(id) || !(message.role == .assistant && message.isEmpty && message.errorText != nil)
-        }
+        records = records.filter { id, _ in shown.contains(id) || !unsavedReplyIDs.contains(id) }
         for message in messages where records[message.id] == nil {
             records[message.id] = message
         }
@@ -182,7 +181,8 @@ extension ChatStore {
                 providerName: cloudModel.providerName
             )
         }
-        guard let status, status.hasModel, let modelID = status.activeModel else { return nil }
+        // The id the model is loaded by, which is what the web app records.
+        guard let status, status.hasModel, let modelID = status.modelIdentifier ?? status.activeModel else { return nil }
         return ModelStamp(modelID: modelID, ggufVariant: status.ggufVariant, label: activeModelTitle, providerType: "local")
     }
 }

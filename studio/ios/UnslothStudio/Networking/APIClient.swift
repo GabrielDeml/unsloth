@@ -80,6 +80,10 @@ actor APIClient {
     private var accessToken: String?
     private var refreshToken: String?
     private var refreshTask: Task<Void, Error>?
+    /// Sign-ins and password changes waiting for the server's answer. Each
+    /// brings a new pair and revokes the refresh token in hand, so a refresh
+    /// refused meanwhile does not mean the session is over.
+    private var credentialChanges = 0
     private var webRenewal: Task<Void, Never>?
     /// Web views that carry the parked pair in their hand-off script.
     private var openWebHandoffs = 0
@@ -240,6 +244,8 @@ actor APIClient {
 
     /// Returns true when the server requires a password change before use.
     func login(username: String, password: String) async throws -> Bool {
+        credentialChanges += 1
+        defer { credentialChanges -= 1 }
         let response = try await send(
             "POST", "/api/auth/login",
             body: ["username": username, "password": password],
@@ -249,6 +255,8 @@ actor APIClient {
     }
 
     func changePassword(current: String, new: String) async throws {
+        credentialChanges += 1
+        defer { credentialChanges -= 1 }
         let response = try await send(
             "POST", "/api/auth/change-password",
             body: ["current_password": current, "new_password": new]
@@ -288,6 +296,7 @@ actor APIClient {
         var didRefresh = false
 
         while true {
+            let sentToken = accessToken
             var request = try makeRequest(
                 method, path, query: query, body: payload,
                 authenticated: authenticated, timeout: timeout
@@ -312,7 +321,7 @@ actor APIClient {
 
             if http.statusCode == 401, authenticated, !didRefresh {
                 didRefresh = true
-                try await refreshSession()
+                try await refreshSession(after: sentToken)
                 continue
             }
 
@@ -337,6 +346,7 @@ actor APIClient {
     func data(_ path: String, query: [URLQueryItem] = [], timeout: TimeInterval = 60) async throws -> Data {
         var didRefresh = false
         while true {
+            let sentToken = accessToken
             var request = try makeRequest("GET", path, query: query, body: nil, authenticated: true, timeout: timeout)
             request.setValue("*/*", forHTTPHeaderField: "Accept")
             let data: Data
@@ -353,7 +363,7 @@ actor APIClient {
             if CloudflareAccess.isChallenge(http) { throw APIError.cloudflareAccessRequired }
             if http.statusCode == 401, !didRefresh {
                 didRefresh = true
-                try await refreshSession()
+                try await refreshSession(after: sentToken)
                 continue
             }
             guard (200..<300).contains(http.statusCode) else {
@@ -418,6 +428,7 @@ actor APIClient {
     ) async throws -> URLSession.AsyncBytes {
         var didRefresh = false
         while true {
+            let sentToken = accessToken
             var request = try makeRequest(
                 "POST", path, query: [], body: body, authenticated: true, timeout: timeout
             )
@@ -430,7 +441,7 @@ actor APIClient {
 
             if http.statusCode == 401, !didRefresh {
                 didRefresh = true
-                try await refreshSession()
+                try await refreshSession(after: sentToken)
                 continue
             }
             guard (200..<300).contains(http.statusCode) else {
@@ -491,7 +502,10 @@ actor APIClient {
     // MARK: Token refresh
 
     /// Refresh tokens are single-use, so concurrent 401s must share one refresh.
-    private func refreshSession() async throws {
+    /// A request refused with a token that has been replaced since is simply
+    /// sent again with the new one.
+    private func refreshSession(after sentToken: String?) async throws {
+        guard accessToken == sentToken else { return }
         if let refreshTask {
             return try await refreshTask.value
         }
@@ -531,6 +545,9 @@ actor APIClient {
                       let refresh = json["refresh_token"].string else {
                     throw APIError.invalidResponse
                 }
+                // A sign-in or password change answered meanwhile brought a
+                // newer pair, which stays.
+                guard refreshToken == token else { return }
                 storeTokens(access: access, refresh: refresh)
                 Task { await self.keepWebSessionAlive() }
                 return
@@ -543,6 +560,12 @@ actor APIClient {
             case 401:
                 // Only Studio's own 401 rejects the token. A 403 comes from a
                 // proxy in front of it and says nothing about the session.
+                // A newer pair from a sign-in or password change stays, and
+                // one still on its way decides instead of this refusal.
+                guard refreshToken == token else { return }
+                if credentialChanges > 0 {
+                    throw APIError.transport("The session changed while this was sent. Try again.")
+                }
                 clearSession()
                 throw APIError.sessionExpired
             default:

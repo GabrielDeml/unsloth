@@ -84,7 +84,7 @@ extension ChatStore {
         guard canSend, hasModel, let thread = currentThread, !partial.isStreaming,
               let text = Self.continuationText(of: partial),
               messages.last?.id == partial.id, messages.count >= 2,
-              messages[messages.count - 2].role == .user else { return }
+              messages[messages.count - 2].role == .user, !refusesImages(in: messages) else { return }
         messages.removeLast()
         let history = messages
 
