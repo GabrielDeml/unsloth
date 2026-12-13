@@ -36,7 +36,9 @@ Native:
 - Tools menu in the composer, when the model supports tools: web search,
   code (Python, terminal and file edits in the chat's sandbox on the server)
   and the account's MCP servers. Each call shows as a card with its
-  arguments, live output, result, images and sources
+  arguments, live output, result, images and sources. Earlier calls and
+  their results go back to the model with the history, so follow-up
+  questions can use them
 - Tool approvals: "Approve for me" asks only about risky calls and pages the
   model chose itself; "Ask for approval" asks about every call. A call is
   allowed or denied by tapping its card, and "Always allow" lasts for that
@@ -59,7 +61,10 @@ Native:
   advanced sampling values (top-p, top-k, min-p, penalties, seed)
 - Long chats drop their oldest turns instead of failing when the model's
   context fills up, with a marker where that happened; a ring on the model
-  button shows a nearly full context
+  button shows a nearly full context. The account's "Auto-compact" setting
+  turns this off
+- Loading or unloading a model while a chat is still writing a reply asks
+  before stopping it
 - While waiting for the first words, the reply says what the server is doing
   (waiting for a slot, reading the conversation, compacting)
 - Chat titles follow the server's "Auto-title new chats" setting
