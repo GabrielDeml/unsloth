@@ -271,42 +271,90 @@ struct CodeBlockView: View {
 
 // MARK: - Tables
 
+/// A table in a reply, with copy, share and full screen in a long-press
+/// menu on any cell and in the small button under it. A reply that is
+/// still streaming offers none of them, as on the web, so a half-written
+/// table is never copied.
 private struct TableBlockView: View {
     let header: [String]
     let rows: [[String]]
+
+    @Environment(\.isReplyStreaming) private var isReplyStreaming
+    @State private var showsFullScreen = false
+
+    private var columnCount: Int {
+        max(header.count, rows.map(\.count).max() ?? 0)
+    }
+
+    private var actions: TableActions? {
+        guard !isReplyStreaming else { return nil }
+        return TableActions(header: header, rows: rows) { showsFullScreen = true }
+    }
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 0) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                TableGrid(header: header, rows: rows, actions: actions)
+                    // Offer the table the visible width, so it wraps text to fit the
+                    // screen, and more than that only when it has too many columns
+                    // to stay readable: then it scrolls sideways.
+                    .containerRelativeFrame(.horizontal, alignment: .leading) { visible, _ in
+                        max(visible, CGFloat(columnCount) * TableLayout.narrowestFlexibleColumn)
+                    }
+            }
+            Menu {
+                if let actions { TableActionButtons(actions: actions) }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Theme.mutedForeground)
+                    .frame(minWidth: 44, minHeight: 28)
+                    .contentShape(Rectangle())
+                    .opacity(actions == nil ? 0.4 : 1)
+            }
+            .disabled(actions == nil)
+            .accessibilityLabel("Table options")
+        }
+        // The whole screen, like the app's other viewers: a sheet on iPad
+        // would be narrower than the table in the reply.
+        .fullScreenCover(isPresented: $showsFullScreen) {
+            TableFullScreenSheet(header: header, rows: rows)
+        }
+        .presentsOverChat(showsFullScreen)
+    }
+}
+
+/// The cells of a table, bordered. With `actions`, a long press on a cell
+/// offers copying that cell and the table actions.
+struct TableGrid: View {
+    let header: [String]
+    let rows: [[String]]
+    var actions: TableActions?
 
     private var columnCount: Int {
         max(header.count, rows.map(\.count).max() ?? 0)
     }
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            TableLayout(columns: columnCount) {
-                ForEach(0..<columnCount, id: \.self) { column in
-                    cellView(column < header.count ? header[column] : "", isHeader: true, isLastRow: rows.isEmpty)
-                }
-                ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-                    ForEach(0..<columnCount, id: \.self) { column in
-                        cellView(
-                            column < row.count ? row[column] : "",
-                            isHeader: false,
-                            isLastRow: index == rows.count - 1
-                        )
-                    }
-                }
+        TableLayout(columns: columnCount) {
+            ForEach(0..<columnCount, id: \.self) { column in
+                cellView(column < header.count ? header[column] : "", isHeader: true, isLastRow: rows.isEmpty)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(Theme.border, lineWidth: 0.5)
-            )
-            // Offer the table the visible width, so it wraps text to fit the
-            // screen, and more than that only when it has too many columns
-            // to stay readable: then it scrolls sideways.
-            .containerRelativeFrame(.horizontal, alignment: .leading) { visible, _ in
-                max(visible, CGFloat(columnCount) * TableLayout.narrowestFlexibleColumn)
+            ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                ForEach(0..<columnCount, id: \.self) { column in
+                    cellView(
+                        column < row.count ? row[column] : "",
+                        isHeader: false,
+                        isLastRow: index == rows.count - 1
+                    )
+                }
             }
         }
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Theme.border, lineWidth: 0.5)
+        )
     }
 
     /// A cell fills the slot the layout gives it, so the header tint and the
@@ -324,6 +372,32 @@ private struct TableBlockView: View {
                     Rectangle().fill(Theme.border.opacity(0.7)).frame(height: 0.5)
                 }
             }
+            .modifier(CellMenu(text: text, actions: actions))
+    }
+}
+
+/// The long-press menu of a cell: copy the cell, then the table actions.
+/// Without actions the cell is left alone, so its text stays selectable
+/// the usual way.
+private struct CellMenu: ViewModifier {
+    let text: String
+    let actions: TableActions?
+
+    func body(content: Content) -> some View {
+        if let actions {
+            content
+                // The whole cell answers a long press, not only its text.
+                .contentShape(Rectangle())
+                .contextMenu {
+                    Button("Copy cell", systemImage: "doc.on.doc") {
+                        TableActions.copy(TableExport.plainText(text))
+                    }
+                    Divider()
+                    TableActionButtons(actions: actions)
+                }
+        } else {
+            content
+        }
     }
 }
 

@@ -94,6 +94,10 @@ Native:
   latest output, with a Stop button that asks first. The card checks every
   few seconds, only while it is on screen and the app is open
 - The Deep Research approval shows the question as plain text
+- Table actions in replies: a small "…" button under every table, and a
+  long press on any cell, offer Copy as Markdown, Copy as CSV, Share as CSV
+  and View full screen (scrolls both ways, selectable text). Long-pressing
+  a cell also offers Copy cell. The text matches the web app's table copy
 - Compact a long chat on demand: "Compact now" in the open chat's "…" menu
   marks the chat, and your next message asks the server to compact it, as
   "Compact conversation" does in the web app. A local model starts a fresh
@@ -275,6 +279,9 @@ server, is listed with a note and will not answer from the phone.
   phone.
 - Document names in search cards cannot be opened on the phone (the web
   app opens the document at the cited page).
+- Table actions are offered once the reply has finished, and copied or
+  shared tables are plain text (links, bold and code marks are dropped),
+  both as in the web app.
 - Compact now is offered for a chat with messages, on a cloud connection
   that can compact on demand or a local model that supports tools, and not
   while a reply is running. The request is kept for the current session
