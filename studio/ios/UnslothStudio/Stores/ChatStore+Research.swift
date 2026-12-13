@@ -182,6 +182,16 @@ extension ChatStore {
                     request["reasoningEffort"] = "none"
                 }
             }
+            // The report is sized to the model's published limit, as in the
+            // web app, not to a default the provider may reject. Only
+            // OpenRouter's catalog publishes it; the web app reads other
+            // models' limits from its own table, so those send none.
+            if cloudModel.providerType == "openrouter", let published = cloudModel.maxOutputTokens {
+                let saved = connections.first { $0.id == cloudModel.providerID }?.maxOutputTokens
+                request["maxOutputTokens"] = max(min(published, saved ?? published), 64)
+                request["maxOutputTokensFromSavedCap"] = false
+                request["maxOutputTokensPublished"] = published
+            }
         } else {
             guard let record = modelRecord else { return nil }
             request["model"] = ResearchRequest.pinnedCheckpoint(record.id, variant: record.variant)
@@ -270,7 +280,9 @@ extension ChatStore {
         }
     }
 
-    /// Keeps the newest report of a run.
+    /// Keeps the newest report of a run. The server sends one snapshot with
+    /// every event of a batch; an equal one is not written, so the
+    /// transcript is not redrawn for it.
     private func adoptResearch(_ run: ResearchRun) {
         if let known = research.runs[run.id], !run.isNewer(than: known) { return }
         if research.runs[run.id] != run { research.runs[run.id] = run }
@@ -302,11 +314,13 @@ extension ChatStore {
             do {
                 // The server sends a keep-alive every 15 seconds, so a longer
                 // silence is a dropped connection, as after the app was away.
-                let events = api.events("\(path)/events?after=\(run.lastEventSeq)", body: [String: Any](), timeout: 45)
+                let events = Self.decodedResearchEvents(
+                    api.events("\(path)/events?after=\(run.lastEventSeq)", body: [String: Any](), timeout: 45)
+                )
                 var heard = false
                 for try await event in events {
                     guard session == self.session else { return }
-                    applyResearchEvent(event, runID: id)
+                    if let event { applyResearchEvent(event, runID: id) }
                     heard = true
                     failures = 0
                 }
@@ -339,21 +353,35 @@ extension ChatStore {
         if let run = research.runs[id], run.isTerminal { researchEnded(run) }
     }
 
+    /// The run's events, decoded off the main actor in the order they came:
+    /// one element per event, `nil` for one that is not read.
+    private nonisolated static func decodedResearchEvents(
+        _ events: AsyncThrowingStream<ServerSentEvent, Error>
+    ) -> AsyncThrowingStream<ResearchEvent?, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task.detached {
+                do {
+                    for try await event in events { continuation.yield(ResearchEvent(event)) }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
     /// Takes the run snapshot most events carry, and what the run is doing
-    /// from its model-call events. Its thinking and report text are not
-    /// shown while it runs, so those events are skipped unread.
-    private func applyResearchEvent(_ event: ServerSentEvent, runID: String) {
-        let name = event.event ?? ""
-        guard name != "reasoning.updated", name != "report.updated",
-              let data = event.data.data(using: .utf8), let frame = try? JSONValue(data: data) else { return }
-        if let run = ResearchRun(json: frame["run"]) { adoptResearch(run) }
+    /// from its model-call events.
+    private func applyResearchEvent(_ event: ResearchEvent, runID: String) {
+        if let run = event.run { adoptResearch(run) }
         var live = research.activity[runID]
-        switch name {
+        switch event.name {
         case "phase.started":
-            live = ResearchRun.phaseTitle(frame["phase"].string)
+            live = ResearchRun.phaseTitle(event.phase)
         case "phase.progress":
-            if let label = frame["label"].string?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty {
-                live = "\(ResearchRun.phaseTitle(frame["phase"].string)) · \(label)"
+            if let label = event.label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty {
+                live = "\(ResearchRun.phaseTitle(event.phase)) · \(label)"
             }
         case "phase.ended":
             live = nil

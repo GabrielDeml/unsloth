@@ -6,14 +6,14 @@ import Foundation
 /// A Deep Research run as the server reports it (`/api/chat/research-runs`).
 /// The server plans, searches and writes the report on its own; the finished
 /// report and its sources are stored in the chat as the reply.
-struct ResearchRun: Equatable {
-    struct Step: Equatable {
+struct ResearchRun: Equatable, Sendable {
+    struct Step: Equatable, Sendable {
         var title: String
         var query: String
     }
 
     /// One action the run has taken or is taking.
-    struct Action: Equatable {
+    struct Action: Equatable, Sendable {
         var position: Int
         var title: String
         var input: String
@@ -155,6 +155,27 @@ struct ResearchRun: Equatable {
     /// its event count, so the attempt is compared first.
     func isNewer(than other: ResearchRun) -> Bool {
         retryCount != other.retryCount ? retryCount > other.retryCount : lastEventSeq >= other.lastEventSeq
+    }
+}
+
+/// One event of a run's log, read off the main actor: most events carry a
+/// snapshot of the whole run, which can be hundreds of kilobytes.
+struct ResearchEvent: Sendable {
+    var name: String
+    var run: ResearchRun?
+    var phase: String?
+    var label: String?
+
+    /// `nil` for an event that is not read: the run's thinking and report
+    /// text are not shown while it runs, so those are skipped unparsed.
+    init?(_ event: ServerSentEvent) {
+        let name = event.event ?? ""
+        guard name != "reasoning.updated", name != "report.updated",
+              let data = event.data.data(using: .utf8), let frame = try? JSONValue(data: data) else { return nil }
+        self.name = name
+        run = ResearchRun(json: frame["run"])
+        phase = frame["phase"].string
+        label = frame["label"].string
     }
 }
 

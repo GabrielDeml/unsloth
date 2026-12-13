@@ -17,6 +17,8 @@ struct ProviderConnection: Identifiable, Equatable {
     var authStatus: String
     /// Model IDs switched on for this connection.
     var models: [String]
+    /// The connection's saved output cap ("Max output tokens"), if set.
+    var maxOutputTokens: Int?
     /// The connection's "Auto-compact" settings: a token count, a percent
     /// of the window (overall or per model), and how older turns go.
     var autoCompactTokens: Int?
@@ -35,6 +37,8 @@ struct ProviderConnection: Identifiable, Equatable {
         authKind = json["auth_kind"].string ?? "api_key"
         authStatus = json["auth_status"].string ?? "disconnected"
         models = json["models"].stringArray
+        // Below 64 the web app treats a cap as unset.
+        maxOutputTokens = json["max_output_tokens"].int.flatMap { $0 >= 64 ? $0 : nil }
         autoCompactTokens = json["auto_compact_tokens"].int
         autoCompactPercent = json["auto_compact_percent"].int
         for (model, percent) in json["auto_compact_percent_by_model"].object ?? [:] {
@@ -121,6 +125,9 @@ struct CloudModel: Identifiable, Equatable, Codable {
     var supportsVision = true
     var supportsStudioTools = false
     var reasoning: CloudReasoning?
+    /// The most the model writes in one answer, as the provider's catalog
+    /// lists it. Only OpenRouter's catalog says.
+    var maxOutputTokens: Int?
 
     /// The identifier the web app stores on a thread for this model, so a chat
     /// started on the phone reopens there with the same model selected.

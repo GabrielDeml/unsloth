@@ -703,8 +703,9 @@ final class ChatStore {
         CloudModel.persist(model)
     }
 
-    /// Asks the provider which reasoning levels the model takes. Best effort:
-    /// without an answer the model runs with the provider's default.
+    /// Asks the provider which reasoning levels the model takes, and how much
+    /// it writes at most. Best effort: without an answer the model runs with
+    /// the provider's default.
     private func loadReasoningOptions(for model: CloudModel) async {
         guard let json = try? await api.send(
             "POST", "/api/providers/model-capabilities",
@@ -715,6 +716,7 @@ final class ChatStore {
               cloudModel?.id == model.id else { return }
         var updated = model
         updated.reasoning = CloudReasoning(json: entry["reasoning"])
+        updated.maxOutputTokens = entry["max_output_tokens"].int.flatMap { $0 > 0 ? $0 : nil }
         let modalities = entry["input_modalities"].stringArray
         if !modalities.isEmpty { updated.supportsVision = modalities.contains("image") }
         selectCloudModel(updated)
