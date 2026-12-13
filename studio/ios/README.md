@@ -14,8 +14,19 @@ Native:
 
 - Streaming chat with markdown (tables, lists, task lists, quotes), highlighted
   code blocks with copy, and a collapsible reasoning section
-- Thread list grouped by date, with search, rename, archive, delete, and an
-  archived-chats screen (Settings) to restore them
+- Replies run on the server, as in the web app: a reply keeps going when you
+  lock the phone, switch apps or open another chat, and is picked up again
+  when you come back. Stop also stops a reply started on another device. The
+  chat list marks chats that are replying
+- Thread list grouped by date with a Pinned section (pins are stored on the
+  server, so they match the web app), rename, archive, delete, fork,
+  regenerate title, and an archived-chats screen (Settings) to restore them
+- Search that looks inside chats: titles match at once, messages of the
+  newest 200 chats follow with a one-line snippet
+- Share a chat as Markdown (row menu, or the "…" menu of the open chat)
+- Unsent text stays with its chat and survives a relaunch
+- Changes made on other devices (new chats, renames, new messages in the open
+  chat) show up within a few seconds while the app is open
 - Model picker: load and unload the models on the server, choose a GGUF
   variant, watch load progress
 - Cloud models: chat through the connections saved on the server (OpenAI,
@@ -24,11 +35,25 @@ Native:
 - Web search with tool activity shown inline, when the model supports tools.
   When the model wants to open a page it chose itself, the app asks first
 - Thinking on/off and reasoning effort, when the model supports them
-- Image attachments for vision models
+- Attach menu: photos from the library, the camera, Files or the clipboard for
+  vision models; documents for any model (PDF, Word, Excel, PowerPoint,
+  OpenDocument, RTF, HTML, text and source files). Documents are saved in the
+  format the web app uses, so they open in either app
+- A YouTube link in a message offers to attach the video's transcript
+- Saved prompts from Studio can be added to a message
 - Stop, regenerate, edit and resend a message, copy and share replies,
   tokens per second
-- Automatic chat titles, system prompt, temperature and max tokens
-- Light and dark mode, iPhone and iPad
+- Chat titles follow the server's "Auto-title new chats" setting; system
+  prompt, temperature and max tokens
+- Optional notification when a reply finishes shortly after you leave the app
+- Light and dark mode, following the system or set in Settings
+- iPad: the chat list is a docked sidebar at full width and a drawer in Slide
+  Over and narrow split view
+- Hardware keyboard: Return sends and Shift-Return starts a new line,
+  following the account's "send with" setting. Hold Command to see the
+  shortcuts (new chat, settings, sidebar, stop, search, choose model)
+- Follows the system text size, VoiceOver and Reduce Motion
+- Change the account password (Settings › Server)
 
 Full Studio (sidebar › Full Studio) opens the complete web app inside the app,
 already signed in, for everything that has no native screen yet: training,
@@ -97,11 +122,18 @@ server, is listed with a note and will not answer from the phone.
 
 ## Limits
 
-- A reply is generated while the app is open. If iOS suspends the app in the
-  background mid-reply, the part received so far is kept.
+- There is no push service. The reply-finished notification only works during
+  the short time iOS lets the app run after you leave it; a reply that takes
+  longer keeps running on the server and is waiting when you come back.
+- Turns with photos, and servers or connections that refuse server-owned
+  replies, use a live stream instead. Those stop if iOS suspends the app; the
+  part received so far is kept.
 - Chats made in the web app with compare mode, projects, or code tools open
   read-write, but new chats from the phone are plain ones.
 - Sampling settings and the system prompt are per device, not per chat.
+- Drafts are kept on the device only and cleared on sign-out.
+- Documents are limited like the web app: 20 MB for text files, 200 MB for
+  other documents.
 
 ## Layout
 

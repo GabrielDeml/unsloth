@@ -1079,8 +1079,15 @@ final class ChatStore {
         text = text.trimmingCharacters(in: CharacterSet(charactersIn: " \t\"'“”‘’`*#.:;-—"))
         let words = text.split(separator: " ").prefix(6).joined(separator: " ")
         let title = String(words.prefix(60)).trimmingCharacters(in: .whitespaces)
-        return title.count >= 2 ? title : nil
+        // A small model sometimes answers with the instruction's own words;
+        // the first line of the question is a better title than that.
+        guard title.count >= 2, !placeholderTitles.contains(title.lowercased()) else { return nil }
+        return title
     }
+
+    private static let placeholderTitles: Set<String> = [
+        "title", "chat title", "conversation title", "new chat", "untitled", "untitled chat",
+    ]
 
     // MARK: Errors
 

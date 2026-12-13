@@ -409,6 +409,12 @@ private struct TranscriptView: View {
                     guard isFollowing else { return }
                     proxy.scrollTo(bottomID, anchor: .bottom)
                 }
+                .onChange(of: viewport.size.height) { old, new in
+                    // The keyboard came up or the composer grew (an
+                    // attachment, a longer draft): keep the end in view.
+                    guard isFollowing, new < old else { return }
+                    proxy.scrollTo(bottomID, anchor: .bottom)
+                }
                 .onChange(of: chat.messages.count) { old, new in
                     // A new turn always jumps to the tail, even if scrolled up.
                     guard new > old else { return }
