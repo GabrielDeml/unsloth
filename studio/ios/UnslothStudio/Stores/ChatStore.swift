@@ -990,10 +990,20 @@ final class ChatStore {
             apiMessages.append(["role": "system", "content": systemPrompt])
         }
 
+        // Pictures from earlier tool calls go back within the server's bound,
+        // and only to a model that reads images.
+        let history = ChatMessage.boundingToolImages(
+            history,
+            readsImages: canAttachImages,
+            localMarkers: cloudModel == nil && status?.hasModel == true && status?.isGGUF == false,
+            uncapped: cloudModel == nil && status?.isGGUF == true && accountChatDefaults.autoCompactEnabled
+        )
+        // Earlier thinking always goes back to the server's own model.
+        let replaysReasoning = cloudModel.map(Self.replaysReasoning) ?? true
         // As in the web app, a reply with nothing for the model is left out
         // with the question it answered, so turns still alternate; the last
         // question stays.
-        let replays = history.map { $0.role == .assistant ? $0.replayTurns : [] }
+        let replays = history.map { $0.role == .assistant ? $0.replayTurns(reasoning: replaysReasoning) : [] }
         let abandoned = history.indices.map { history[$0].isAbandonedReplay(replays[$0]) }
         let lastKept = abandoned.lastIndex(of: false) ?? -1
         var kept: [Int] = []
@@ -1091,6 +1101,21 @@ final class ChatStore {
             }
         }
         return payload
+    }
+
+    /// Whether earlier replies' thinking goes back to a cloud model: only to
+    /// providers that want every reply back whole (MiniMax, DeepSeek, Kimi
+    /// K3). The web app also sends it to llama.cpp, vLLM and Studio
+    /// connections when its preserve-thinking option is on; the phone has
+    /// no such option and never asks for preserved thinking.
+    private static func replaysReasoning(_ model: CloudModel) -> Bool {
+        switch model.providerType {
+        case "minimax", "deepseek": return true
+        case "kimi":
+            let id = model.modelID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return id.range(of: #"^kimi-k3(?:$|[.-])"#, options: .regularExpression) != nil
+        default: return false
+        }
     }
 
     // MARK: Persistence

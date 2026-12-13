@@ -104,6 +104,10 @@ extension ToolCall {
     /// Tools whose pictures the server reads as image output.
     private static let imageTools: Set<String> = ["view_image", "computer", "browser_screenshot"]
 
+    /// Whether the call's pictures go back to the model with its result:
+    /// the image and screenshot tools, and every MCP tool.
+    fileprivate var isImageTool: Bool { Self.imageTools.contains(name) || name.hasPrefix("mcp__") }
+
     private var googleArguments: JSONValue? {
         let google = argumentValues["google"]
         return google.object == nil ? nil : google
@@ -152,17 +156,28 @@ extension ToolCall {
     /// The `tool` turn with the call's result, or nil when there is none.
     fileprivate var replayResult: [String: Any]? {
         guard !isProviderBuiltin else { return nil }
-        let text: String
+        // The server refuses an empty tool turn.
+        let emptyResult = #"{"result":""}"#
+        var text: String
         if let object = resultObject {
-            text = Self.wrappedText(object, toolName: name) ?? Self.compactJSON(object)
+            if let wrapped = wrappedText(object) {
+                text = wrapped.isEmpty ? emptyResult : wrapped
+                if let images = ToolEnvelope.mcpImages(of: object), isImageTool {
+                    text += ToolEnvelope.mcpImagesEnvelope(images)
+                } else if name.hasPrefix("mcp__"), object["ui"]["resourceUri"].string != nil {
+                    let images = ToolEnvelope.mcpAppImages(of: object)
+                    if !images.isEmpty { text += ToolEnvelope.mcpImagesEnvelope(images) }
+                }
+            } else {
+                text = Self.compactJSON(object)
+            }
         } else if let result {
             text = result
         } else {
             return nil
         }
-        // The server refuses an empty tool turn.
         var turn: [String: Any] = [
-            "role": "tool", "content": text.isEmpty ? #"{"result":""}"# : text, "tool_call_id": id,
+            "role": "tool", "content": text.isEmpty ? emptyResult : text, "tool_call_id": id,
         ]
         if !name.isEmpty { turn["name"] = name }
         // A note for the model the server attached to the result.
@@ -175,19 +190,15 @@ extension ToolCall {
     /// The text of a result stored in one of the app's or server's wrappers
     /// (sandbox output, MCP output with pictures or an app, a web search
     /// with pictures). Any other structured result goes back as its JSON.
-    private static func wrappedText(_ object: JSONValue, toolName: String) -> String? {
+    private func wrappedText(_ object: JSONValue) -> String? {
         guard let text = object["text"].string else { return nil }
-        let isMCP = toolName.hasPrefix("mcp__")
-        if isMCP, object["ui"]["resourceUri"].string != nil { return text }
-        let images = object["images"].array
-        let isImageWrapper = object["sessionId"].isNull && object["ui"].isNull && !images.isEmpty
-            && images.allSatisfy { $0["data"].string != nil && $0["mimeType"].string != nil }
-        if isImageWrapper,
-           isMCP || imageTools.contains(toolName) || object.object.map({ Set($0.keys) }) == ["text", "images"] {
+        if name.hasPrefix("mcp__"), object["ui"]["resourceUri"].string != nil { return text }
+        if ToolEnvelope.mcpImages(of: object) != nil,
+           isImageTool || object.object.map({ Set($0.keys) }) == ["text", "images"] {
             return text
         }
         if ToolEnvelope.isSearchImagesResult(object) { return ToolEnvelope.removingImageTokens(from: text) }
-        if ToolEnvelope.sandboxFileTools.contains(toolName), isSandboxWrapper(object) { return text }
+        if ToolEnvelope.sandboxFileTools.contains(name), Self.isSandboxWrapper(object) { return text }
         return nil
     }
 
@@ -218,14 +229,19 @@ extension ChatMessage {
         "quote_cut": "This response may have ended early",
     ]
 
-    /// The reply as the turns the model gets back: text, calls and their
-    /// results, split where the reply moved on after a call.
-    var replayTurns: [[String: Any]] {
+    /// The reply as the turns the model gets back: text, pictures, calls and
+    /// their results, split where the reply moved on after a call. With
+    /// `reasoning`, each turn also carries the thinking that led to it.
+    func replayTurns(reasoning includesReasoning: Bool) -> [[String: Any]] {
         var turns: [[String: Any]] = []
         var texts: [String] = []
+        var thoughts: [String] = []
         var calls: [[String: Any]] = []
         var results: [[String: Any]] = []
         var openRound: Int?
+        // The reply's own pictures go back once, on its first turn.
+        var images = replayImageParts
+        let endedEarly = incompleteReason.map { Self.incompleteLabels[$0] != nil } ?? false
         func flush(force: Bool = false) {
             // Image tokens and audio data are markup for showing that reply,
             // not prose for the model to read again.
@@ -233,25 +249,40 @@ extension ChatMessage {
                 .replacingOccurrences(
                     of: #"data:audio/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+"#, with: "[audio]", options: .regularExpression
                 )
-            guard force || !text.isEmpty || !calls.isEmpty else { return }
-            var turn: [String: Any] = ["role": "assistant", "content": text]
+            let hasContent = !text.isEmpty || !images.isEmpty
+            let thought = thoughts.joined(separator: "\n")
+            // Thinking that led nowhere in a reply that stopped early stays out.
+            let sendsThought = includesReasoning && !thought.isEmpty && (hasContent || !calls.isEmpty || !endedEarly)
+            guard force || hasContent || !calls.isEmpty || sendsThought else { return }
+            var content: Any = text
+            if !images.isEmpty {
+                // Providers refuse a text part that is only whitespace.
+                let textPart: [[String: Any]] = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? [] : [["type": "text", "text": text]]
+                content = textPart + images
+            }
+            var turn: [String: Any] = ["role": "assistant", "content": content]
             if !calls.isEmpty {
                 turn["tool_calls"] = calls
                 // OpenAI wants no content on a turn that is only calls.
-                if text.isEmpty { turn["content"] = NSNull() }
+                if !hasContent { turn["content"] = NSNull() }
             }
+            if sendsThought { turn["reasoning_content"] = thought }
             turns.append(turn)
             turns += results
             texts = []
+            thoughts = []
             calls = []
             results = []
+            images = []
             openRound = nil
         }
         for part in parts {
             switch part {
-            case .reasoning:
+            case .reasoning(let value):
                 // Thinking after a call starts the next turn.
                 if !calls.isEmpty { flush() }
+                thoughts.append(value)
             case .text(let value):
                 if !calls.isEmpty { flush() }
                 texts.append(value)
@@ -280,10 +311,25 @@ extension ChatMessage {
         // leaving an empty turn.
         if turns.count == 1, let label = incompleteReason.flatMap({ Self.incompleteLabels[$0] }),
            (turns[0]["content"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true,
-           turns[0]["tool_calls"] == nil {
+           turns[0]["tool_calls"] == nil, turns[0]["reasoning_content"] == nil {
             turns[0]["content"] = label
         }
         return turns
+    }
+
+    /// The reply's pictures as `image_url` parts: its image parts, then the
+    /// image of each attachment. Bare base64 is sent as a PNG data URL.
+    private var replayImageParts: [[String: Any]] {
+        let inline = parts.compactMap { part -> String? in
+            if case .image(let source) = part { return source }
+            return nil
+        }
+        return (inline + attachments.compactMap(\.dataURL)).filter { !$0.isEmpty }.map { source in
+            let lower = source.lowercased()
+            let url = lower.hasPrefix("data:") || lower.hasPrefix("http://") || lower.hasPrefix("https://")
+                ? source : "data:image/png;base64,\(source)"
+            return ["type": "image_url", "image_url": ["url": url]]
+        }
     }
 
     /// An earlier reply with nothing for the model: it is left out of the
@@ -294,7 +340,7 @@ extension ChatMessage {
         // A reply that only thought is still a reply.
         let endedEarly = incompleteReason.map { Self.incompleteLabels[$0] != nil } ?? false
         if !endedEarly, !reasoning.isEmpty { return false }
-        guard turns.count == 1, turns[0]["tool_calls"] == nil else { return false }
+        guard turns.count == 1, turns[0]["tool_calls"] == nil, turns[0]["reasoning_content"] == nil else { return false }
         return (turns[0]["content"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true
     }
 
@@ -307,6 +353,251 @@ extension ChatMessage {
                   let text = call.searchResultText else { return [] }
             return SourceLink.parse(searchResult: text)
         }
+    }
+}
+
+// MARK: - Pictures in replayed results
+
+// Pictures from image tools go back with their results, bounded the way the
+// web app bounds them before it uploads the history, which mirrors what the
+// server keeps (studio/backend/core/inference/mcp_images.py): the newest
+// eight, at most four per result and twelve million base64 characters in all.
+// A model on the server that is not a GGUF gets one picture per tool turn.
+
+extension ChatMessage {
+    private static let maxReplayImages = 8
+    private static let imageTrimStep = 4
+    private static let maxImagesPerResult = 4
+    private static let localImagesPerTurn = 1
+    private static let decodeFailureAllowance = 4
+    private static let maxReplayImageChars = 12_000_000
+    private static let maxImageMimeChars = 256
+
+    /// The history with each image tool result cut to the pictures the model
+    /// gets back; a result left with none becomes its text. `readsImages`:
+    /// the model takes pictures at all. `localMarkers`: a model on the server
+    /// that is not a GGUF. `uncapped`: a GGUF chat with Auto-compact on,
+    /// which keeps every picture and only the size bound applies.
+    static func boundingToolImages(
+        _ messages: [ChatMessage], readsImages: Bool, localMarkers: Bool, uncapped: Bool
+    ) -> [ChatMessage] {
+        struct Carrier {
+            var message: Int
+            var part: Int
+            var images: [JSONValue]
+        }
+        // The results with pictures, grouped by the tool turn they replay in.
+        var perExchange: [[Carrier]] = []
+        for (m, message) in messages.enumerated() {
+            let toolParts = message.parts.indices.compactMap { index -> (index: Int, call: ToolCall)? in
+                guard case .toolCall(let call) = message.parts[index] else { return nil }
+                return (index, call)
+            }
+            let exchanges = exchangeIndexes(of: toolParts.map(\.call))
+            var byExchange: [Int: [Carrier]] = [:]
+            for (k, item) in toolParts.enumerated() {
+                guard item.call.isImageTool, let object = item.call.resultObject,
+                      let images = ToolEnvelope.mcpImages(of: object) else { continue }
+                byExchange[exchanges[k], default: []].append(Carrier(message: m, part: item.index, images: images))
+            }
+            for key in byExchange.keys.sorted() { perExchange.append(byExchange[key] ?? []) }
+        }
+        guard !perExchange.isEmpty else { return messages }
+        let batches = localMarkers ? perExchange : perExchange.flatMap { $0.map { [$0] } }
+        let plan: [[[JSONValue]]]
+        if !readsImages {
+            plan = batches.map { $0.map { _ in [] } }
+        } else if localMarkers {
+            plan = markerPlan(batches.map { $0.map(\.images) })
+        } else {
+            // Without markers each batch is one result, in the same order.
+            var exchangeOf: [Int] = []
+            for (e, exchange) in perExchange.enumerated() { exchangeOf += Array(repeating: e, count: exchange.count) }
+            let results = perExchange.flatMap { $0.map(\.images) }
+            plan = steppedPlan(results, exchangeOf: exchangeOf, uncapped: uncapped).map { [$0] }
+        }
+        var bounded = messages
+        for (b, batch) in batches.enumerated() {
+            for (r, carrier) in batch.enumerated() {
+                let kept = plan[b][r]
+                guard kept.count != carrier.images.count,
+                      case .toolCall(var call) = bounded[carrier.message].parts[carrier.part],
+                      let object = call.resultObject else { continue }
+                if kept.isEmpty {
+                    call.result = object["text"].string
+                    call.resultObject = nil
+                } else if case .object(var fields) = object {
+                    fields["images"] = .array(kept)
+                    call.resultObject = .object(fields)
+                }
+                bounded[carrier.message].parts[carrier.part] = .toolCall(call)
+            }
+        }
+        return bounded
+    }
+
+    /// The tool turn each call lands in when the reply is replayed: a new
+    /// round of the server's tool loop starts one, and a finished call of the
+    /// server's own tools outside a round is one on its own.
+    private static func exchangeIndexes(of calls: [ToolCall]) -> [Int] {
+        var indexes: [Int] = []
+        var exchange = 0
+        var pending = 0
+        var pendingRound: Int?
+        for call in calls {
+            let round = call.localRoundID
+            if pending > 0, let pendingRound, let round, pendingRound != round {
+                exchange += 1
+                pending = 0
+            }
+            if let round { pendingRound = round }
+            let ownPair = round == nil && call.isLocal && !call.isProviderBuiltin && call.hasResult
+            if ownPair, pending > 0 {
+                exchange += 1
+                pending = 0
+            }
+            indexes.append(exchange)
+            pending += 1
+            if ownPair {
+                exchange += 1
+                pending = 0
+            }
+        }
+        return indexes
+    }
+
+    /// One picture per tool turn, newest turn first, with a few spares for
+    /// pictures the server may fail to decode.
+    private static func markerPlan(_ batches: [[[JSONValue]]]) -> [[[JSONValue]]] {
+        var budget = maxReplayImages
+        var spare = decodeFailureAllowance
+        var charsLeft = maxReplayImageChars
+        var out = batches.map { $0.map { _ in [JSONValue]() } }
+        for b in batches.indices.reversed() {
+            let room = min(budget, localImagesPerTurn)
+            var allowance = room + spare
+            var taken = 0
+            for r in batches[b].indices.reversed() {
+                let images = batches[b][r]
+                var keep: [JSONValue] = []
+                for image in images {
+                    if keep.count >= allowance { break }
+                    guard let mimeType = image["mimeType"].string, mimeType.utf16.count <= maxImageMimeChars else { continue }
+                    let cost = image["data"].string?.utf16.count ?? 0
+                    // Smaller pictures behind one that does not fit may still fit.
+                    if charsLeft - cost < 0 { continue }
+                    charsLeft -= cost
+                    keep.append(image)
+                }
+                allowance -= keep.count
+                taken += keep.count
+                out[b][r] = withReturned(images, keep)
+            }
+            let charged = min(taken, room)
+            budget -= charged
+            spare -= taken - charged
+        }
+        return out
+    }
+
+    /// The newest pictures up to the server's count, trimmed in steps of
+    /// four as the server trims, each result admitting its first four and
+    /// each tool turn at most eight. `exchangeOf[i]` is the tool turn of
+    /// result `i`.
+    private static func steppedPlan(_ results: [[JSONValue]], exchangeOf: [Int], uncapped: Bool) -> [[JSONValue]] {
+        func candidates(_ images: [JSONValue]) -> [Int] {
+            images.indices.filter { index in
+                guard let mimeType = images[index]["mimeType"].string else { return false }
+                return mimeType.utf16.count <= maxImageMimeChars && !isUndecodable(images[index])
+            }
+        }
+        var admittedPerExchange: [Int: Int] = [:]
+        for (i, images) in results.enumerated() {
+            admittedPerExchange[exchangeOf[i], default: 0] += min(maxImagesPerResult, candidates(images).count)
+        }
+        let total = admittedPerExchange.values.reduce(0) { $0 + min(maxReplayImages, $1) }
+        var budget = uncapped ? total : steppedKeep(total, limit: maxReplayImages)
+        var spare = decodeFailureAllowance
+        var charsLeft = maxReplayImageChars
+        var admittedBefore: [Int: Int] = [:]
+        var sentBefore: [Int: Int] = [:]
+        var out = results.map { _ in [JSONValue]() }
+        for i in results.indices.reversed() {
+            let images = results[i]
+            let e = exchangeOf[i]
+            let usable = candidates(images)
+            let capRoom = max(0, maxReplayImages - (admittedBefore[e] ?? 0))
+            // The server's loop admits each result's first pictures and later
+            // drops the oldest, so the last of them survive.
+            let live = Array(usable.prefix(min(maxImagesPerResult, capRoom)))
+            let shown = live.suffix(from: max(0, live.count - budget))
+            var keep = Set<Int>()
+            func take(_ index: Int) -> Bool {
+                let cost = images[index]["data"].string?.utf16.count ?? 0
+                if charsLeft - cost < 0 { return false }
+                charsLeft -= cost
+                keep.insert(index)
+                return true
+            }
+            var sent = 0
+            for index in shown {
+                if take(index) { sent += 1 }
+            }
+            // A picture past the size bound leaves its place to a later one of the same result.
+            var rest = Array(usable.dropFirst(live.count))
+            while sent < shown.count, !rest.isEmpty {
+                if take(rest.removeFirst()) { sent += 1 }
+            }
+            budget -= sent
+            let before = sentBefore[e] ?? 0
+            if shown.count == live.count {
+                for index in rest {
+                    if spare <= 0 { break }
+                    if sent < maxImagesPerResult, before + sent < maxReplayImages { break }
+                    if take(index) { spare -= 1 }
+                }
+            }
+            admittedBefore[e, default: 0] += live.count
+            sentBefore[e] = before + min(maxImagesPerResult, keep.count)
+            out[i] = withReturned(images, images.indices.filter(keep.contains).map { images[$0] })
+        }
+        return out
+    }
+
+    /// The server's stepped trim: past the limit, whole steps of four go.
+    private static func steppedKeep(_ count: Int, limit: Int) -> Int {
+        if limit <= 0 { return 0 }
+        if count <= limit { return count }
+        let step = limit >= imageTrimStep ? imageTrimStep : 1
+        return count - (count - limit + step - 1) / step * step
+    }
+
+    /// A picture whose first bytes plainly are not a raster image (SVG,
+    /// HTML, JSON), which the server would fail to decode.
+    private static func isUndecodable(_ image: JSONValue) -> Bool {
+        // Decoded as a browser's atob does: whitespace skipped, padding optional.
+        let padding = UInt8(ascii: "=")
+        var head = Data((image["data"].string ?? "").utf8.prefix(32).filter { ![0x20, 0x09, 0x0A, 0x0C, 0x0D].contains($0) })
+        switch head.count % 4 {
+        case 1: return false
+        case 2, 3:
+            if head.contains(padding) { return false }
+            head.append(contentsOf: repeatElement(padding, count: 4 - head.count % 4))
+        default: break
+        }
+        guard let bytes = Data(base64Encoded: head) else { return false }
+        let start = bytes.drop { [0x20, 0x09, 0x0A, 0x0D, 0x0B, 0x0C].contains($0) }.prefix(16)
+        return ["<svg", "<?xml", "<!DOCTYPE", "<html", "{", "["].contains { start.starts(with: Data($0.utf8)) }
+    }
+
+    /// The kept pictures; when some were dropped, the first records how many
+    /// the tool returned, so the server's note can say so.
+    private static func withReturned(_ images: [JSONValue], _ keep: [JSONValue]) -> [JSONValue] {
+        if keep.count == images.count { return images }
+        guard case .object(var first) = keep.first else { return keep }
+        let returned = max(images.first?["returned"].double ?? 0, Double(images.count))
+        first["returned"] = .number(returned)
+        return [.object(first)] + keep.dropFirst()
     }
 }
 

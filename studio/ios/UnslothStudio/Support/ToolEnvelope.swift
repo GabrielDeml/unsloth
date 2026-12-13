@@ -162,8 +162,34 @@ enum ToolEnvelope {
         guard let start = lastRange(of: mcpImagesMarker, in: raw),
               let parsed = parseJSON(String(raw[start.upperBound...])),
               case .array(let images) = parsed, !images.isEmpty,
-              images.allSatisfy({ $0["data"].string != nil && $0["mimeType"].string != nil }) else { return nil }
+              images.allSatisfy(isImageData) else { return nil }
         return (String(raw[..<start.lowerBound]), images)
+    }
+
+    private static func isImageData(_ image: JSONValue) -> Bool {
+        image["data"].string != nil && image["mimeType"].string != nil
+    }
+
+    /// The pictures of a stored `{text, images}` result (MCP output or an
+    /// image tool's), or nil when the result has another shape.
+    static func mcpImages(of stored: JSONValue) -> [JSONValue]? {
+        let images = stored["images"].array
+        guard stored["text"].string != nil, stored["sessionId"].isNull, stored["ui"].isNull,
+              !images.isEmpty, images.allSatisfy(isImageData) else { return nil }
+        return images
+    }
+
+    /// The pictures of a stored MCP result that also carries an app.
+    static func mcpAppImages(of stored: JSONValue) -> [JSONValue] {
+        stored["images"].array.filter(isImageData)
+    }
+
+    /// Pictures put back after a replayed result's text. The server hands
+    /// them to a model that reads images and drops them for any other.
+    static func mcpImagesEnvelope(_ images: [JSONValue]) -> String {
+        let data = (try? JSONSerialization.data(withJSONObject: images.map(\.any), options: [.withoutEscapingSlashes]))
+            ?? Data("[]".utf8)
+        return mcpImagesMarker + String(decoding: data, as: UTF8.self)
     }
 
     private static func lastRange(of marker: String, in text: String) -> Range<String.Index>? {
