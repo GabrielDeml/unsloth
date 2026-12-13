@@ -123,6 +123,7 @@ final class ChatStore {
     var castlessChatIDs = Set<String>()
     var autoTitle = false
     let drafts = ChatDrafts()
+    let followUps = FollowUpQueue()
     let search: ChatSearch
 
     init(api: APIClient) {
@@ -240,6 +241,7 @@ final class ChatStore {
         notifications.removeAll()
         search.reset()
         resetTools()
+        returnAllFollowUps()
         banner = nil
     }
 
@@ -453,6 +455,7 @@ final class ChatStore {
                 body: ["ids": [thread.id], "delete_files": false]
             )
             drafts.remove(for: thread.id)
+            _ = followUps.take(thread.id)
             branchHeads.remove(for: thread.id)
             return true
         } catch {

@@ -15,6 +15,7 @@ extension ChatStore {
     /// Only the auto-title choice matters here; it is off unless turned on.
     func refreshChatSettings() async {
         Task { await refreshAccountExtras() }
+        Task { await refreshToolCallsPaused() }
         let session = pins.session
         guard let json = try? await api.send("GET", "/api/chat/settings", timeout: 20),
               pins.session == session else { return }

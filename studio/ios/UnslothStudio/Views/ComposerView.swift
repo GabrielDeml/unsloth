@@ -29,9 +29,10 @@ struct ComposerView: View {
     /// The open chat's attachments.
     private var attachments: ComposerAttachments { attachmentsByChat.attachments(for: chat.currentThreadID) }
 
+    private var hasText: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
     private var canSubmit: Bool {
         guard chat.canSend, chat.hasModel else { return false }
-        let hasText = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         // An edit keeps the original message's attachments; the pending ones
         // wait for the next message.
         if editing != nil { return hasText }
@@ -40,6 +41,12 @@ struct ComposerView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if chat.showsToolCallsPaused {
+                ToolCallsPausedRow()
+            }
+            if let queued = chat.queuedFollowUp {
+                QueuedFollowUpRow(text: queued, onTakeBack: takeBackFollowUp, onRemove: { chat.discardFollowUp() })
+            }
             if editing != nil {
                 HStack(spacing: 8) {
                     Image(systemName: "pencil")
@@ -103,6 +110,19 @@ struct ComposerView: View {
                 }
                 .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
 
+                if editing == nil, chat.canQueueFollowUp, hasText {
+                    Button(action: queueFollowUp) {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 16, weight: .bold))
+                            .frame(width: 36, height: 36)
+                            .foregroundStyle(Theme.iconForeground)
+                            .background(Theme.secondary, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Queue message")
+                    .accessibilityHint("Sends it when the reply ends")
+                }
+
                 Button(action: primaryAction) {
                     Image(systemName: chat.isGenerating ? "stop.fill" : "arrow.up")
                         .font(.system(size: chat.isGenerating ? 13 : 16, weight: .bold))
@@ -156,6 +176,13 @@ struct ComposerView: View {
         .onChange(of: chat.currentThreadID) { _, _ in
             // The model may have changed while another chat was open.
             if !chat.canAttachImages { attachments.discardImages() }
+        }
+        .onChange(of: chat.followUpStep, initial: true) { _, step in
+            handleFollowUp(step)
+        }
+        .onChange(of: chat.studioToolsOn) { _, on in
+            // Switching a tool on is when a pause on the server starts to matter.
+            if on { Task { await chat.refreshToolCallsPaused() } }
         }
         .onAppear(perform: refreshClipboard)
         .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
@@ -295,15 +322,50 @@ struct ComposerView: View {
         text = chat.drafts.text(for: chat.currentThreadID)
     }
 
+    /// Queues the field's text to go out when the reply ends; attachments
+    /// stay for the next message.
+    private func queueFollowUp() {
+        guard editing == nil, chat.queueFollowUp(text) else { return }
+        Haptics.tap()
+        text = ""
+    }
+
+    private func takeBackFollowUp() {
+        chat.returnFollowUp()
+        showDraft()
+        focused.wrappedValue = true
+    }
+
+    /// A follow-up that is due goes out; one put back joins the draft.
+    private func handleFollowUp(_ step: FollowUpStep?) {
+        switch step {
+        case .send?:
+            if !chat.sendFollowUp() { showDraft() }
+        case .putBack?:
+            chat.returnFollowUp()
+            showDraft()
+        case nil:
+            break
+        }
+    }
+
+    /// The field shows the chat's draft, unless it holds a sent message
+    /// being edited; that draft comes back when editing ends.
+    private func showDraft() {
+        guard editing == nil else { return }
+        text = chat.drafts.text(for: chat.currentThreadID)
+    }
+
     /// Return from a hardware keyboard, following the account's send
     /// preference; the on-screen keyboard sends no key presses, so typing
     /// there is unchanged. Tool approvals are never answered from the
     /// keyboard: the card may not be on screen.
     private func handleKey(_ press: KeyPress) -> KeyPress.Result {
         guard chat.sendShortcut.sends(modifiers: press.modifiers, draft: text) else { return .ignored }
-        // A held key sends once, and Return never stops a running reply.
-        guard press.phase == .down, !chat.isGenerating else { return .handled }
-        primaryAction()
+        // A held key sends once. Return never stops a running reply; it
+        // queues the message instead.
+        guard press.phase == .down else { return .handled }
+        if chat.isGenerating { queueFollowUp() } else { primaryAction() }
         // The field lets go of the keyboard once Return is handled;
         // take it back so the next message can be typed straight away.
         let focus = focused

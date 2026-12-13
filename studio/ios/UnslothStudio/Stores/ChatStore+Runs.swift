@@ -152,6 +152,7 @@ extension ChatStore {
             finishedRunIDs.insert(reply.runID)
         }
         updateBackgroundWork()
+        followUpAfterReply(reply)
     }
 
     /// Stops following every reply of a deleted chat. The server cancels the
@@ -268,6 +269,7 @@ extension ChatStore {
         // Stop ends the wait for the reads.
         let stopped: @MainActor () -> Bool = { [weak reply] in reply?.stopRequested ?? true }
         let context = Task { await refreshReplyContext(threadID: thread.id, endedBy: stopped) }
+        if studioToolsOn { Task { await refreshToolCallsPaused() } }
         // History writes are ordered: thread, then the user turn, then the reply.
         // The thread is created again on a later turn if an earlier
         // attempt did not reach the server; the server treats it as an update.

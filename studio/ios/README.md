@@ -76,6 +76,12 @@ Native:
 - A YouTube link in a message offers to attach the video's transcript
 - Saved prompts from Studio can be added to a message
 - Stop, regenerate, edit and resend a message, copy and share replies
+- While a reply is being written, the button next to Stop (or Return on a
+  hardware keyboard) queues the next message. It goes out when the reply
+  ends, and comes back into the field if the reply fails, is stopped or has
+  a tool call denied. Tap the queued message to edit it again
+- A note in the composer when the server has paused tool calls (Global
+  HTTPS without "Allow tool calls") while web search or code is on
 - Read a reply aloud from its "…" menu, in the reply's language; code, math
   and tool output are skipped. Tap the speaker to stop
 - Fork from here: start a new chat that ends at any earlier question or reply
@@ -209,9 +215,10 @@ server, is listed with a note and will not answer from the phone.
   from character cards, persona and lorebook, which only the web app builds.
 - Sections, knowledge bases, skills, the global system prompt and AGENTS.md
   are created and edited in the web app (Full Studio); the phone uses them.
-- Deep Research, compare mode, temporary chats, audio input and queued
-  follow-ups have no native screen; use Full Studio for those. The app is in
-  English only.
+- One queued message per chat, text only; attachments wait in the composer.
+  After a relaunch a queued message is back in the field, unsent.
+- Deep Research, compare mode, temporary chats and audio input have no
+  native screen; use Full Studio for those. The app is in English only.
 
 ## Layout
 

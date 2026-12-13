@@ -60,6 +60,8 @@ final class ChatTools {
     var waitingApprovals: [String: Set<String>] = [:]
     /// Approvals already seen, so each is announced at most once.
     @ObservationIgnored var seenApprovals = Set<String>()
+    /// The server holds every tool call back (Global HTTPS without "Allow tool calls").
+    var toolCallsPaused = false
 
     init() {
         codeEnabled = defaults.bool(forKey: Keys.code)
@@ -193,6 +195,7 @@ extension ChatStore {
         tools.alwaysAllowed = [:]
         tools.waitingApprovals = [:]
         tools.seenApprovals = []
+        tools.toolCallsPaused = false
         ToolImageLoader.clear()
     }
 }
