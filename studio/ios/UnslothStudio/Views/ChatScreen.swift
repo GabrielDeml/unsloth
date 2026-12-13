@@ -71,8 +71,18 @@ struct ChatScreen: View {
                 StudioWebScreen(server: server, api: app.api)
             }
         }
-        .onChange(of: chat.currentThreadID) { _, _ in
+        .onChange(of: chat.currentThreadID) { _, threadID in
             editing = nil
+            // Each chat keeps its own unsent text.
+            draft = chat.drafts.text(for: threadID)
+        }
+        .onChange(of: draft) { _, text in
+            // Text being edited belongs to a sent message, not the draft.
+            guard editing == nil else { return }
+            chat.drafts.set(text, for: chat.currentThreadID)
+        }
+        .task {
+            if editing == nil { draft = chat.drafts.text(for: chat.currentThreadID) }
         }
     }
 
@@ -155,6 +165,8 @@ struct ChatScreen: View {
             .accessibilityLabel("Model: \(chat.activeModelTitle)")
 
             Spacer(minLength: 4)
+
+            ChatActionsMenu()
 
             BarButton(systemImage: "square.and.pencil", label: "New chat") {
                 chat.newChat()

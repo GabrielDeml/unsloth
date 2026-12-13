@@ -1,0 +1,314 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026-present the Unsloth AI Inc. team. All rights reserved. See /studio/LICENSE.AGPL-3.0
+
+import CoreTransferable
+import Foundation
+import UniformTypeIdentifiers
+
+/// Whole-chat actions from the chat list and the open chat: fork, regenerate
+/// the title, share as Markdown, and keeping the list in step with other
+/// devices.
+extension ChatStore {
+    // MARK: Account chat settings
+
+    /// Reads the account's chat settings the web app keeps on the server.
+    /// Only the auto-title choice matters here; it is off unless turned on.
+    func refreshChatSettings() async {
+        let session = pins.session
+        guard let json = try? await api.send("GET", "/api/chat/settings", timeout: 20),
+              pins.session == session else { return }
+        autoTitle = json["settings"]["autoTitle"].bool ?? false
+    }
+
+    // MARK: Fork
+
+    /// Compare chats are not forked, as in the web app, and a chat can only be
+    /// forked once its messages are on the server.
+    func canFork(_ thread: ChatThread) -> Bool {
+        thread.pairID == nil && !unsyncedThreadIDs.contains(thread.id)
+            && !(isGenerating && thread.id == currentThreadID)
+    }
+
+    /// Copies the chat into a new one on the server, which names it
+    /// "Title (1)", and opens the copy. The open chat is copied up to the
+    /// branch on screen; another chat up to its latest message.
+    func fork(_ thread: ChatThread) async {
+        guard canFork(thread) else { return }
+        let session = pins.session
+        var body: [String: Any] = [
+            "newThreadId": UUID().uuidString.lowercased(),
+            "createdAt": Date().milliseconds,
+        ]
+        if thread.id == currentThreadID,
+           let tip = messages.last(where: { !$0.isStreaming && !($0.role == .assistant && $0.isEmpty) }) {
+            body["messageId"] = tip.id
+        }
+        do {
+            let json = try await api.send(
+                "POST", "/api/chat/threads/\(Self.pathComponent(thread.id))/fork", body: body, timeout: 60
+            )
+            guard let forked = ChatThread(json: json["thread"]) else { throw APIError.invalidResponse }
+            guard pins.session == session else { return }
+            threads.removeAll { $0.id == forked.id }
+            threads.insert(forked, at: 0)
+            Haptics.success()
+            // A reply started meanwhile keeps the screen; the copy waits in the list.
+            if !isGenerating { open(forked) }
+            if let warning = json["containerSnapshotWarning"].string, !warning.isEmpty {
+                banner = warning
+            }
+        } catch {
+            guard pins.session == session else { return }
+            report(error, prefix: "Couldn't fork the chat. ")
+        }
+    }
+
+    // MARK: Title
+
+    /// Writes a new title from the latest messages. Only the model that
+    /// answered the chat, or the model on the server, is asked, so messages
+    /// never reach a provider they were not sent to. Without one, the first
+    /// question is the title, as for a chat that is not auto-titled.
+    func regenerateTitle(_ thread: ChatThread) async {
+        let session = pins.session
+        let startTitle = threads.first { $0.id == thread.id }?.title ?? thread.title
+        let branch: [ChatMessage]
+        do {
+            branch = try await savedBranch(of: thread)
+        } catch {
+            report(error, prefix: "Couldn't regenerate the title. ")
+            return
+        }
+        let excerpt = Self.titleExcerpt(branch)
+        guard !excerpt.isEmpty else {
+            banner = "This chat has no messages to title yet."
+            return
+        }
+
+        await refreshStatus()
+        let title: String
+        if let request = titleRequest(for: thread, excerpt: excerpt) {
+            let answer = await withTaskGroup(of: String?.self) { group -> String? in
+                group.addTask { await self.titleText(payload: request.payload, streamed: request.streamed) }
+                group.addTask {
+                    try? await Task.sleep(for: .seconds(30))
+                    return nil
+                }
+                let first = await group.next() ?? nil
+                group.cancelAll()
+                return first
+            }
+            guard let answer, let normalized = Self.normalizeTitle(answer) else {
+                if pins.session == session { banner = "The model didn't return a title. Try again." }
+                return
+            }
+            title = normalized
+        } else {
+            let question = branch.first { $0.role == .user }?.text ?? ""
+            title = Self.provisionalTitle(from: question)
+        }
+
+        guard pins.session == session, title != startTitle,
+              let index = threads.firstIndex(where: { $0.id == thread.id }),
+              // A rename made meanwhile wins.
+              threads[index].title == startTitle else { return }
+        do {
+            try await api.send(
+                "PATCH", "/api/chat/threads/\(Self.pathComponent(thread.id))",
+                body: ["title": title, "expectedTitle": startTitle, "preserveTitleModifiedAt": true]
+            )
+            guard let index = threads.firstIndex(where: { $0.id == thread.id }),
+                  threads[index].title == startTitle else { return }
+            threads[index].title = title
+            Haptics.success()
+        } catch APIError.server(409, _) {
+            // Renamed elsewhere while the title was written; that name stays.
+        } catch {
+            report(error, prefix: "Couldn't save the title. ")
+        }
+    }
+
+    private struct TitleRequest {
+        var payload: [String: Any]
+        var streamed: Bool
+    }
+
+    private func titleRequest(for thread: ChatThread, excerpt: String) -> TitleRequest? {
+        var payload: [String: Any] = [
+            "stream": false,
+            "temperature": 0.2,
+            "max_tokens": 24,
+            "enable_tools": false,
+            "messages": [
+                ["role": "system", "content": Self.titleRefreshPrompt],
+                ["role": "user", "content": excerpt],
+            ],
+        ]
+        if let cloudModel, thread.modelID == cloudModel.id {
+            payload["model"] = cloudModel.modelID
+            payload.merge(cloudModel.routingFields) { _, new in new }
+            // Reasoning models spend a small budget on thinking alone.
+            payload["max_tokens"] = 64
+            if cloudModel.reasoning?.canTurnOff == true { payload["reasoning_effort"] = "none" }
+            return TitleRequest(payload: payload, streamed: true)
+        }
+        guard let status, status.hasModel, let model = status.activeModel else { return nil }
+        payload["model"] = model
+        payload["top_p"] = 0.9
+        payload["top_k"] = 20
+        payload["repetition_penalty"] = 1.0
+        payload["enable_thinking"] = false
+        payload["reasoning_effort"] = "none"
+        return TitleRequest(payload: payload, streamed: false)
+    }
+
+    private static let titleRefreshPrompt =
+        "Write 1 concise chat title for what this conversation is about now. The excerpt holds its latest "
+        + "messages, oldest first; weight the newest most. Rules: 2-6 words, no quotes, no punctuation, "
+        + "do not echo input. Write the title in the same language as the conversation. Output title only."
+
+    /// The web app's excerpt: the latest turns, newest first until about 900
+    /// characters, then put back in order.
+    static func titleExcerpt(_ messages: [ChatMessage]) -> String {
+        var lines: [String] = []
+        var used = 0
+        for message in messages.reversed() where message.role != .system {
+            let text = message.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            guard !text.isEmpty else { continue }
+            let label = message.role == .user ? "User: " : "Assistant: "
+            let room = min(300, 900 - used - label.count)
+            if room < 40 { break }
+            let line = label + String(text.prefix(room)).trimmingCharacters(in: .whitespaces)
+            lines.append(line)
+            used += line.count + 1
+        }
+        return lines.reversed().joined(separator: "\n")
+    }
+
+    // MARK: Share
+
+    /// The chat as Markdown, for the share sheet.
+    func markdown(for thread: ChatThread) async throws -> String {
+        do {
+            let title = threads.first { $0.id == thread.id }?.title ?? thread.title
+            return ChatMarkdown.render(title: title, messages: try await savedBranch(of: thread))
+        } catch {
+            report(error, prefix: "Couldn't share the chat. ")
+            throw error
+        }
+    }
+
+    /// The branch on screen for the open chat, else the one opening it shows.
+    private func savedBranch(of thread: ChatThread) async throws -> [ChatMessage] {
+        if thread.id == currentThreadID, !messages.isEmpty {
+            return messages.filter { !$0.isStreaming }
+        }
+        let json = try await api.send("GET", "/api/chat/threads/\(Self.pathComponent(thread.id))/messages")
+        return MessageTree.activeBranch(json["messages"].array.compactMap(ChatMessage.init(json:)))
+    }
+
+    // MARK: Live sync
+
+    /// Polls the server's change counters while the app is in front, as the
+    /// web app does, so chats changed on another device show up here: the
+    /// list is read again when anything changed, and the open chat when it
+    /// changed and nothing is running here. Returns when cancelled, or at
+    /// once on a server without the counters.
+    func followRemoteChanges() async {
+        var historyRevision: Int?
+        var openRevision: (threadID: String, revision: Int)?
+        var repliedHere = false
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled else { return }
+            // A reply here writes to the chat while it runs; what it wrote is
+            // already on screen, so it is not read back.
+            if runningGenerations > 0 || isGenerating {
+                repliedHere = true
+                continue
+            }
+            let open = currentThreadID.flatMap { unsyncedThreadIDs.contains($0) ? nil : $0 }
+            let json: JSONValue
+            do {
+                json = try await api.send(
+                    "GET", "/api/chat/revision",
+                    query: open.map { [URLQueryItem(name: "threadId", value: $0)] } ?? [],
+                    timeout: 15
+                )
+            } catch APIError.server(let status, _) where status == 404 || status == 405 {
+                return
+            } catch {
+                continue
+            }
+            guard !Task.isCancelled, let revision = json["revision"].int else { continue }
+            if let historyRevision, historyRevision != revision {
+                await refreshThreads()
+            }
+            historyRevision = revision
+
+            let ownWrites = repliedHere
+            repliedHere = false
+            guard let open, open == currentThreadID, let threadRevision = json["threads"][open].int else {
+                openRevision = nil
+                continue
+            }
+            if !ownWrites, let seen = openRevision, seen.threadID == open, seen.revision != threadRevision {
+                // Waits while something runs here; the change is read later.
+                guard runningGenerations == 0, !isGenerating, !isLoadingMessages else { continue }
+                await reloadMessages(for: open, showSpinner: false)
+            }
+            openRevision = (open, threadRevision)
+        }
+    }
+}
+
+// MARK: - Markdown export
+
+/// A chat for the share sheet, rendered only when a target asks for it.
+struct ChatShareItem: Transferable {
+    let render: @Sendable () async throws -> String
+
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(exportedContentType: .utf8PlainText) { item in
+            Data(try await item.render().utf8)
+        }
+    }
+}
+
+enum ChatMarkdown {
+    /// Reasoning longer than this is left out of a shared chat.
+    private static let reasoningLimit = 600
+
+    /// The title, then each turn under a speaker heading, as the web app's
+    /// Markdown export. Tool activity is left out; attachments are named.
+    static func render(title: String, messages: [ChatMessage]) -> String {
+        var sections = ["# \(title)"]
+        for message in messages where message.role != .system {
+            var blocks: [String] = []
+            let reasoning = message.reasoning.trimmingCharacters(in: .whitespacesAndNewlines)
+            if message.role == .assistant, !reasoning.isEmpty, reasoning.count <= reasoningLimit {
+                let quoted = reasoning.split(separator: "\n", omittingEmptySubsequences: false)
+                    .map { $0.isEmpty ? ">" : "> \($0)" }
+                    .joined(separator: "\n")
+                blocks.append("> **Thinking**\n>\n\(quoted)")
+            }
+            let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty { blocks.append(text) }
+            var attached = message.attachments.map(\.name)
+            for part in message.parts {
+                switch part {
+                case .image: attached.append("Image")
+                case .file(let name): attached.append(name)
+                default: break
+                }
+            }
+            if !attached.isEmpty {
+                blocks.append("*Attached: \(attached.joined(separator: ", "))*")
+            }
+            guard !blocks.isEmpty else { continue }
+            let speaker = message.role == .user ? "User" : "Assistant"
+            sections.append("## \(speaker)\n\n" + blocks.joined(separator: "\n\n"))
+        }
+        return sections.joined(separator: "\n\n") + "\n"
+    }
+}

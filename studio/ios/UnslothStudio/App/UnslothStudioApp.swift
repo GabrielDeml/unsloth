@@ -52,7 +52,13 @@ struct RootView: View {
                 }
             }
         }
+        .task(id: app.phase == .ready && scenePhase == .active) {
+            // Other devices' changes are followed only while the app is in front.
+            guard app.phase == .ready, scenePhase == .active else { return }
+            await app.chat.followRemoteChanges()
+        }
         .onChange(of: scenePhase) { _, phase in
+            if phase != .active { app.chat.drafts.flush() }
             guard phase == .active else { return }
             // A window opened later (iPad) picks up the chosen appearance too.
             app.chat.settings.appearance.apply()

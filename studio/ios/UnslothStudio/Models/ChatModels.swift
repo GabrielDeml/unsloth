@@ -17,8 +17,19 @@ struct ChatThread: Identifiable, Equatable {
     /// read-write but new chats from the phone are plain ones.
     var pairID: String?
     var projectID: String?
+    /// Snoozed in the web app: hidden until this time, or until a run ends.
+    var sleepUntil: Date?
+    var sleepsUntilRunEnds = false
 
     static let untitled = "New Chat"
+
+    /// The id of the chat's row in the list: both panes of a compare chat
+    /// share one row, named by their pair, as in the web sidebar.
+    var rowID: String { pairID ?? id }
+
+    func isAsleep(at now: Date) -> Bool {
+        sleepsUntilRunEnds || (sleepUntil.map { $0 > now } ?? false)
+    }
 
     init(id: String = UUID().uuidString.lowercased(), title: String = ChatThread.untitled, modelID: String) {
         self.id = id
@@ -37,11 +48,21 @@ struct ChatThread: Identifiable, Equatable {
         modelID = json["modelId"].string ?? ""
         archived = json["archived"].bool ?? false
         createdAt = Date(milliseconds: json["createdAt"].double) ?? Date()
-        let touched = [json["updatedAt"].double, json["modifiedAt"].double, json["createdAt"].double]
-            .compactMap { $0 }.max()
-        updatedAt = Date(milliseconds: touched) ?? createdAt
-        pairID = json["pairId"].string
+        // Ordered by last activity like the web list: a rename or move
+        // (`modifiedAt`) does not bring a chat to the top.
+        let activity = Date(milliseconds: json["updatedAt"].double) ?? createdAt
+        pairID = json["pairId"].string.flatMap { $0.isEmpty ? nil : $0 }
         projectID = json["projectId"].string
+        let sleepUntil = Date(milliseconds: json["sleepUntil"].double)
+        let sleepsUntilRunEnds = json["sleepEvent"].string != nil
+        self.sleepUntil = sleepUntil
+        self.sleepsUntilRunEnds = sleepsUntilRunEnds
+        // A chat that woke from a snooze counts as active since it woke.
+        if let sleepUntil, !sleepsUntilRunEnds {
+            updatedAt = max(activity, sleepUntil)
+        } else {
+            updatedAt = activity
+        }
     }
 
     /// Body for `POST /api/chat/threads` (upsert).

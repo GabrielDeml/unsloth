@@ -21,7 +21,7 @@ struct ReasoningControls: Equatable {
 final class ChatStore {
     // MARK: Observable state
 
-    private(set) var threads: [ChatThread] = []
+    var threads: [ChatThread] = []
     private(set) var isLoadingThreads = false
 
     /// `nil` means a fresh chat that has not been saved yet.
@@ -54,7 +54,7 @@ final class ChatStore {
 
     // MARK: Private
 
-    private let api: APIClient
+    let api: APIClient
     /// Reports errors the app shell must act on (expired session, Access login).
     var onFatalError: ((APIError) -> Void)?
 
@@ -68,13 +68,22 @@ final class ChatStore {
     private var pendingTitleThreads = Set<String>()
     private var deletedThreadIDs = Set<String>()
     /// Chats started here that the server has not confirmed creating yet.
-    private var unsyncedThreadIDs = Set<String>()
+    private(set) var unsyncedThreadIDs = Set<String>()
     private var providerTraits: [String: ProviderTraits] = [:]
     private var backgroundTask = UIBackgroundTaskIdentifier.invalid
-    private var runningGenerations = 0
+    /// Reply tasks still running, including their history writes.
+    private(set) var runningGenerations = 0
+
+    // Thread list: pins kept on the server, the account's auto-title choice,
+    // composer drafts kept on this device, and the message search index.
+    var pins = PinState()
+    var autoTitle = false
+    let drafts = ChatDrafts()
+    let search: ChatSearch
 
     init(api: APIClient) {
         self.api = api
+        search = ChatSearch(api: api)
     }
 
     var currentThread: ChatThread? {
@@ -137,7 +146,8 @@ final class ChatStore {
         async let threads: Void = refreshThreads()
         async let models = refreshModels()
         async let connections: Void = refreshConnections()
-        _ = await (threads, models, connections)
+        async let chatSettings: Void = refreshChatSettings()
+        _ = await (threads, models, connections, chatSettings)
     }
 
     func reset() {
@@ -163,6 +173,10 @@ final class ChatStore {
         pendingTitleThreads = []
         deletedThreadIDs = []
         unsyncedThreadIDs = []
+        resetPins()
+        autoTitle = false
+        drafts.clear()
+        search.reset()
         banner = nil
     }
 
@@ -173,6 +187,7 @@ final class ChatStore {
         await refreshStatus()
         await refreshThreads()
         await refreshConnections()
+        await refreshChatSettings()
         if let currentThreadID, !isLoadingMessages, !isGenerating {
             await reloadMessages(for: currentThreadID, showSpinner: false)
         }
@@ -183,6 +198,8 @@ final class ChatStore {
     func refreshThreads() async {
         isLoadingThreads = threads.isEmpty
         defer { isLoadingThreads = false }
+        // Pins are not part of the thread list, so they are read alongside it.
+        async let pins: Void = loadPins()
         do {
             let json = try await api.send(
                 "GET", "/api/chat/threads",
@@ -199,6 +216,7 @@ final class ChatStore {
         } catch {
             report(error)
         }
+        await pins
     }
 
     func newChat() {
@@ -237,7 +255,7 @@ final class ChatStore {
         messageLoadTask = Task { await reloadMessages(for: currentThreadID, showSpinner: true) }
     }
 
-    private func reloadMessages(for threadID: String, showSpinner: Bool) async {
+    func reloadMessages(for threadID: String, showSpinner: Bool) async {
         if showSpinner { isLoadingMessages = true }
         defer { if currentThreadID == threadID { isLoadingMessages = false } }
         do {
@@ -346,6 +364,7 @@ final class ChatStore {
                 "DELETE", "/api/chat/threads",
                 body: ["ids": [thread.id], "delete_files": false]
             )
+            drafts.remove(for: thread.id)
             return true
         } catch {
             deletedThreadIDs.remove(thread.id)
@@ -567,6 +586,7 @@ final class ChatStore {
             banner = "Choose a model first — tap the model name at the top."
             return false
         }
+        drafts.remove(for: currentThreadID)
 
         // The open chat can vanish from the list (deleted or archived on
         // another device). What follows is then a new chat, not a
@@ -1013,7 +1033,8 @@ final class ChatStore {
 
     private func generateTitle(for threadID: String, question: String?, reply: String) async {
         pendingTitleThreads.remove(threadID)
-        guard hasModel, let question, !question.isEmpty, !reply.isEmpty,
+        // Off by default in the web app: the first line of the question is the title.
+        guard autoTitle, hasModel, let question, !question.isEmpty, !reply.isEmpty,
               let provisional = threads.first(where: { $0.id == threadID })?.title else { return }
 
         let excerpt = "User: \(String(question.prefix(600)))\nAssistant: \(String(reply.prefix(600)))"
@@ -1055,7 +1076,7 @@ final class ChatStore {
 
     /// Runs the title request. Connections answer as an event stream even
     /// when asked not to stream, so cloud titles are read as one.
-    private func titleText(payload: [String: Any], streamed: Bool) async -> String? {
+    func titleText(payload: [String: Any], streamed: Bool) async -> String? {
         guard streamed else {
             let json = try? await api.send("POST", "/v1/chat/completions", body: payload, timeout: 60)
             return json?["choices"][0]["message"]["content"].string
@@ -1086,11 +1107,22 @@ final class ChatStore {
         + "Use the assistant reply as context when provided. Rules: 2-6 words, no quotes, no punctuation, "
         + "do not echo input. Write the title in the same language as the conversation. Output title only."
 
+    /// The web app's title for a chat that is not titled by a model: the
+    /// first line of the question, whitespace collapsed, at most 120 UTF-16
+    /// units including the ellipsis.
     static func provisionalTitle(from text: String) -> String {
         let firstLine = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
-        let words = firstLine.split(separator: " ").prefix(7).joined(separator: " ")
-        let clipped = String(words.prefix(48)).trimmingCharacters(in: .whitespaces)
-        return clipped.isEmpty ? ChatThread.untitled : clipped
+        let cleaned = firstLine.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !cleaned.isEmpty else { return ChatThread.untitled }
+        let limit = 120
+        guard cleaned.utf16.count > limit else { return cleaned }
+        var clipped = ""
+        for character in cleaned {
+            if clipped.utf16.count + character.utf16.count > limit - 1 { break }
+            clipped.append(character)
+        }
+        while clipped.last?.isWhitespace == true { clipped.removeLast() }
+        return clipped + "…"
     }
 
     static func normalizeTitle(_ raw: String) -> String? {
@@ -1108,7 +1140,7 @@ final class ChatStore {
     /// Shows the error in the banner, or hands it to the app shell when it
     /// means the session is unusable. Returns the message that was shown.
     @discardableResult
-    private func report(_ error: Error, prefix: String = "") -> String? {
+    func report(_ error: Error, prefix: String = "") -> String? {
         if error is CancellationError { return nil }
         if let apiError = error as? APIError {
             switch apiError {
@@ -1124,7 +1156,7 @@ final class ChatStore {
         return prefix + description
     }
 
-    private static func pathComponent(_ value: String) -> String {
+    static func pathComponent(_ value: String) -> String {
         var allowed = CharacterSet.urlPathAllowed
         allowed.remove(charactersIn: "/?#")
         return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value

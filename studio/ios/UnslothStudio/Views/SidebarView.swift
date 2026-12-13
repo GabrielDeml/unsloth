@@ -15,37 +15,49 @@ struct SidebarView: View {
 
     @State private var query = ""
     @FocusState private var searchFocused: Bool
-    @State private var renaming: ChatThread?
+    @State private var renaming: SidebarRow?
     @State private var renameText = ""
-    @State private var deleting: ChatThread?
+    @State private var deleting: SidebarRow?
 
     private var chat: ChatStore { app.chat }
 
-    private var sections: [(title: String, threads: [ChatThread])] {
-        let needle = query.trimmingCharacters(in: .whitespaces)
-        let visible = needle.isEmpty
-            ? chat.threads
-            : chat.threads.filter { $0.title.localizedCaseInsensitiveContains(needle) }
+    private var isSearching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    /// Pinned chats first, in the server's order, then the rest by recency.
+    /// Chats snoozed in the web app stay hidden until they wake.
+    private var sections: [(title: String, rows: [SidebarRow])] {
+        let now = Date()
+        let visible = SidebarRow.rows(from: chat.threads).filter { !$0.isAsleep(at: now) }
+        let byID = Dictionary(visible.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let pinned = chat.pinnedIDs.compactMap { byID[$0] }
+        let pinnedIDs = Set(pinned.map(\.id))
 
         let calendar = Calendar.current
-        let now = Date()
-        var buckets: [String: [ChatThread]] = [:]
+        var buckets: [String: [SidebarRow]] = [:]
         let order = ["Today", "Yesterday", "Previous 7 days", "Previous 30 days", "Older"]
-        for thread in visible {
+        for row in visible where !pinnedIDs.contains(row.id) {
+            let updatedAt = row.thread.updatedAt
             let key: String
-            if calendar.isDateInToday(thread.updatedAt) {
+            if calendar.isDateInToday(updatedAt) {
                 key = order[0]
-            } else if calendar.isDateInYesterday(thread.updatedAt) {
+            } else if calendar.isDateInYesterday(updatedAt) {
                 key = order[1]
             } else {
-                let days = calendar.dateComponents([.day], from: thread.updatedAt, to: now).day ?? 99
+                let days = calendar.dateComponents([.day], from: updatedAt, to: now).day ?? 99
                 key = days < 7 ? order[2] : (days < 30 ? order[3] : order[4])
             }
-            buckets[key, default: []].append(thread)
+            buckets[key, default: []].append(row)
         }
-        return order.compactMap { key in
-            buckets[key].map { (key, $0) }
-        }
+        let dated = order.compactMap { key in buckets[key].map { (key, $0) } }
+        return (pinned.isEmpty ? [] : [("Pinned", pinned)]) + dated
+    }
+
+    /// Search results: matches in titles and questions, then in replies.
+    private var searchRows: [(row: SidebarRow, snippet: String?)] {
+        let byID = Dictionary(
+            SidebarRow.rows(from: chat.threads).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }
+        )
+        return chat.search.hits.compactMap { hit in byID[hit.rowID].map { ($0, hit.snippet) } }
     }
 
     var body: some View {
@@ -61,12 +73,25 @@ struct SidebarView: View {
             // However the drawer closes, the keyboard goes with it.
             if !open { searchFocused = false }
         }
+        .onChange(of: searchFocused) { _, focused in
+            if focused { chat.search.prepare(threads: chat.threads) }
+        }
+        .onChange(of: query) { _, text in
+            chat.search.update(query: text, threads: chat.threads)
+        }
+        .onChange(of: chat.threads) { _, threads in
+            if isSearching { chat.search.update(query: query, threads: threads) }
+        }
         .alert("Rename chat", isPresented: renamePresented) {
             TextField("Title", text: $renameText)
             Button("Cancel", role: .cancel) { renaming = nil }
             Button("Save") {
-                if let thread = renaming {
-                    Task { await chat.rename(thread, to: renameText) }
+                if let row = renaming {
+                    let title = renameText
+                    // Both panes of a compare chat carry its name.
+                    Task {
+                        for pane in row.panes { await chat.rename(pane, to: title) }
+                    }
                 }
                 renaming = nil
             }
@@ -76,12 +101,14 @@ struct SidebarView: View {
             isPresented: deletePresented,
             titleVisibility: .visible,
             presenting: deleting
-        ) { thread in
+        ) { row in
             Button("Delete", role: .destructive) {
-                Task { await chat.delete(thread) }
+                Task {
+                    for pane in row.panes { await chat.delete(pane) }
+                }
             }
-        } message: { thread in
-            Text("“\(thread.title)” will be removed from the server for every device.")
+        } message: { row in
+            Text("“\(row.thread.title)” will be removed from the server for every device.")
         }
     }
 
@@ -153,34 +180,10 @@ struct SidebarView: View {
 
     private var threadList: some View {
         List {
-            if chat.threads.isEmpty {
-                Group {
-                    if chat.isLoadingThreads {
-                        ProgressView()
-                    } else {
-                        Text("No chats yet")
-                            .font(.subheadline)
-                            .foregroundStyle(Theme.mutedForeground)
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.top, 40)
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-            }
-            ForEach(sections, id: \.title) { section in
-                Section {
-                    ForEach(section.threads) { thread in
-                        row(for: thread)
-                    }
-                } header: {
-                    Text(section.title)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(Theme.mutedForeground)
-                        .textCase(nil)
-                        .padding(.leading, 4)
-                }
-                .listSectionSeparator(.hidden)
+            if isSearching {
+                searchResults
+            } else {
+                chatSections
             }
         }
         .listStyle(.plain)
@@ -189,37 +192,118 @@ struct SidebarView: View {
         .refreshable { await chat.refreshThreads() }
     }
 
-    private func row(for thread: ChatThread) -> some View {
-        let selected = thread.id == chat.currentThreadID
+    @ViewBuilder
+    private var searchResults: some View {
+        let results = searchRows
+        ForEach(results, id: \.row.id) { result in
+            row(for: result.row, snippet: result.snippet)
+        }
+        if chat.search.isIndexing {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Searching messages…")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.mutedForeground)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+        } else if results.isEmpty, chat.search.answeredQuery == query {
+            Text("No chats found")
+                .font(.subheadline)
+                .foregroundStyle(Theme.mutedForeground)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 40)
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+        }
+    }
+
+    @ViewBuilder
+    private var chatSections: some View {
+        if chat.threads.isEmpty {
+            Group {
+                if chat.isLoadingThreads {
+                    ProgressView()
+                } else {
+                    Text("No chats yet")
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.mutedForeground)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 40)
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+        }
+        ForEach(sections, id: \.title) { section in
+            Section {
+                ForEach(section.rows) { row in
+                    self.row(for: row)
+                }
+            } header: {
+                Text(section.title)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(Theme.mutedForeground)
+                    .textCase(nil)
+                    .padding(.leading, 4)
+            }
+            .listSectionSeparator(.hidden)
+        }
+    }
+
+    private func row(for row: SidebarRow, snippet: String? = nil) -> some View {
+        let thread = row.thread
+        let selected = row.panes.contains { $0.id == chat.currentThreadID }
+        let pinned = chat.isPinned(thread)
         return Button {
             chat.open(thread)
             onSelect()
         } label: {
-            Text(thread.title)
-                .font(.subheadline)
-                .foregroundStyle(Theme.foreground)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 12)
-                .frame(height: 40)
-                .background(
-                    selected ? Theme.accent : Color.clear,
-                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                )
-                .contentShape(Rectangle())
+            VStack(alignment: .leading, spacing: 2) {
+                Text(thread.title)
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.foreground)
+                    .lineLimit(1)
+                if let snippet {
+                    Text(snippet)
+                        .font(.caption)
+                        .foregroundStyle(Theme.mutedForeground)
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
+            .padding(.vertical, snippet == nil ? 0 : 7)
+            .frame(minHeight: 40)
+            .background(
+                selected ? Theme.accent : Color.clear,
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            )
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .listRowInsets(EdgeInsets(top: 1, leading: 8, bottom: 1, trailing: 8))
         .listRowSeparator(.hidden)
         .listRowBackground(Color.clear)
+        .swipeActions(edge: .leading) {
+            Button {
+                chat.setPinned(thread, !pinned)
+            } label: {
+                Label(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin")
+            }
+            .tint(Theme.primary)
+            .disabled(!chat.canPin(thread))
+        }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button(role: .destructive) {
-                deleting = thread
+                deleting = row
             } label: {
                 Label("Delete", systemImage: "trash")
             }
             Button {
-                Task { await chat.archive(thread) }
+                archive(row)
             } label: {
                 Label("Archive", systemImage: "archivebox")
             }
@@ -227,20 +311,55 @@ struct SidebarView: View {
         }
         .contextMenu {
             Button {
-                beginRename(thread)
+                chat.setPinned(thread, !pinned)
+            } label: {
+                Label(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin")
+            }
+            .disabled(!chat.canPin(thread))
+            Button {
+                beginRename(row)
             } label: {
                 Label("Rename", systemImage: "pencil")
             }
+            if !row.isCompare {
+                Button {
+                    Task { await chat.regenerateTitle(thread) }
+                } label: {
+                    Label("Regenerate title", systemImage: "sparkles")
+                }
+            }
+            ShareLink(
+                item: ChatShareItem { [chat] in try await chat.markdown(for: thread) },
+                preview: SharePreview(thread.title)
+            ) {
+                Label("Share", systemImage: "square.and.arrow.up")
+            }
+            if !row.isCompare {
+                Button {
+                    Task { await chat.fork(thread) }
+                    onSelect()
+                } label: {
+                    Label("Fork", systemImage: "arrow.triangle.branch")
+                }
+                .disabled(!chat.canFork(thread))
+            }
+            Divider()
             Button {
-                Task { await chat.archive(thread) }
+                archive(row)
             } label: {
                 Label("Archive", systemImage: "archivebox")
             }
             Button(role: .destructive) {
-                deleting = thread
+                deleting = row
             } label: {
                 Label("Delete", systemImage: "trash")
             }
+        }
+    }
+
+    private func archive(_ row: SidebarRow) {
+        Task {
+            for pane in row.panes { await chat.archive(pane) }
         }
     }
 
@@ -300,9 +419,9 @@ struct SidebarView: View {
         .buttonStyle(.plain)
     }
 
-    private func beginRename(_ thread: ChatThread) {
-        renameText = thread.title
-        renaming = thread
+    private func beginRename(_ row: SidebarRow) {
+        renameText = row.thread.title
+        renaming = row
     }
 
     private var renamePresented: Binding<Bool> {
@@ -311,5 +430,31 @@ struct SidebarView: View {
 
     private var deletePresented: Binding<Bool> {
         Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })
+    }
+}
+
+/// One entry of the chat list: a chat, or both panes of a compare chat made
+/// in the web app, which share one row as they do there.
+struct SidebarRow: Identifiable, Equatable {
+    /// The newest pane first; it is the one a tap opens.
+    let panes: [ChatThread]
+
+    var id: String { thread.rowID }
+    var thread: ChatThread { panes[0] }
+    var isCompare: Bool { thread.pairID != nil }
+
+    func isAsleep(at now: Date) -> Bool {
+        panes.contains { $0.isAsleep(at: now) }
+    }
+
+    /// Groups threads, in list order, into rows.
+    static func rows(from threads: [ChatThread]) -> [SidebarRow] {
+        var order: [String] = []
+        var panes: [String: [ChatThread]] = [:]
+        for thread in threads {
+            if panes[thread.rowID] == nil { order.append(thread.rowID) }
+            panes[thread.rowID, default: []].append(thread)
+        }
+        return order.compactMap { panes[$0].map(SidebarRow.init(panes:)) }
     }
 }
