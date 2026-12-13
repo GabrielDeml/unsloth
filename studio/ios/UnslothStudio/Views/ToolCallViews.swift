@@ -184,6 +184,16 @@ private struct ToolSummary {
             icon = "photo"
             title = tense("Looking at", "Looked at", "Image")
             detail = call.argument("path")
+        case "search_knowledge_base":
+            icon = "doc.text.magnifyingglass"
+            title = tense("Searching documents", "Searched documents", "Document search")
+            detail = call.argument("query")
+        case "read_skill", "create_skill":
+            icon = "book"
+            title = call.name == "read_skill"
+                ? tense("Reading a skill", "Read a skill", "Skill")
+                : tense("Writing a skill", "Wrote a skill", "Skill")
+            detail = call.argument("name")
         default:
             if let mcp = ToolEnvelope.mcpTitle(toolName: call.name, provenance: call.provenance) {
                 icon = "server.rack"
@@ -196,7 +206,7 @@ private struct ToolSummary {
         }
     }
 
-    /// "search_knowledge_base" reads as "Search knowledge base".
+    /// "generate_image" reads as "Generate image".
     static func readableName(_ name: String) -> String {
         let words = name.replacingOccurrences(of: "_", with: " ").trimmingCharacters(in: .whitespaces)
         guard let first = words.first else { return "Tool" }
@@ -216,6 +226,7 @@ private struct ToolSummary {
         case "terminal": return call.argument("command") ?? call.formattedArguments
         case "web_search", "web_fetch":
             return call.argument("url") ?? call.argument("query") ?? call.formattedArguments
+        case "search_knowledge_base": return call.argument("query") ?? call.formattedArguments
         default: return call.formattedArguments
         }
     }
@@ -225,6 +236,7 @@ private struct ToolSummary {
         case "python": return "Code"
         case "terminal": return "Command"
         case "web_search", "web_fetch": return call.argument("url") != nil ? "Page" : "Search"
+        case "search_knowledge_base": return "Search"
         default: return "Input"
         }
     }
@@ -239,6 +251,7 @@ private struct ToolSummary {
         case "terminal": return "Run this command?"
         case "edit_file": return call.argument("path").map { "Change \($0)?" } ?? "Change a file?"
         case "view_image": return call.argument("path").map { "Look at \($0)?" } ?? "Look at an image?"
+        case "search_knowledge_base": return "Search your documents?"
         default:
             if let mcp = ToolEnvelope.mcpTitle(toolName: call.name, provenance: call.provenance) { return "Use \(mcp)?" }
             return "Use \(readableName(call.name).lowercased())?"
