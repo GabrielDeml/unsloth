@@ -204,7 +204,8 @@ extension ChatStore {
             return messages.filter { !$0.isStreaming }
         }
         let json = try await api.send("GET", "/api/chat/threads/\(Self.pathComponent(thread.id))/messages")
-        return MessageTree.activeBranch(json["messages"].array.compactMap(ChatMessage.init(json:)))
+        let all = json["messages"].array.compactMap(ChatMessage.init(json:))
+        return MessageTree.openingBranch(all, remembered: branchHeads.head(for: thread.id))
     }
 
     // MARK: Live sync

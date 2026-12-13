@@ -417,7 +417,12 @@ private struct TranscriptView: View {
                 }
                 .onChange(of: chat.messages.count) { old, new in
                     // A new turn always jumps to the tail, even if scrolled up.
+                    // Showing another version of an earlier message does not.
                     guard new > old else { return }
+                    if chat.keepsScrollPosition {
+                        chat.keepsScrollPosition = false
+                        return
+                    }
                     isFollowing = true
                     withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo(bottomID, anchor: .bottom) }
                 }

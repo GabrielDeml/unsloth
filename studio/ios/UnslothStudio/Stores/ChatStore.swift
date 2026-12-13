@@ -26,7 +26,7 @@ final class ChatStore {
 
     /// `nil` means a fresh chat that has not been saved yet.
     private(set) var currentThreadID: String?
-    private(set) var messages: [ChatMessage] = []
+    var messages: [ChatMessage] = []
     private(set) var isLoadingMessages = false
     /// The open chat's history could not be fetched. Sending is held until a
     /// retry works, so a new message cannot be saved over the missing history.
@@ -42,7 +42,7 @@ final class ChatStore {
     private(set) var cloudModel: CloudModel?
 
     /// Bumped on every streamed flush so the transcript can follow the tail.
-    private(set) var streamTick = 0
+    var streamTick = 0
     /// Tool calls the user has already allowed or denied.
     var decidedApprovals = Set<String>()
 
@@ -50,6 +50,19 @@ final class ChatStore {
     var replies: [String: ReplyFollower] = [:]
     /// Chats the server reports as writing a reply, from any device.
     var serverReplyingThreadIDs = Set<String>()
+
+    /// Every version of the open chat's messages, stored or sent from here,
+    /// by id. `messages` is one path through them.
+    @ObservationIgnored var records: [String: ChatMessage] = [:]
+    /// Shown messages that have other versions, by id.
+    var versionPositions: [String: VersionPosition] = [:]
+    /// The version last shown below each message (root: ""), which switching
+    /// back to a message returns to, as in the web app.
+    @ObservationIgnored var shownChild: [String: String] = [:]
+    /// Set when switching versions adds turns below, so the transcript keeps
+    /// its place instead of jumping to the end.
+    @ObservationIgnored var keepsScrollPosition = false
+    let branchHeads = BranchHeads()
 
     /// A user-facing error for the banner; cleared by the view.
     var banner: String?
@@ -177,6 +190,8 @@ final class ChatStore {
         loadPollTask?.cancel()
         threads = []
         messages = []
+        clearVersions()
+        branchHeads.clear()
         currentThreadID = nil
         isLoadingMessages = false
         messagesLoadFailed = false
@@ -255,6 +270,7 @@ final class ChatStore {
         messageLoadTask?.cancel()
         currentThreadID = nil
         messages = []
+        clearVersions()
         isLoadingMessages = false
         messagesLoadFailed = false
     }
@@ -269,6 +285,7 @@ final class ChatStore {
         messageLoadTask?.cancel()
         currentThreadID = thread.id
         messages = []
+        clearVersions()
         messagesLoadFailed = false
         messageLoadTask = Task { await reloadMessages(for: thread.id, showSpinner: true) }
     }
@@ -289,8 +306,7 @@ final class ChatStore {
             )
             let all = json["messages"].array.compactMap(ChatMessage.init(json:))
             guard currentThreadID == threadID, !Task.isCancelled else { return }
-            let branch = mergeReplies(into: MessageTree.activeBranch(all), threadID: threadID)
-            if branch != messages { messages = branch }
+            showStored(all, threadID: threadID)
             messagesLoadFailed = false
             recoverReplies(in: all, threadID: threadID)
         } catch {
@@ -391,6 +407,7 @@ final class ChatStore {
                 body: ["ids": [thread.id], "delete_files": false]
             )
             drafts.remove(for: thread.id)
+            branchHeads.remove(for: thread.id)
             return true
         } catch {
             deletedThreadIDs.remove(thread.id)
@@ -700,7 +717,7 @@ final class ChatStore {
 
     /// A timestamp after `previous`. A question and its reply are created in
     /// the same instant; stored to the millisecond, they must still differ.
-    private static func stamp(after previous: ChatMessage?) -> Date {
+    static func stamp(after previous: ChatMessage?) -> Date {
         let now = Date()
         guard let previous else { return now }
         return max(now, previous.createdAt.addingTimeInterval(0.001))
@@ -731,8 +748,10 @@ final class ChatStore {
             createdAt: Self.stamp(after: history.last)
         )
         assistant.isStreaming = true
+        assistant.modelStamp = currentModelStamp
         messages.append(assistant)
         streamTick += 1
+        adoptShownMessages()
 
         // One id names the reply everywhere: the server run, and the cancel
         // id of a live stream when the reply cannot run on the server.
@@ -759,6 +778,7 @@ final class ChatStore {
     /// whether it was.
     @discardableResult
     func showUpdate(_ message: ChatMessage) -> Bool {
+        if message.threadID == currentThreadID, records[message.id] != nil { records[message.id] = message }
         guard let index = messages.firstIndex(where: { $0.id == message.id }) else { return false }
         if messages[index] != message {
             messages[index] = message
@@ -769,9 +789,12 @@ final class ChatStore {
 
     /// Takes a reply off the screen that ended without anything to keep.
     func removeShown(_ messageID: String) {
-        guard let index = messages.firstIndex(where: { $0.id == messageID }) else { return }
-        messages.remove(at: index)
-        streamTick += 1
+        let recorded = records.removeValue(forKey: messageID) != nil
+        if let index = messages.firstIndex(where: { $0.id == messageID }) {
+            messages.remove(at: index)
+            streamTick += 1
+        }
+        if recorded { refreshVersions() }
     }
 
     // MARK: Streaming
@@ -816,7 +839,7 @@ final class ChatStore {
         let accumulator = reply.accumulator
         let timings = accumulator.timings
         var stats = GenerationStats()
-        stats.tokensPerSecond = timings["predicted_per_second"].double
+        stats.tokensPerSecond = GenerationStats.shownRate(timings)
         stats.completionTokens = timings["predicted_n"].int ?? accumulator.usage["completion_tokens"].int
         stats.promptTokens = timings["prompt_n"].int ?? accumulator.usage["prompt_tokens"].int
         stats.durationSeconds = Date().timeIntervalSince(started)
@@ -825,6 +848,7 @@ final class ChatStore {
 
         var finished = reply.message
         finished.parts = accumulator.parts(final: true)
+        if let seed = reply.continuation { finished.parts = seed.merged(finished.parts) }
         finished.isStreaming = false
         finished.activity = nil
         finished.stats = stats
@@ -840,7 +864,7 @@ final class ChatStore {
 
     // MARK: Request building
 
-    private func completionPayload(history: [ChatMessage], cancelID: String, threadID: String) -> [String: Any] {
+    func completionPayload(history: [ChatMessage], cancelID: String, threadID: String) -> [String: Any] {
         var apiMessages: [[String: Any]] = []
         let systemPrompt = settings.systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         if !systemPrompt.isEmpty {
@@ -1131,7 +1155,8 @@ struct StreamAccumulator {
     private(set) var reasoning = ""
     private(set) var finishReason: String?
     private(set) var usage: JSONValue = .null
-    private(set) var timings: JSONValue = .null
+    private var timingSelection = StreamTimings()
+    var timings: JSONValue { timingSelection.resolved }
     /// Latest server status line, cleared once text flows again.
     private(set) var activity: String?
 
@@ -1146,7 +1171,7 @@ struct StreamAccumulator {
             return
         }
         if !chunk["usage"].isNull { usage = chunk["usage"] }
-        if !chunk["timings"].isNull { timings = chunk["timings"] }
+        timingSelection.consume(chunk)
 
         for choice in chunk["choices"].array {
             let delta = choice["delta"]

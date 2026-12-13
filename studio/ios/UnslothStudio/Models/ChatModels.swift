@@ -145,6 +145,10 @@ struct ChatMessage: Identifiable, Equatable {
     /// The server-owned run that writes this reply, while no client has saved
     /// its final text yet.
     var unsettledRunID: String?
+    /// Which model wrote the reply, as the web app records it.
+    var modelStamp: ModelStamp?
+    /// When the reply finished, where the web app recorded it.
+    var finishedAt: Date?
 
     // Transient, never persisted.
     var isStreaming = false
@@ -261,11 +265,13 @@ struct ChatMessage: Identifiable, Equatable {
         let metadata = json["metadata"]
         incompleteReason = metadata["incomplete"]["reason"].string
         unsettledRunID = Self.unsettledRun(in: metadata)
+        modelStamp = ModelStamp(metadata: metadata)
+        finishedAt = Self.finishedAt(in: metadata)
         let timings = metadata["serverTimings"]
         if !timings.isNull {
             serverTimings = timings
             stats = GenerationStats(
-                tokensPerSecond: timings["predicted_per_second"].double,
+                tokensPerSecond: GenerationStats.shownRate(timings),
                 completionTokens: timings["predicted_n"].int,
                 promptTokens: timings["prompt_n"].int,
                 durationSeconds: timings["predicted_ms"].double.map { $0 / 1000 },
@@ -375,6 +381,7 @@ struct ChatMessage: Identifiable, Equatable {
 
         var metadata: [String: Any] = ["client": "ios"]
         if let serverTimings { metadata["serverTimings"] = serverTimings.any }
+        if role == .assistant, let modelStamp { metadata["modelStamp"] = modelStamp.payload }
         if let stats {
             // The web app's keys: a stopped or truncated reply is `incomplete`,
             // and thinking time is in seconds, one entry per reasoning block.
@@ -394,90 +401,6 @@ struct ChatMessage: Identifiable, Equatable {
         }
         payload["metadata"] = metadata
         return payload
-    }
-}
-
-// MARK: - Branch selection
-
-enum MessageTree {
-    /// The web UI stores every branch of a conversation (edits, regenerations)
-    /// as a tree linked by `parentId`. The phone shows one path: the branch
-    /// that ends at the newest message, following the same rules as the web
-    /// app so both open a thread on the same branch.
-    static func activeBranch(_ all: [ChatMessage]) -> [ChatMessage] {
-        // Stored order: time, then role (a reply stamped in the same
-        // millisecond as its question still follows it), then id.
-        var unique: [ChatMessage] = []
-        var byID: [String: ChatMessage] = [:]
-        for message in all.sorted(by: storedOrder) where byID[message.id] == nil {
-            byID[message.id] = message
-            unique.append(message)
-        }
-        guard let newest = unique.last else { return [] }
-
-        // Resolve each row's parent. Rows written before parent links existed
-        // chain to the row before them, until the first recorded parent. A
-        // recorded parent that no longer exists also chains to the row before
-        // it, so one lost link cannot hide the rest of the conversation.
-        var parentOf: [String: String] = [:]
-        var children: [String: [String]] = [:]
-        var order: [String: Int] = [:]
-        var previousID: String?
-        var sawRecordedParent = false
-        for (index, message) in unique.enumerated() {
-            order[message.id] = index
-            var parent: String?
-            if let recorded = message.parentID {
-                sawRecordedParent = true
-                parent = byID[recorded] != nil ? recorded : previousID
-            } else if !sawRecordedParent {
-                parent = previousID
-            }
-            previousID = message.id
-            if let parent, parent != message.id {
-                parentOf[message.id] = parent
-                children[parent, default: []].append(message.id)
-            }
-        }
-
-        // The newest row can have later-saved descendants: end at its newest leaf.
-        var headID = newest.id
-        var headOrder = -1
-        var visited = Set<String>()
-        var pending = [newest.id]
-        while let id = pending.popLast() {
-            guard visited.insert(id).inserted else { continue }
-            if let below = children[id], !below.isEmpty {
-                pending.append(contentsOf: below)
-            } else if let position = order[id], position > headOrder {
-                headID = id
-                headOrder = position
-            }
-        }
-
-        var branch: [ChatMessage] = []
-        var seen = Set<String>()
-        var cursor: String? = headID
-        while let id = cursor, seen.insert(id).inserted, let message = byID[id] {
-            branch.append(message)
-            cursor = parentOf[id]
-        }
-        return branch.reversed().filter { $0.role != .system }
-    }
-
-    private static func storedOrder(_ lhs: ChatMessage, _ rhs: ChatMessage) -> Bool {
-        if lhs.createdAt != rhs.createdAt { return lhs.createdAt < rhs.createdAt }
-        let left = roleOrder(lhs.role), right = roleOrder(rhs.role)
-        if left != right { return left < right }
-        return lhs.id < rhs.id
-    }
-
-    private static func roleOrder(_ role: MessageRole) -> Int {
-        switch role {
-        case .system: return 0
-        case .user: return 1
-        case .assistant: return 2
-        }
     }
 }
 

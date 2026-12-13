@@ -24,6 +24,7 @@ struct MessageRow: View, Equatable {
         case .assistant, .system:
             AssistantMessageView(
                 message: message,
+                isLast: isLast,
                 showRegenerate: isLast && canRegenerate,
                 onRegenerate: onRegenerate
             )
@@ -34,8 +35,12 @@ struct MessageRow: View, Equatable {
 // MARK: - User
 
 private struct UserMessageView: View {
+    @Environment(AppModel.self) private var app
     let message: ChatMessage
     var onEdit: (() -> Void)?
+
+    /// How many messages a delete would remove, while it waits for confirmation.
+    @State private var pendingDeleteCount: Int?
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 6) {
@@ -80,11 +85,42 @@ private struct UserMessageView: View {
                                 Label("Edit", systemImage: "pencil")
                             }
                         }
+                        if app.chat.canDeleteMessages {
+                            Button(role: .destructive) {
+                                let count = app.chat.idsRemovedByDeleting(message).count
+                                if count > 1 {
+                                    pendingDeleteCount = count
+                                } else {
+                                    Task { await app.chat.deleteMessage(message) }
+                                }
+                            } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
+                        }
                     }
             }
+            VersionPicker(messageID: message.id)
+                .padding(.trailing, -6)
+                .padding(.top, -4)
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.leading, 56)
+        .confirmationDialog(
+            deleteTitle,
+            isPresented: Binding(get: { pendingDeleteCount != nil }, set: { if !$0 { pendingDeleteCount = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("Delete", role: .destructive) {
+                Task { await app.chat.deleteMessage(message) }
+            }
+        } message: {
+            Text("Messages that came after stay in the chat.")
+        }
+    }
+
+    private var deleteTitle: String {
+        let replies = (pendingDeleteCount ?? 2) - 1
+        return replies == 1 ? "Delete this message and its reply?" : "Delete this message and its \(replies) replies?"
     }
 }
 
@@ -126,11 +162,14 @@ struct MessageImage: View {
 // MARK: - Assistant
 
 private struct AssistantMessageView: View {
+    @Environment(AppModel.self) private var app
     let message: ChatMessage
+    let isLast: Bool
     let showRegenerate: Bool
     let onRegenerate: () -> Void
 
     @State private var copied = false
+    @State private var showsDetails = false
 
     private var hasAnswer: Bool {
         !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -193,7 +232,12 @@ private struct AssistantMessageView: View {
                     .foregroundStyle(Theme.mutedForeground)
             }
 
-            if !message.isStreaming, hasAnswer || message.errorText != nil || message.incompleteReason != nil {
+            if isLast, !message.isStreaming, ChatStore.continuationText(of: message) != nil {
+                ContinueReplyButton(message: message)
+            }
+
+            if !message.isStreaming, hasAnswer || message.errorText != nil || message.incompleteReason != nil
+                || app.chat.versionPositions[message.id] != nil {
                 actions
             }
         }
@@ -202,10 +246,14 @@ private struct AssistantMessageView: View {
         // cards and buttons stay separate elements inside.
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Reply")
+        .sheet(isPresented: $showsDetails) {
+            ResponseDetailsSheet(message: message)
+        }
     }
 
     private var actions: some View {
         HStack(spacing: 2) {
+            VersionPicker(messageID: message.id)
             if hasAnswer {
                 ActionButton(systemImage: copied ? "checkmark" : "doc.on.doc", label: "Copy") {
                     UIPasteboard.general.string = message.text
@@ -228,16 +276,50 @@ private struct AssistantMessageView: View {
             if showRegenerate {
                 ActionButton(systemImage: "arrow.clockwise", label: "Regenerate", action: onRegenerate)
             }
+            moreMenu
             if let badge = statsBadge {
-                Text(badge)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(Theme.iconForeground)
-                    .padding(.leading, 6)
+                Button {
+                    showsDetails = true
+                } label: {
+                    Text(badge)
+                        .font(.caption.monospaced())
+                        .padding(.leading, 6)
+                        .frame(minHeight: 34)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.iconForeground)
+                .accessibilityLabel("Response details")
+                .accessibilityValue(badge)
             }
             Spacer(minLength: 0)
         }
         .padding(.leading, -8)
         .padding(.top, -4)
+    }
+
+    private var moreMenu: some View {
+        Menu {
+            Button {
+                showsDetails = true
+            } label: {
+                Label("Details", systemImage: "info.circle")
+            }
+            if app.chat.canDeleteMessages {
+                Button(role: .destructive) {
+                    Task { await app.chat.deleteMessage(message) }
+                } label: {
+                    Label("Delete", systemImage: "trash")
+                }
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 14, weight: .medium))
+                .frame(width: 34, height: 34)
+                .contentShape(Rectangle())
+        }
+        .foregroundStyle(Theme.iconForeground)
+        .accessibilityLabel("More")
     }
 
     /// How a reply that ended early ended, in the web app's words.

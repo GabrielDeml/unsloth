@@ -76,6 +76,8 @@ final class ReplyFollower {
     var run: ChatRunSnapshot?
     /// The reply went out on a live stream instead of as a server run.
     var isLive = false
+    /// The stopped reply this one resumes, when it is a continuation.
+    var continuation: ContinuationSeed?
     var stopRequested = false
     var task: Task<Void, Never>?
     var connection: Task<Void, Error>?
@@ -200,22 +202,6 @@ extension ChatStore {
         }
         pendingOpenThreadID = nil
         if thread.id != currentThreadID { open(thread) }
-    }
-
-    /// Shows replies this device follows in a freshly loaded conversation:
-    /// their live copy replaces the stored one, and a reply whose question
-    /// has not reached the server yet is shown after the conversation it
-    /// answers.
-    func mergeReplies(into branch: [ChatMessage], threadID: String) -> [ChatMessage] {
-        var branch = branch
-        for reply in Array(replies.values) + Array(settlingReplies.values) where reply.threadID == threadID {
-            if let index = branch.firstIndex(where: { $0.id == reply.assistantID }) {
-                branch[index] = reply.message
-            } else if reply.startedHere, branch.isEmpty || reply.history.contains(where: { $0.id == branch.last?.id }) {
-                branch = reply.history + [reply.message]
-            }
-        }
-        return branch
     }
 
     // MARK: Stopping
@@ -381,7 +367,7 @@ extension ChatStore {
 
     /// The live stream: what the app did before chat runs. It cannot be
     /// picked up again, so it is saved from here when it ends.
-    private func streamLive(_ reply: ReplyFollower, request: ReplyRequest) async {
+    func streamLive(_ reply: ReplyFollower, request: ReplyRequest) async {
         reply.isLive = true
         let (outcome, finished) = await runStream(payload: request.payload, reply: reply)
         guard owns(reply) else { return }
@@ -588,7 +574,7 @@ extension ChatStore {
 
         let timings = accumulator.timings
         var stats = GenerationStats()
-        stats.tokensPerSecond = timings["predicted_per_second"].double
+        stats.tokensPerSecond = GenerationStats.shownRate(timings)
         stats.completionTokens = timings["predicted_n"].int ?? accumulator.usage["completion_tokens"].int
         stats.promptTokens = timings["prompt_n"].int ?? accumulator.usage["prompt_tokens"].int
         if let started = run?.startedAt, let ended = run?.completedAt {

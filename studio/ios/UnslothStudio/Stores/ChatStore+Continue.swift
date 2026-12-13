@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026-present the Unsloth AI Inc. team. All rights reserved. See /studio/LICENSE.AGPL-3.0
+
+import Foundation
+
+// Continue resumes a reply that stopped early, the way the web app does: the
+// conversation goes out again with the partial reply as the last assistant
+// turn and `continue_final_message`, so the model picks up mid-sentence. The
+// result is a new version of the reply (a sibling under the same question)
+// holding the partial plus the new text, so the original stays reachable.
+// Like the web app, it runs on the live stream, never as a server run.
+
+/// The partial reply a continuation starts from, and how its new text joins it.
+struct ContinuationSeed {
+    var text: String
+    /// Providers that ignore the prefill can restate its last words or start
+    /// over; local models resume at the exact token and are joined as is.
+    var repairs: Bool
+
+    /// A shared boundary shorter than this is likely coincidence.
+    private static let minOverlap = 12
+    private static let maxOverlap = 400
+    private static let restartProbe = 48
+
+    /// The finished reply's parts, with the continuation joined to the partial.
+    func merged(_ parts: [MessagePart]) -> [MessagePart] {
+        guard repairs, let index = parts.firstIndex(where: {
+            if case .text(let value) = $0 { return value.hasPrefix(text) } else { return false }
+        }), case .text(let value) = parts[index] else { return parts }
+        var parts = parts
+        parts[index] = .text(Self.join(text, String(value.dropFirst(text.count))))
+        return parts
+    }
+
+    /// The web app's join: a model that started over replaces the partial;
+    /// otherwise a repeated stretch at the seam is dropped once.
+    static func join(_ partial: String, _ continuation: String) -> String {
+        guard !partial.isEmpty, !continuation.isEmpty else { return partial + continuation }
+        let head = partial.drop(while: \.isWhitespace).prefix(restartProbe)
+        if head.count >= restartProbe, continuation.drop(while: \.isWhitespace).hasPrefix(head) {
+            return continuation
+        }
+        let limit = min(partial.count, continuation.count, maxOverlap)
+        if limit >= minOverlap {
+            for size in stride(from: limit, through: minOverlap, by: -1)
+            where continuation.hasPrefix(partial.suffix(size)) {
+                return partial + continuation.dropFirst(size)
+            }
+        }
+        return partial + continuation
+    }
+}
+
+extension ChatStore {
+    /// Why a reply ended that Continue can resume.
+    static let resumableReasons: Set<String> = ["length", "cancelled", "interrupted"]
+
+    /// Providers that refuse a conversation ending in an assistant turn get
+    /// an instruction instead.
+    private static let prefillRejectingProviders: Set<String> = ["anthropic", "gemini", "mistral", "github_copilot"]
+    private static let exactResumeProviders: Set<String> = ["vllm", "llama_cpp", "unsloth_studio"]
+    private static let continueInstruction =
+        "Continue your previous response from exactly where it stopped. "
+        + "Do not repeat any text you already wrote and do not restate the answer."
+
+    /// The answer text a reply can be resumed from: replies with tool calls,
+    /// images or files cannot be, since the resumed turn would lack them.
+    static func continuationText(of message: ChatMessage) -> String? {
+        guard message.role == .assistant, let reason = message.incompleteReason,
+              resumableReasons.contains(reason) else { return nil }
+        var text = ""
+        for part in message.parts {
+            switch part {
+            case .text(let value): text += value
+            case .reasoning: continue
+            default: return nil
+            }
+        }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
+    }
+
+    /// Resumes the last reply on screen as a new version of it.
+    func continueReply(_ partial: ChatMessage) {
+        guard canSend, hasModel, let thread = currentThread, !partial.isStreaming,
+              let text = Self.continuationText(of: partial),
+              messages.last?.id == partial.id, messages.count >= 2,
+              messages[messages.count - 2].role == .user else { return }
+        messages.removeLast()
+        let history = messages
+
+        var reply = ChatMessage(
+            threadID: thread.id, parentID: history.last?.id, role: .assistant, parts: [.text(text)],
+            createdAt: Self.stamp(after: partial)
+        )
+        reply.isStreaming = true
+        reply.modelStamp = currentModelStamp
+        messages.append(reply)
+        streamTick += 1
+        adoptShownMessages()
+
+        let runID = UUID().uuidString.lowercased()
+        let follower = ReplyFollower(
+            threadID: thread.id, runID: runID, message: reply, history: history, startedHere: true
+        )
+        // The new text streams onto the partial.
+        follower.accumulator.consume(.object([
+            "choices": .array([.object(["delta": .object(["content": .string(text)])])]),
+        ]))
+        let providerType = cloudModel?.providerType
+        follower.continuation = ContinuationSeed(
+            text: text, repairs: providerType.map { !Self.exactResumeProviders.contains($0) } ?? false
+        )
+        follower.isLive = true
+
+        var payload = completionPayload(history: history, cancelID: runID, threadID: thread.id)
+        var outbound = payload["messages"] as? [[String: Any]] ?? []
+        outbound.append(["role": "assistant", "content": text])
+        if let providerType, Self.prefillRejectingProviders.contains(providerType) {
+            outbound.append(["role": "user", "content": Self.continueInstruction])
+        }
+        payload["messages"] = outbound
+        payload["continue_final_message"] = true
+
+        let request = ReplyRequest(
+            thread: thread, unsavedUserMessage: nil, userMessageID: history.last?.id ?? "",
+            payload: payload, carriesImages: false, firstQuestion: nil
+        )
+        register(follower)
+        follower.task = Task { [weak self] in
+            await self?.streamLive(follower, request: request)
+        }
+    }
+}
