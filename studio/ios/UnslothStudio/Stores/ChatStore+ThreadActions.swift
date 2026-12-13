@@ -30,17 +30,29 @@ extension ChatStore {
             && !(isWritingOpenChat && thread.id == currentThreadID)
     }
 
+    /// The open chat, when `message` can end a fork of it: a finished
+    /// message of that chat that is saved on the server.
+    func forkableThread(at message: ChatMessage) -> ChatThread? {
+        guard let thread = currentThread, thread.pairID == nil, message.threadID == thread.id,
+              !message.isStreaming, !(message.role == .assistant && message.isEmpty),
+              !unsavedReplyIDs.contains(message.id) else { return nil }
+        return thread
+    }
+
     /// Copies the chat into a new one on the server, which names it
-    /// "Title (1)", and opens the copy. The open chat is copied up to the
-    /// branch on screen; another chat up to its latest message.
-    func fork(_ thread: ChatThread) async {
+    /// "Title (1)", and opens the copy. The copy ends at `message` when one
+    /// is given; else the open chat is copied up to the branch on screen,
+    /// and another chat up to its latest message.
+    func fork(_ thread: ChatThread, from message: ChatMessage? = nil) async {
         guard canFork(thread) else { return }
         let session = pins.session
         var body: [String: Any] = [
             "newThreadId": UUID().uuidString.lowercased(),
             "createdAt": Date().milliseconds,
         ]
-        if thread.id == currentThreadID,
+        if let message {
+            body["messageId"] = message.id
+        } else if thread.id == currentThreadID,
            let tip = messages.last(where: { !$0.isStreaming && !($0.role == .assistant && $0.isEmpty) }) {
             body["messageId"] = tip.id
         }

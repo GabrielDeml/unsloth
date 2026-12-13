@@ -51,6 +51,10 @@ struct ToolCallCard: View {
             if !images.isEmpty {
                 ToolImagesView(images: images, callID: call.id)
             }
+            let files = call.createdFiles
+            if !files.isEmpty {
+                SandboxFilesRow(files: files)
+            }
         }
     }
 

@@ -89,6 +89,7 @@ private struct UserMessageView: View {
                                 Label("Edit", systemImage: "pencil")
                             }
                         }
+                        ForkFromHereButton(message: message)
                         if app.chat.canDeleteMessages {
                             Button(role: .destructive) {
                                 let count = app.chat.idsRemovedByDeleting(message).count
@@ -372,6 +373,9 @@ private struct AssistantMessageView: View {
             if showRegenerate {
                 ActionButton(systemImage: "arrow.clockwise", label: "Regenerate", action: onRegenerate)
             }
+            if ReplySpeaker.shared.isReading(message) {
+                StopReadingButton()
+            }
             moreMenu
             if let badge = statsBadge {
                 Button {
@@ -396,6 +400,10 @@ private struct AssistantMessageView: View {
 
     private var moreMenu: some View {
         Menu {
+            if hasAnswer {
+                ReadAloudMenuItem(message: message)
+            }
+            ForkFromHereButton(message: message)
             Button {
                 showsDetails = true
             } label: {
