@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026-present the Unsloth AI Inc. team. All rights reserved. See /studio/LICENSE.AGPL-3.0
+
+import Foundation
+
+/// A GGUF model's context length and KV cache type for one load, sent next
+/// to `use_saved_settings` so every other saved launch setting still applies.
+struct LoadOptions: Equatable {
+    /// Tokens of context; 0 lets the server fit the largest that fits memory.
+    var contextLength = 0
+    /// llama.cpp's KV cache type for both K and V; `nil` is the server's choice.
+    var cacheType: String?
+
+    /// The cache types the web app offers on every GPU backend.
+    static let cacheTypes = ["f16", "bf16", "q8_0", "q4_0", "q4_1", "q5_0", "q5_1", "f32"]
+
+    /// The web app's slider ceiling when the model's own context is unknown.
+    static let fallbackCeiling = 32768
+
+    var requestFields: [String: Any] {
+        ["max_seq_length": contextLength, "cache_type_kv": cacheType ?? NSNull()]
+    }
+
+    init(contextLength: Int = 0, cacheType: String? = nil) {
+        self.contextLength = contextLength
+        self.cacheType = cacheType
+    }
+
+    /// What a load with the model's saved settings would use, read from its
+    /// saved launch settings the way the server resolves them: under manual
+    /// placement with automatic layers only an explicit context counts.
+    init(saved: JSONValue) {
+        let manualAutoLayers = saved["gpu_memory_mode"].string == "manual" && saved["gpu_layers"].isNull
+        let explicit = saved["custom_context_length"].int ?? 0
+        let stored = saved["max_seq_length"].int ?? 0
+        contextLength = max(0, manualAutoLayers ? explicit : (stored > 0 ? stored : explicit))
+        cacheType = saved["kv_cache_dtype"].string.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// Context lengths to choose from: powers of two from 2K up to the
+    /// model's own context, that context itself, and the current choice.
+    static func contextChoices(ceiling: Int, including current: Int) -> [Int] {
+        var choices = Set<Int>()
+        var size = 2048
+        while size < ceiling {
+            choices.insert(size)
+            size *= 2
+        }
+        choices.insert(max(ceiling, 2048))
+        if current > 0 { choices.insert(current) }
+        return choices.sorted()
+    }
+
+    /// "8K", "256K", "1M", or the plain number when it is not a round size.
+    static func label(forContext tokens: Int) -> String {
+        if tokens >= 1_048_576, tokens % 1_048_576 == 0 { return "\(tokens / 1_048_576)M" }
+        if tokens % 1024 == 0 { return "\(tokens / 1024)K" }
+        return tokens.formatted()
+    }
+}
+
+/// The server's memory estimate for loading a GGUF model with some options.
+struct LoadMemoryEstimate: Equatable {
+    var totalBytes: Int64
+    /// The context the estimate priced; with Auto, the model's own context.
+    var contextLength: Int
+    /// False when the server would fit the context to memory itself.
+    var contextIsPinned: Bool
+
+    init?(json: JSONValue) {
+        guard json["available"].bool == true, let total = json["total_bytes"].double, total > 0 else { return nil }
+        totalBytes = Int64(total)
+        contextLength = json["n_ctx"].int ?? 0
+        contextIsPinned = json["context_is_pinned"].bool ?? true
+    }
+}
+
+extension ChatStore {
+    /// The saved context length and KV cache type a load of this model would
+    /// use. Auto and the server's cache type when nothing is saved or the
+    /// settings cannot be read.
+    func savedLoadOptions(for model: LocalModel, variant: String?) async -> LoadOptions {
+        var query = [URLQueryItem(name: "model_id", value: model.loadID)]
+        if let variant { query.append(URLQueryItem(name: "gguf_variant", value: variant)) }
+        guard let json = try? await api.send(
+            "GET", "/api/settings/openai-auto-switch/overrides", query: query, timeout: 20
+        ) else { return LoadOptions() }
+        return LoadOptions(saved: json["resolved"])
+    }
+
+    /// What loading the model with these options would take, as the web app
+    /// shows it; `nil` when the server cannot size the model.
+    func memoryEstimate(for model: LocalModel, variant: String?, options: LoadOptions) async -> LoadMemoryEstimate? {
+        let body: [String: Any] = [
+            "model_path": model.loadID,
+            "gguf_variant": variant ?? NSNull(),
+            "n_ctx": options.contextLength > 0 ? options.contextLength : NSNull(),
+            "cache_type_kv": options.cacheType ?? NSNull(),
+        ]
+        guard let json = try? await api.send("POST", "/api/inference/estimate-memory", body: body, timeout: 30) else {
+            return nil
+        }
+        return LoadMemoryEstimate(json: json)
+    }
+}

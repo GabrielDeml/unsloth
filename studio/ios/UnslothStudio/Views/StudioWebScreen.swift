@@ -12,6 +12,8 @@ import WebKit
 struct StudioWebScreen: View {
     let server: URL
     let api: APIClient
+    /// A chat to open instead of the web app's home page.
+    var threadID: String?
 
     @Environment(\.dismiss) private var dismiss
     @State private var model = StudioWebModel()
@@ -24,7 +26,7 @@ struct StudioWebScreen: View {
         NavigationStack {
             Group {
                 if isPrepared {
-                    StudioWebView(server: server, api: api, model: model, session: session)
+                    StudioWebView(server: server, api: api, model: model, session: session, threadID: threadID)
                         .ignoresSafeArea(edges: .bottom)
                 } else {
                     ProgressView()
@@ -142,6 +144,13 @@ private struct StudioWebView: UIViewRepresentable {
     let api: APIClient
     let model: StudioWebModel
     let session: APIClient.WebSession?
+    let threadID: String?
+
+    /// The web app's address for one chat is `/chat?thread=<id>`.
+    private var startURL: URL {
+        guard let threadID else { return server }
+        return server.appending(path: "chat").appending(queryItems: [URLQueryItem(name: "thread", value: threadID)])
+    }
 
     func makeCoordinator() -> Coordinator { Coordinator(server: server, api: api, model: model) }
 
@@ -178,7 +187,7 @@ private struct StudioWebView: UIViewRepresentable {
             store.setCookie(cookie) { group.leave() }
         }
         group.notify(queue: .main) {
-            webView.load(URLRequest(url: server))
+            webView.load(URLRequest(url: startURL))
         }
         return webView
     }

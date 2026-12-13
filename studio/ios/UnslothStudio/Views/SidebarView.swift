@@ -20,24 +20,35 @@ struct SidebarView: View {
     @State private var renaming: SidebarRow?
     @State private var renameText = ""
     @State private var deleting: SidebarRow?
+    /// Custom sections folded away on this device.
+    @State private var collapsedSections = Set<String>()
 
     private var chat: ChatStore { app.chat }
 
     private var isSearching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
 
-    /// Pinned chats first, in the server's order, then the rest by recency.
-    /// Chats snoozed in the web app stay hidden until they wake.
-    private var sections: [(title: String, rows: [SidebarRow])] {
+    /// Pinned chats first, in the server's order, then the web app's custom
+    /// sections, then the rest by recency. Chats snoozed in the web app stay
+    /// hidden until they wake; a pinned chat stays in Pinned, as in the web app.
+    private var groups: [ChatGroup] {
         let now = Date()
         let visible = SidebarRow.rows(from: chat.threads).filter { !$0.isAsleep(at: now) }
         let byID = Dictionary(visible.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let pinned = chat.pinnedIDs.compactMap { byID[$0] }
         let pinnedIDs = Set(pinned.map(\.id))
+        let layout = chat.sidebarSections
+        let custom = layout.sections
+        let customIDs = Set(custom.map(\.id))
 
         let calendar = Calendar.current
+        var filed: [String: [SidebarRow]] = [:]
         var buckets: [String: [SidebarRow]] = [:]
         let order = ["Today", "Yesterday", "Previous 7 days", "Previous 30 days", "Older"]
         for row in visible where !pinnedIDs.contains(row.id) {
+            if let sectionID = layout.sectionID(forRow: row.id), customIDs.contains(sectionID) {
+                filed[sectionID, default: []].append(row)
+                continue
+            }
             let updatedAt = row.thread.updatedAt
             let key: String
             if calendar.isDateInToday(updatedAt) {
@@ -50,8 +61,16 @@ struct SidebarView: View {
             }
             buckets[key, default: []].append(row)
         }
-        let dated = order.compactMap { key in buckets[key].map { (key, $0) } }
-        return (pinned.isEmpty ? [] : [("Pinned", pinned)]) + dated
+        let sectioned = custom.compactMap { section in
+            filed[section.id].map {
+                ChatGroup(
+                    id: "section:" + section.id, title: section.name,
+                    rows: layout.ordered($0, in: section, id: \.id), sectionID: section.id
+                )
+            }
+        }
+        let dated = order.compactMap { key in buckets[key].map { ChatGroup(id: "date:" + key, title: key, rows: $0) } }
+        return (pinned.isEmpty ? [] : [ChatGroup(id: "pinned", title: "Pinned", rows: pinned)]) + sectioned + dated
     }
 
     /// Search results: matches in titles and questions, then in replies.
@@ -254,20 +273,54 @@ struct SidebarView: View {
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
         }
-        ForEach(sections, id: \.title) { section in
+        ForEach(groups) { group in
+            let collapsed = group.sectionID.map(collapsedSections.contains) ?? false
             Section {
-                ForEach(section.rows) { row in
-                    self.row(for: row)
+                if !collapsed {
+                    ForEach(group.rows) { row in
+                        self.row(for: row)
+                    }
                 }
             } header: {
-                Text(section.title)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(Theme.mutedForeground)
-                    .textCase(nil)
-                    .padding(.leading, 4)
+                if let sectionID = group.sectionID {
+                    sectionHeader(group.title, id: sectionID, collapsed: collapsed)
+                } else {
+                    groupTitle(group.title)
+                }
             }
             .listSectionSeparator(.hidden)
         }
+    }
+
+    private func groupTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(Theme.mutedForeground)
+            .textCase(nil)
+            .padding(.leading, 4)
+    }
+
+    /// A custom section's title folds its chats away and back.
+    private func sectionHeader(_ title: String, id: String, collapsed: Bool) -> some View {
+        Button {
+            withAnimation(.snappy(duration: 0.2)) {
+                if collapsed { collapsedSections.remove(id) } else { collapsedSections.insert(id) }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                groupTitle(title)
+                Image(systemName: "chevron.down")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(Theme.mutedForeground)
+                    .rotationEffect(.degrees(collapsed ? -90 : 0))
+                    .accessibilityHidden(true)
+                Spacer()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
+        .accessibilityAddTraits(.isHeader)
     }
 
     private func row(for row: SidebarRow, snippet: String? = nil) -> some View {
@@ -281,6 +334,12 @@ struct SidebarView: View {
             onSelect()
         } label: {
             HStack(spacing: 8) {
+                if row.panes.contains(where: { chat.isCharacterChat($0) }) {
+                    Image(systemName: "theatermasks")
+                        .font(.caption)
+                        .foregroundStyle(Theme.mutedForeground)
+                        .accessibilityLabel("Character chat")
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(thread.title)
                         .font(.subheadline)
@@ -345,6 +404,7 @@ struct SidebarView: View {
                 Label(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin")
             }
             .disabled(!chat.canPin(thread))
+            sectionMenu(for: thread)
             Button {
                 beginRename(row)
             } label: {
@@ -382,6 +442,38 @@ struct SidebarView: View {
                 deleting = row
             } label: {
                 Label("Delete", systemImage: "trash")
+            }
+        }
+    }
+
+    /// Files the row in one of the web app's sections, or takes it out.
+    @ViewBuilder
+    private func sectionMenu(for thread: ChatThread) -> some View {
+        let sections = chat.sidebarSections.sections
+        if !sections.isEmpty {
+            let current = chat.sidebarSections.sectionID(forRow: thread.rowID)
+            Menu {
+                ForEach(sections) { section in
+                    Button {
+                        chat.move(thread, toSection: section.id)
+                    } label: {
+                        if section.id == current {
+                            Label(section.name, systemImage: "checkmark")
+                        } else {
+                            Text(section.name)
+                        }
+                    }
+                }
+                if current != nil {
+                    Divider()
+                    Button {
+                        chat.move(thread, toSection: nil)
+                    } label: {
+                        Label("Remove from section", systemImage: "folder.badge.minus")
+                    }
+                }
+            } label: {
+                Label("Move to section", systemImage: "folder")
             }
         }
     }
@@ -463,6 +555,15 @@ struct SidebarView: View {
     private var deletePresented: Binding<Bool> {
         Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })
     }
+}
+
+/// A titled group of the chat list: Pinned, a custom section, or a date.
+private struct ChatGroup: Identifiable {
+    let id: String
+    let title: String
+    let rows: [SidebarRow]
+    /// Set for a custom section, which folds away.
+    var sectionID: String?
 }
 
 /// One entry of the chat list: a chat, or both panes of a compare chat made

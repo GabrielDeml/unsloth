@@ -16,7 +16,7 @@ struct ChatModelHint: Equatable {
 /// writing replies on it; confirming stops them and tries again.
 struct ModelSwapConfirmation: Identifiable, Equatable {
     enum Action: Equatable {
-        case load(LocalModel, variant: String?)
+        case load(LocalModel, variant: String?, options: LoadOptions? = nil)
         case unload
     }
 
@@ -184,8 +184,8 @@ extension ChatStore {
     func confirmModelSwap(_ confirmation: ModelSwapConfirmation) async -> String? {
         swapConfirmation = nil
         switch confirmation.action {
-        case .load(let model, let variant):
-            return await load(model, variant: variant, stoppingReplies: true)
+        case .load(let model, let variant, let options):
+            return await load(model, variant: variant, options: options, stoppingReplies: true)
         case .unload:
             return await unloadActiveModel(stoppingReplies: true)
         }

@@ -367,7 +367,7 @@ struct ModelSwapConfirmationModifier: ViewModifier {
                 Task {
                     if let failure = await chat.confirmModelSwap(confirmation) {
                         onFailure(failure)
-                    } else if case .load(let model, _) = confirmation.action, chat.status?.isServing(model) == true {
+                    } else if case .load(let model, _, _) = confirmation.action, chat.status?.isServing(model) == true {
                         onLoaded()
                     }
                 }

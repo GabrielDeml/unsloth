@@ -21,6 +21,8 @@ struct ChatScreen: View {
     @State private var showModels = false
     @State private var showSettings = false
     @State private var showStudio = false
+    /// The chat Full Studio opens on, when it is opened for one.
+    @State private var studioThreadID: String?
     /// A view inside the screen (composer, sidebar, a message) is showing a
     /// sheet, dialog or picker.
     @State private var childPresenting = false
@@ -70,6 +72,7 @@ struct ChatScreen: View {
                     },
                     onOpenStudio: {
                         closeDrawer()
+                        studioThreadID = nil
                         showStudio = true
                     }
                 )
@@ -107,7 +110,7 @@ struct ChatScreen: View {
             Task { await chat.refreshOnForeground() }
         }) {
             if let server = app.serverURL {
-                StudioWebScreen(server: server, api: app.api)
+                StudioWebScreen(server: server, api: app.api, threadID: studioThreadID)
             }
         }
         .onChange(of: chat.currentThreadID) { _, threadID in
@@ -195,7 +198,7 @@ struct ChatScreen: View {
             .animation(.snappy(duration: 0.25), value: chat.banner)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            ComposerView(text: $draft, editing: $editing, focused: $composerFocused)
+            composerOrNotice
                 .padding(.horizontal, 10)
                 .padding(.top, 6)
                 .padding(.bottom, 8)
@@ -212,6 +215,20 @@ struct ChatScreen: View {
                 )
         }
         .background(Theme.background)
+    }
+
+    /// A character chat continues in the web app, which writes its replies
+    /// in character, so it has no composer here.
+    @ViewBuilder
+    private var composerOrNotice: some View {
+        if chat.openChatIsCharacterChat {
+            CharacterChatNotice {
+                studioThreadID = chat.currentThreadID
+                showStudio = true
+            }
+        } else {
+            ComposerView(text: $draft, editing: $editing, focused: $composerFocused)
+        }
     }
 
     private var topBar: some View {

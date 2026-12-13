@@ -16,6 +16,7 @@ struct ModelPickerSheet: View {
     @State private var isRefreshing = false
     @State private var variantChoice: VariantChoice?
     @State private var resolvingVariants: String?
+    @State private var optionsModel: LocalModel?
     /// Shown inside the sheet: the chat screen's banner is hidden behind it.
     @State private var failure: String?
 
@@ -82,7 +83,10 @@ struct ModelPickerSheet: View {
                             .foregroundStyle(Theme.mutedForeground)
                     }
                     ForEach(filtered) { model in
-                        modelRow(model)
+                        HStack(spacing: 8) {
+                            modelRow(model)
+                            if model.format == "gguf" { loadOptionsButton(model) }
+                        }
                     }
                 } header: {
                     Text("On this server")
@@ -133,6 +137,11 @@ struct ModelPickerSheet: View {
             .refreshable { await refresh() }
             .task { await refresh() }
             .modelSwapConfirmation(onLoaded: { dismiss() }) { failure = $0 }
+            .sheet(item: $optionsModel) { model in
+                LoadOptionsSheet(model: model) { variant, options in
+                    start(model, variant: variant, options: options)
+                }
+            }
             .confirmationDialog(
                 "Choose a quantization",
                 isPresented: variantPresented,
@@ -263,6 +272,25 @@ struct ModelPickerSheet: View {
         .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 
+    /// Opens the context length and KV cache choice for one load of a GGUF
+    /// model, the loaded one included.
+    private func loadOptionsButton(_ model: LocalModel) -> some View {
+        Button {
+            failure = nil
+            optionsModel = model
+        } label: {
+            Image(systemName: "slider.horizontal.3")
+                .font(.body)
+                .foregroundStyle(Theme.iconForeground)
+                .frame(minWidth: 36, minHeight: 36)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .disabled(chat.loadProgress != nil || resolvingVariants != nil)
+        .accessibilityLabel("Load with options")
+        .accessibilityHint(model.displayName)
+    }
+
     private func cloudRow(_ model: String, in connection: ProviderConnection) -> some View {
         let isActive = chat.isSelected(model, in: connection)
         return Button {
@@ -327,11 +355,11 @@ struct ModelPickerSheet: View {
         }
     }
 
-    private func start(_ model: LocalModel, variant: String?) {
+    private func start(_ model: LocalModel, variant: String?, options: LoadOptions? = nil) {
         Haptics.tap()
         failure = nil
         Task {
-            failure = await chat.load(model, variant: variant)
+            failure = await chat.load(model, variant: variant, options: options)
             if failure == nil, chat.status?.isServing(model) == true { dismiss() }
         }
     }

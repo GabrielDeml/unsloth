@@ -116,6 +116,9 @@ final class ChatStore {
     // Thread list: pins kept on the server, the account's auto-title choice,
     // composer drafts kept on this device, and the message search index.
     var pins = PinState()
+    /// The web app's custom sections, and the chats made with characters.
+    var sidebarSections = SidebarSections()
+    var characterChatIDs = Set<String>()
     var autoTitle = false
     let drafts = ChatDrafts()
     let search: ChatSearch
@@ -224,6 +227,8 @@ final class ChatStore {
         deletedThreadIDs = []
         unsyncedThreadIDs = []
         resetPins()
+        sidebarSections = SidebarSections()
+        characterChatIDs = []
         autoTitle = false
         accountChatDefaults = AccountChatDefaults()
         settingsWrites.reset()
@@ -259,8 +264,10 @@ final class ChatStore {
     func refreshThreads() async {
         isLoadingThreads = threads.isEmpty
         defer { isLoadingThreads = false }
-        // Pins are not part of the thread list, so they are read alongside it.
+        // Pins, sections and character chats are not part of the thread
+        // list, so they are read alongside it.
         async let pins: Void = loadPins()
+        async let layout: Void = loadListLayout()
         do {
             let json = try await api.send(
                 "GET", "/api/chat/threads",
@@ -283,6 +290,7 @@ final class ChatStore {
             report(error)
         }
         await pins
+        await layout
         await refreshReplyingThreads()
     }
 
@@ -508,9 +516,12 @@ final class ChatStore {
     /// Returns an error message when the model did not load. The server
     /// refuses while other chats are writing replies on the current model;
     /// that is offered as a confirmation, and `stoppingReplies` retries
-    /// with those replies stopped.
+    /// with those replies stopped. `options` replaces the saved context
+    /// length and KV cache type for this load.
     @discardableResult
-    func load(_ model: LocalModel, variant: String? = nil, stoppingReplies: Bool = false) async -> String? {
+    func load(
+        _ model: LocalModel, variant: String? = nil, options: LoadOptions? = nil, stoppingReplies: Bool = false
+    ) async -> String? {
         guard loadProgress == nil else { return nil }
         let threadID = currentThreadID
         let session = self.session
@@ -531,6 +542,7 @@ final class ChatStore {
         // so on) apply, as when it is loaded from the web app.
         var body: [String: Any] = ["model_path": model.loadID, "use_saved_settings": true]
         if let variant { body["gguf_variant"] = variant }
+        if let options { body.merge(options.requestFields) { _, chosen in chosen } }
         if stoppingReplies { body["force_cancel_active"] = true }
         do {
             // Loads can take minutes for large models on a cold disk.
@@ -550,7 +562,9 @@ final class ChatStore {
             guard session == self.session else { return nil }
             Haptics.warning()
             if !stoppingReplies, let running = Self.repliesBlockingSwap(error) {
-                swapConfirmation = ModelSwapConfirmation(action: .load(model, variant: variant), running: running)
+                swapConfirmation = ModelSwapConfirmation(
+                    action: .load(model, variant: variant, options: options), running: running
+                )
             } else {
                 failure = report(error)
             }
@@ -697,6 +711,7 @@ final class ChatStore {
 
     var canSend: Bool {
         !isGenerating && loadProgress == nil && !isLoadingMessages && !messagesLoadFailed
+            && !openChatIsCharacterChat
     }
 
     /// Returns whether the message was accepted, so the composer keeps the
