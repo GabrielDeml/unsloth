@@ -31,6 +31,15 @@ final class ChatSettingsWrites {
     var promptClocks: [String: Date] = [:]
     /// What the server puts ahead of every chat's system prompt.
     var instructions = ChatInstructions()
+    /// Reads of that, by what they read, so sends close together share one.
+    var contextReads: [String: ContextRead] = [:]
+
+    struct ContextRead {
+        let id: UUID
+        let task: Task<Void, Never>
+        /// When the read ended; `nil` while it is out.
+        var finished: Date?
+    }
 
     func reset() {
         timers.values.forEach { $0.cancel() }
@@ -40,6 +49,7 @@ final class ChatSettingsWrites {
         unsaved = [:]
         promptClocks = [:]
         instructions = ChatInstructions()
+        contextReads = [:]
     }
 }
 
@@ -275,10 +285,11 @@ extension ChatStore {
     }
 
     /// Reads a chat's own settings, which only the single-chat read carries,
-    /// and, beside them, what its project adds.
+    /// and, beside them, what its project adds. A reply sent before the
+    /// project read lands waits for it (see `refreshReplyContext`).
     func loadSettings(ofThread threadID: String) async throws {
         guard !unsyncedThreadIDs.contains(threadID) else { return }
-        if let project = projectID(ofThread: threadID) { Task { await refreshProject(project) } }
+        if let project = projectID(ofThread: threadID) { projectRead(project) }
         let session = self.session
         let json = try await api.send("GET", "/api/chat/threads/\(Self.pathComponent(threadID))", timeout: 20)
         guard session == self.session else { return }
@@ -288,6 +299,8 @@ extension ChatStore {
         thread.settings = stored.settings
         thread = withUnsavedSettings(thread)
         if threads[index].settings != thread.settings { threads[index].settings = thread.settings }
+        // A knowledge base made since the list was read shows once it is read again.
+        if let base = unlistedKnowledgeBase(ofThread: threadID) { knowledgeBaseRead(base) }
         // Changes a failed write left behind go out again now the server answers.
         if settingsWrites.pending[threadID] != nil, settingsWrites.timers[threadID] == nil {
             Task { await sendSettings(ofThread: threadID) }

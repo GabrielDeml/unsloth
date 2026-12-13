@@ -105,7 +105,12 @@ struct LoadOptionsSheet: View {
         if options.contextLength == 0 {
             Text("Auto picks the largest context that fits in memory.")
         } else if let estimate {
-            Text("Needs about \(ByteCountFormatter.string(fromByteCount: estimate.totalBytes, countStyle: .memory)) of memory with this context.")
+            let size = ByteCountFormatter.string(fromByteCount: estimate.totalBytes, countStyle: .memory)
+            if estimate.kvEstimable {
+                Text("Needs about \(size) of memory with this context.")
+            } else {
+                Text("Needs at least \(size) of memory with this context. The KV cache size is unknown, so it will use more.")
+            }
         } else if isEstimating {
             Text("Estimating memory…")
         }

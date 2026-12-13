@@ -50,6 +50,7 @@ struct ReplyRequest {
     var thread: ChatThread
     var unsavedUserMessage: ChatMessage?
     var userMessageID: String
+    /// For a new turn, built by `produceReply` just before it goes out.
     var payload: [String: Any]
     var carriesImages: Bool
     var firstQuestion: String?
@@ -254,8 +255,13 @@ extension ChatStore {
     }
 
     /// Writes the turn to history, then has the server start the reply.
+    /// Meanwhile what the server adds to the request (AGENTS.md, the
+    /// project's instructions, retrieval) is read again, and the request is
+    /// built from it.
     func produceReply(_ reply: ReplyFollower, request: ReplyRequest) async {
+        var request = request
         let thread = request.thread
+        let context = Task { await refreshReplyContext(threadID: thread.id) }
         // History writes are ordered: thread, then the user turn, then the reply.
         // The thread is created again on a later turn if an earlier
         // attempt did not reach the server; the server treats it as an update.
@@ -268,8 +274,10 @@ extension ChatStore {
         if let user = request.unsavedUserMessage {
             await saveMessage(user)
         }
+        await context.value
         guard owns(reply) else { return }
         guard !reply.stopRequested else { return finishUnsent(reply, error: nil) }
+        request.payload = completionPayload(history: reply.history, cancelID: reply.runID, threadID: thread.id)
 
         if !request.carriesImages {
             switch await admit(reply, request: request) {

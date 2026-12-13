@@ -48,6 +48,8 @@ final class ChatTools {
     var skills: [UsableSkill] = []
     /// The account's knowledge bases; `nil` until read.
     var knowledgeBases: [KnowledgeBase]?
+    /// Knowledge bases chats chose that a later read found deleted.
+    var deletedKnowledgeBases = Set<String>()
     /// False when the server cannot run retrieval (no embedding model, say).
     var retrievalAvailable = true
     /// Retrieval for chats started here; each stores it once created.
@@ -181,6 +183,7 @@ extension ChatStore {
         tools.enabledMCPServers = 0
         tools.skills = []
         tools.knowledgeBases = nil
+        tools.deletedKnowledgeBases = []
         tools.retrievalAvailable = true
         tools.newChatRetrieval = .off
         tools.alwaysAllowed = [:]

@@ -6,7 +6,7 @@ import Foundation
 /// What the server adds to chats beyond their own settings: the account's
 /// global system prompt, Studio's AGENTS.md, a project's instructions and
 /// documents, and the skills and knowledge bases the Tools menu offers.
-/// Read with the account's chat settings and kept until the next read; a
+/// Read with the account's chat settings, and again as a reply starts; a
 /// failed read keeps what was read before.
 extension ChatStore {
     // MARK: Reading
@@ -38,7 +38,7 @@ extension ChatStore {
     }
 
     /// Reads what a project chat gets from its project.
-    func refreshProject(_ projectID: String) async {
+    private func refreshProject(_ projectID: String) async {
         let session = self.session
         let path = Self.pathComponent(projectID)
         async let agents: Void = refreshAgentsMd(project: projectID)
@@ -63,7 +63,9 @@ extension ChatStore {
         if usable != tools.skills { tools.skills = usable }
     }
 
-    private func refreshKnowledgeBases() async {
+    /// `checking` is a knowledge base a chat chose, which this read finds
+    /// deleted when the list does not have it.
+    private func refreshKnowledgeBases(checking chosen: String? = nil) async {
         let session = self.session
         guard let json = try? await api.send("GET", "/api/rag/knowledge-bases", timeout: 20),
               session == self.session else { return }
@@ -71,6 +73,66 @@ extension ChatStore {
         let bases = json["knowledgeBases"].array.compactMap(KnowledgeBase.init(json:))
         if available != tools.retrievalAvailable { tools.retrievalAvailable = available }
         if bases != tools.knowledgeBases { tools.knowledgeBases = bases }
+        // A server that cannot run retrieval lists none, which says nothing about this one.
+        if available, let chosen, !bases.contains(where: { $0.id == chosen }) {
+            tools.deletedKnowledgeBases.insert(chosen)
+        }
+    }
+
+    // MARK: Reading for a reply
+
+    /// How long a finished read serves the replies after it, as the web app
+    /// keeps AGENTS.md for each send.
+    private static let contextFreshness: TimeInterval = 2
+    /// The longest a reply waits for those reads.
+    private static let contextWait: Duration = .seconds(3)
+
+    /// Reads again, as the web app does for each send, what a reply in
+    /// `threadID` takes from the server: AGENTS.md, a project chat's project
+    /// instructions and documents, and the knowledge base list when the
+    /// chat's choice is not in it. Waits a few seconds at most: a read that
+    /// fails or is slow leaves the reply with what was read before, and one
+    /// still out then is kept for the replies after it.
+    func refreshReplyContext(threadID: String) async {
+        var reads: [Task<Void, Never>] = []
+        if let project = projectID(ofThread: threadID) {
+            // The project's AGENTS.md read includes Studio's own.
+            reads.append(projectRead(project))
+        } else {
+            reads.append(contextRead("agents-md") { await $0.refreshAgentsMd(project: nil) })
+        }
+        if let base = unlistedKnowledgeBase(ofThread: threadID) { reads.append(knowledgeBaseRead(base)) }
+        await ContextWait.wait(for: reads, upTo: Self.contextWait)
+    }
+
+    /// Reads what a project chat gets from its project, unless a read is
+    /// out or has just ended.
+    @discardableResult
+    func projectRead(_ projectID: String) -> Task<Void, Never> {
+        contextRead("project:\(projectID)") { await $0.refreshProject(projectID) }
+    }
+
+    /// Reads the knowledge base list for a chat whose choice is not in it.
+    @discardableResult
+    func knowledgeBaseRead(_ chosen: String) -> Task<Void, Never> {
+        contextRead("knowledge-bases:\(chosen)") { await $0.refreshKnowledgeBases(checking: chosen) }
+    }
+
+    /// The read under `key` that is out or ended moments ago, else a new one.
+    private func contextRead(_ key: String, _ read: @escaping @MainActor (ChatStore) async -> Void) -> Task<Void, Never> {
+        if let last = settingsWrites.contextReads[key],
+           last.finished.map({ Date().timeIntervalSince($0) < Self.contextFreshness }) ?? true {
+            return last.task
+        }
+        let id = UUID()
+        let task = Task { [weak self] in
+            guard let self else { return }
+            await read(self)
+            // A sign-out meanwhile dropped the record, which stays dropped.
+            if settingsWrites.contextReads[key]?.id == id { settingsWrites.contextReads[key]?.finished = Date() }
+        }
+        settingsWrites.contextReads[key] = ChatSettingsWrites.ContextRead(id: id, task: task)
+        return task
     }
 
     // MARK: Composing
@@ -99,5 +161,36 @@ extension ChatStore {
             globalPrompt: global,
             systemPrompt: chatPrompt
         )
+    }
+}
+
+/// Waits for reads, or for a time limit, whichever comes first, without
+/// cancelling the reads.
+private final class ContextWait: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Void, Never>?
+
+    static func wait(for reads: [Task<Void, Never>], upTo limit: Duration) async {
+        guard !reads.isEmpty else { return }
+        let gate = ContextWait()
+        await withCheckedContinuation { continuation in
+            gate.lock.withLock { gate.continuation = continuation }
+            Task {
+                for read in reads { await read.value }
+                gate.open()
+            }
+            Task {
+                try? await Task.sleep(for: limit)
+                gate.open()
+            }
+        }
+    }
+
+    private func open() {
+        let waiting = lock.withLock {
+            defer { continuation = nil }
+            return continuation
+        }
+        waiting?.resume()
     }
 }

@@ -17,6 +17,10 @@ struct LoadOptions: Equatable {
     /// The web app's slider ceiling when the model's own context is unknown.
     static let fallbackCeiling = 32768
 
+    /// The largest context a load request may ask for (the server's
+    /// MAX_REQUESTABLE_CONTEXT); some models declare far larger windows.
+    static let maxContext = 1_048_576
+
     var requestFields: [String: Any] {
         ["max_seq_length": contextLength, "cache_type_kv": cacheType ?? NSNull()]
     }
@@ -33,13 +37,15 @@ struct LoadOptions: Equatable {
         let manualAutoLayers = saved["gpu_memory_mode"].string == "manual" && saved["gpu_layers"].isNull
         let explicit = saved["custom_context_length"].int ?? 0
         let stored = saved["max_seq_length"].int ?? 0
-        contextLength = max(0, manualAutoLayers ? explicit : (stored > 0 ? stored : explicit))
+        contextLength = min(max(0, manualAutoLayers ? explicit : (stored > 0 ? stored : explicit)), Self.maxContext)
         cacheType = saved["kv_cache_dtype"].string.flatMap { $0.isEmpty ? nil : $0 }
     }
 
     /// Context lengths to choose from: powers of two from 2K up to the
-    /// model's own context, that context itself, and the current choice.
+    /// model's own context, that context itself, and the current choice,
+    /// none above what the server accepts.
     static func contextChoices(ceiling: Int, including current: Int) -> [Int] {
+        let ceiling = min(ceiling, maxContext)
         var choices = Set<Int>()
         var size = 2048
         while size < ceiling {
@@ -47,7 +53,7 @@ struct LoadOptions: Equatable {
             size *= 2
         }
         choices.insert(max(ceiling, 2048))
-        if current > 0 { choices.insert(current) }
+        if current > 0 { choices.insert(min(current, maxContext)) }
         return choices.sorted()
     }
 
@@ -66,12 +72,17 @@ struct LoadMemoryEstimate: Equatable {
     var contextLength: Int
     /// False when the server would fit the context to memory itself.
     var contextIsPinned: Bool
+    /// False when the model file does not say enough to size the KV cache:
+    /// the total then leaves the cache out and is only a lower bound.
+    var kvEstimable: Bool
 
     init?(json: JSONValue) {
         guard json["available"].bool == true, let total = json["total_bytes"].double, total > 0 else { return nil }
         totalBytes = Int64(total)
         contextLength = json["n_ctx"].int ?? 0
         contextIsPinned = json["context_is_pinned"].bool ?? true
+        // Absent counts as unknown, as in the web app.
+        kvEstimable = json["kv_estimable"].bool ?? false
     }
 }
 

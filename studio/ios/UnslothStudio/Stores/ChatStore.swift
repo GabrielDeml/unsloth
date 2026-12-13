@@ -119,6 +119,8 @@ final class ChatStore {
     /// The web app's custom sections, and the chats made with characters.
     var sidebarSections = SidebarSections()
     var characterChatIDs = Set<String>()
+    /// Character chats whose characters were all deleted, which go on as ordinary chats.
+    var castlessChatIDs = Set<String>()
     var autoTitle = false
     let drafts = ChatDrafts()
     let search: ChatSearch
@@ -229,6 +231,7 @@ final class ChatStore {
         resetPins()
         sidebarSections = SidebarSections()
         characterChatIDs = []
+        castlessChatIDs = []
         autoTitle = false
         accountChatDefaults = AccountChatDefaults()
         settingsWrites.reset()
@@ -902,7 +905,8 @@ final class ChatStore {
             thread: thread,
             unsavedUserMessage: unsavedUserMessage,
             userMessageID: history.last?.id ?? "",
-            payload: completionPayload(history: history, cancelID: runID, threadID: thread.id),
+            // Built once what the server adds to the reply is read again (see produceReply).
+            payload: [:],
             // Photos in this turn go out on the live stream, as in the web app.
             carriesImages: !(history.last?.imageSources.isEmpty ?? true),
             firstQuestion: history.first { $0.role == .user }?.text

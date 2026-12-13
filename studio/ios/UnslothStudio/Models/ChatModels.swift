@@ -178,6 +178,9 @@ struct ChatMessage: Identifiable, Equatable {
     /// (`metadata.compactionMarkers`), kept as the web app stores them.
     var contextTruncation: JSONValue?
     var compactionMarkers: JSONValue?
+    /// What the message is in a chat made with the web app's characters
+    /// ("opening", "turn" or "reply"); `nil` in ordinary chats.
+    var roleplayKind: String?
 
     // Transient, never persisted.
     var isStreaming = false
@@ -224,6 +227,12 @@ struct ChatMessage: Identifiable, Equatable {
             return nil
         }
         return attachments.compactMap { $0.isImage ? $0.dataURL : nil } + inline
+    }
+
+    /// A turn the web app writes to start a character chat or to ask a
+    /// character to speak. It reaches the model but is never shown.
+    var isHiddenRoleplayTurn: Bool {
+        role == .user && (roleplayKind == "opening" || roleplayKind == "turn")
     }
 
     var isEmpty: Bool {
@@ -307,6 +316,7 @@ struct ChatMessage: Identifiable, Equatable {
         contextUsage = ContextUsage(json: metadata["contextUsage"])
         if metadata["contextTruncation"].object != nil { contextTruncation = metadata["contextTruncation"] }
         if !metadata["compactionMarkers"].array.isEmpty { compactionMarkers = metadata["compactionMarkers"] }
+        roleplayKind = Self.roleplayKind(in: metadata)
         let timings = metadata["serverTimings"]
         if !timings.isNull {
             serverTimings = timings
@@ -334,6 +344,18 @@ struct ChatMessage: Identifiable, Equatable {
         let terminal = ["cancelled", "completed", "failed"].contains(metadata["generationStatus"].string ?? "")
         if metadata["generationLocallyInterrupted"].bool == true, !terminal { return nil }
         return metadata["generationSettled"].bool == true && terminal ? nil : runID
+    }
+
+    /// The roleplay record's kind, read as the web app reads it: under
+    /// `custom` when the message has one, else at the top of the metadata.
+    /// A turn or a reply names who speaks; one that does not is ignored.
+    private static func roleplayKind(in metadata: JSONValue) -> String? {
+        let record = (metadata["custom"].isNull ? metadata : metadata["custom"])["roleplay"]
+        switch record["kind"].string {
+        case "opening": return "opening"
+        case let kind? where ["turn", "reply"].contains(kind): return record["speakerId"].string == nil ? nil : kind
+        default: return nil
+        }
     }
 
     /// The web app stores thinking time in seconds, one entry per reasoning

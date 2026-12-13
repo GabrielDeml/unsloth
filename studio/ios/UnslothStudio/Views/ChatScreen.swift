@@ -222,7 +222,7 @@ struct ChatScreen: View {
     @ViewBuilder
     private var composerOrNotice: some View {
         if chat.openChatIsCharacterChat {
-            CharacterChatNotice {
+            CharacterChatNotice(onStop: chat.isGenerating ? { chat.stop() } : nil) {
                 studioThreadID = chat.currentThreadID
                 showStudio = true
             }
@@ -392,7 +392,8 @@ private struct TranscriptView: View {
                             earlierMessagesButton(proxy)
                         }
                         let compactionNotices = chat.compactionNotices
-                        ForEach(chat.messages.suffix(shownCount)) { message in
+                        // The web app's hidden character-chat turns are not drawn.
+                        ForEach(chat.messages.suffix(shownCount).filter { !$0.isHiddenRoleplayTurn }) { message in
                             if let truncation = compactionNotices[message.id] {
                                 CompactionDivider(truncation: truncation)
                             }

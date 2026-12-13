@@ -11,22 +11,35 @@ extension ChatStore {
     var canChooseRetrieval: Bool { canSearchWeb && tools.retrievalAvailable }
 
     /// A chat's choice; a chat not started yet uses the one made for it here.
-    /// A knowledge base deleted since it was chosen falls back to the chat's
-    /// documents, as in the web app.
+    /// A knowledge base a read found deleted since it was chosen falls back
+    /// to the chat's documents, as in the web app. One missing from a list
+    /// read earlier may have been made since, so it stays chosen.
     func retrieval(forThread threadID: String?) -> RetrievalChoice {
-        var choice = tools.newChatRetrieval
-        if let threadID {
-            let stored = threads.first { $0.id == threadID }?.settings?.values
-            choice = RetrievalChoice(
-                enabled: stored?["ragEnabled"]?.bool,
-                source: stored?["ragSource"],
-                fallback: accountChatDefaults.retrieval["ragSource"]
-            )
-        }
-        if case .knowledgeBase(let id) = choice, let bases = tools.knowledgeBases, !bases.contains(where: { $0.id == id }) {
+        let choice = storedRetrieval(forThread: threadID)
+        if case .knowledgeBase(let id) = choice, tools.deletedKnowledgeBases.contains(id) {
             return .thread
         }
         return choice
+    }
+
+    /// The choice as stored, knowledge base and all.
+    private func storedRetrieval(forThread threadID: String?) -> RetrievalChoice {
+        guard let threadID else { return tools.newChatRetrieval }
+        let stored = threads.first { $0.id == threadID }?.settings?.values
+        return RetrievalChoice(
+            enabled: stored?["ragEnabled"]?.bool,
+            source: stored?["ragSource"],
+            fallback: accountChatDefaults.retrieval["ragSource"]
+        )
+    }
+
+    /// The knowledge base a chat chose when the list read last does not
+    /// have it and no read has found it deleted yet.
+    func unlistedKnowledgeBase(ofThread threadID: String) -> String? {
+        guard case .knowledgeBase(let id) = storedRetrieval(forThread: threadID),
+              !(tools.knowledgeBases ?? []).contains(where: { $0.id == id }),
+              !tools.deletedKnowledgeBases.contains(id) else { return nil }
+        return id
     }
 
     var openChatRetrieval: RetrievalChoice { retrieval(forThread: currentThread?.id) }
