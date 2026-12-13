@@ -134,7 +134,15 @@ extension ChatStore {
             scope["context_length"] = nil
             body["ragScope"] = scope
         }
-        body.merge(await researchAccountFields()) { _, new in new }
+        // Without the account's choices the run would ignore the websites
+        // the user blocked, so it does not start.
+        guard let account = await researchAccountFields() else {
+            if session == self.session {
+                banner = "Deep research could not start: the research settings could not be read. Try again."
+            }
+            return
+        }
+        body.merge(account) { _, new in new }
         guard session == self.session else { return }
         do {
             let json = try await api.send("POST", "/api/chat/research-runs", body: body, timeout: 60)
@@ -204,10 +212,15 @@ extension ChatStore {
     }
 
     /// The account's research choices, read fresh so a change made in the
-    /// web app applies to the next run.
-    private func researchAccountFields() async -> [String: Any] {
-        let json = try? await api.send("GET", "/api/chat/settings", timeout: 20)
-        return ResearchRequest.accountFields(json?["settings"] ?? .null)
+    /// web app applies to the next run. `nil` when they cannot be read.
+    private func researchAccountFields() async -> [String: Any]? {
+        for attempt in 0..<2 {
+            if attempt > 0 { try? await Task.sleep(for: .seconds(1)) }
+            if let json = try? await api.send("GET", "/api/chat/settings", timeout: 20) {
+                return ResearchRequest.accountFields(json["settings"])
+            }
+        }
+        return nil
     }
 
     // MARK: Picking runs up
@@ -390,7 +403,9 @@ extension ChatStore {
     func retryResearch(_ run: ResearchRun) {
         let session = self.session
         Task {
-            var body = await researchAccountFields()
+            // Choices that cannot be read are left out, so the server keeps
+            // the ones the run was made with.
+            var body = await researchAccountFields() ?? [:]
             body["mcpSources"] = nil
             if cloudModel == nil, let inference = researchInferenceRequest(threadID: run.threadID) {
                 body["inferenceRequest"] = inference

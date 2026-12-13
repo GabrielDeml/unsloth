@@ -225,15 +225,15 @@ enum ResearchRequest {
 }
 
 extension ChatMessage {
-    /// The reply as shown: once a research run writes it, the deep_research
-    /// call that handed the question off is not shown; the run is the answer.
+    /// The reply as shown, without the deep_research call that handed the
+    /// question off: the run is the answer, and the call's result is a note
+    /// to the model, not to the reader.
     var hidingResearchHandoff: ChatMessage {
-        guard researchRunID != nil else { return self }
         var shown = self
         shown.parts.removeAll {
-            if case .toolCall(let call) = $0 { return call.name == "deep_research" }
-            return false
+            guard case .toolCall(let call) = $0, call.name == "deep_research" else { return false }
+            return researchRunID != nil || call.result?.hasPrefix(ResearchRequest.startedMarker) == true
         }
-        return shown
+        return shown.parts.count == parts.count ? self : shown
     }
 }

@@ -106,7 +106,7 @@ struct ResearchCard: View {
 
     private var progress: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
                 if run.status != "paused" {
                     ProgressView()
                         .controlSize(.mini)
