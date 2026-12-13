@@ -754,9 +754,15 @@ final class ChatStore {
     /// Replaces the last assistant reply with a fresh one. The old reply stays
     /// on the server as a sibling branch, as it does in the web UI.
     func regenerate() {
-        guard canSend, hasModel, let thread = currentThread,
-              let last = messages.last, last.role == .assistant,
+        guard canSend, hasModel, let thread = currentThread, let last = messages.last,
               !refusesImages(in: messages) else { return }
+        // A question left without a reply (stopped or failed before any
+        // text arrived) is answered again as it stands.
+        if last.role == .user {
+            startGeneration(thread: thread, unsavedUserMessage: nil)
+            return
+        }
+        guard last.role == .assistant else { return }
         messages.removeLast()
         guard messages.last?.role == .user else {
             messages.append(last)

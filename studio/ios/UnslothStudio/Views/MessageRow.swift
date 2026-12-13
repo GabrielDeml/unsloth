@@ -21,7 +21,7 @@ struct MessageRow: View, Equatable {
     var body: some View {
         switch message.role {
         case .user:
-            UserMessageView(message: message, onEdit: onEdit)
+            UserMessageView(message: message, onEdit: onEdit, onRetry: isLast && canRegenerate ? onRegenerate : nil)
         case .assistant, .system:
             AssistantMessageView(
                 message: message,
@@ -39,6 +39,8 @@ private struct UserMessageView: View {
     @Environment(AppModel.self) private var app
     let message: ChatMessage
     var onEdit: (() -> Void)?
+    /// Set on a question that ends the chat without a reply.
+    var onRetry: (() -> Void)?
 
     /// How many messages a delete would remove, while it waits for confirmation.
     @State private var pendingDeleteCount: Int?
@@ -104,6 +106,17 @@ private struct UserMessageView: View {
             VersionPicker(messageID: message.id)
                 .padding(.trailing, -6)
                 .padding(.top, -4)
+            if let onRetry {
+                Button(action: onRetry) {
+                    Label("Try again", systemImage: "arrow.clockwise")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(Theme.mutedForeground)
+                        .padding(.vertical, 6)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Answers this message again")
+            }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.leading, 56)
