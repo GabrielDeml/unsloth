@@ -665,30 +665,21 @@ struct ArchivedChatsView: View {
             threads = await app.chat.archivedThreads()
             isLoading = false
         }
-        .confirmationDialog(
-            "Delete this chat?",
-            isPresented: deletePresented,
-            titleVisibility: .visible,
-            presenting: deleting
-        ) { thread in
-            Button("Delete", role: .destructive) { delete(thread) }
-        } message: { thread in
-            Text("“\(thread.title)” will be removed from the server for every device.")
+        .sheet(item: $deleting) { thread in
+            DeleteChatSheet(title: thread.title, deletesFiles: app.chat.deletesChatFilesByDefault) { deleteFiles in
+                delete(thread, deletingFiles: deleteFiles)
+            }
         }
-    }
-
-    private var deletePresented: Binding<Bool> {
-        Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })
     }
 
     private func remove(_ thread: ChatThread) {
         threads.removeAll { $0.id == thread.id }
     }
 
-    private func delete(_ thread: ChatThread) {
+    private func delete(_ thread: ChatThread, deletingFiles: Bool) {
         failure = nil
         Task {
-            if await app.chat.delete(thread) {
+            if await app.chat.delete(thread, deletingFiles: deletingFiles) {
                 remove(thread)
             } else {
                 failure = "Couldn't delete “\(thread.title)”. Check the connection and try again."

@@ -581,6 +581,15 @@ private struct TranscriptView: View {
                     Text("How can I help?")
                         .font(.title2.weight(.semibold))
                         .foregroundStyle(Theme.foreground)
+                    // Says where the chat will be kept, so the project's
+                    // instructions and documents are expected.
+                    if let project = chat.newChatProject {
+                        Label("New chat in \(project.name)", systemImage: "folder")
+                            .font(.subheadline)
+                            .foregroundStyle(Theme.mutedForeground)
+                            .multilineTextAlignment(.center)
+                            .padding(.top, 6)
+                    }
 
                     if chat.hasModel {
                         suggestionGrid

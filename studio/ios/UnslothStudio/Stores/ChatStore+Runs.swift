@@ -275,7 +275,7 @@ extension ChatStore {
         // attempt did not reach the server; the server treats it as an update.
         if unsyncedThreadIDs.contains(thread.id) {
             let created = await persist {
-                try await self.api.send("POST", "/api/chat/threads", body: thread.creationPayload)
+                try await self.createOnServer(thread)
             }
             if created { unsyncedThreadIDs.remove(thread.id) }
         }
@@ -499,6 +499,13 @@ extension ChatStore {
         }
         if let hidden, !messages.contains(where: { replies[$0.id] != nil }) {
             showBranch(of: hidden)
+        }
+        // The reply the server reported had already ended when the chat
+        // was opened. Dropped now, while the chat is on screen, so it is
+        // not marked unread later for a reply that was read here.
+        if threadID == currentThreadID, serverReplyingThreadIDs.contains(threadID),
+           !replies.values.contains(where: { $0.threadID == threadID }) {
+            serverReplyingThreadIDs.remove(threadID)
         }
     }
 

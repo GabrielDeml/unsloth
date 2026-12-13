@@ -35,8 +35,18 @@ Native:
   server, so they match the web app), rename, archive, delete, fork,
   regenerate title, and an archived-chats screen (Settings) to restore them
 - Sections made in the web app show in the chat list between Pinned and the
-  date groups and fold away when their title is tapped. A chat's menu moves
-  it into a section or takes it out
+  date groups and fold away when their title is tapped. A chat's menu
+  (Move to) moves it into a section or a project, or takes it out
+- Projects made in the web app show in the chat list between the sections
+  and the date groups: the five most recently used, then "Show more", each
+  with its newest chats. The pencil beside a project starts a chat in it,
+  so the project's instructions and documents apply from the first message
+- A chat whose reply finished while another chat was open is marked with a
+  dot until you open it; its menu also offers Mark as unread / Mark as
+  read. Marks are kept on this device and cleared on sign-out
+- Deleting a chat offers the web app's "Delete files and sandbox folder"
+  switch, which starts from the account's "always delete chat files"
+  setting
 - Search that looks inside chats: titles match at once, messages of the
   newest 200 chats follow with a one-line snippet
 - Share a chat as Markdown (row menu, or the "…" menu of the open chat)
@@ -230,8 +240,13 @@ server, is listed with a note and will not answer from the phone.
 - A tool call waiting for approval is denied by the server a few minutes
   after no device is following the reply. "Run automatically" and Full
   access are left to the web app (Full Studio).
-- Chats made in the web app with compare mode or projects open read-write,
-  but new chats from the phone are plain ones.
+- Chats made in the web app with compare mode open read-write, but new
+  chats from the phone are single chats.
+- Projects are created, renamed, deleted and given files in the web app
+  (Full Studio). The phone lists projects by recent use; the web app's
+  manual order, and projects pinned or filed in a section there, are not
+  followed. Unread marks are per device and are not set by snoozed chats
+  waking or by scheduled tasks.
 - Response length and the advanced sampling values are per device, not per
   chat. Which tools are on is per device too.
 - Drafts are kept on the device only and cleared on sign-out.

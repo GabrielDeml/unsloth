@@ -122,6 +122,15 @@ final class ChatStore {
     /// The web app's custom sections, and the chats made with characters.
     var sidebarSections = SidebarSections()
     var characterChatIDs = Set<String>()
+    /// The account's projects (see ChatStore+Projects), and the one the new
+    /// chat on screen starts in.
+    var projects: [ChatProject] = []
+    var newChatProjectID: String?
+    /// Chats with a finished reply not read yet (see ChatStore+Unread).
+    var unreadThreadIDs = UnreadMarks.restore()
+    @ObservationIgnored var replyWatch = ReplyWatch()
+    /// The account's web setting for whether deleting a chat also deletes its files.
+    var deletesChatFilesByDefault = false
     /// Character chats whose characters were all deleted, which go on as ordinary chats.
     var castlessChatIDs = Set<String>()
     var autoTitle = false
@@ -138,6 +147,7 @@ final class ChatStore {
         notifications.onOpenThread = { [weak self] threadID in
             self?.openThread(id: threadID)
         }
+        watchFinishedReplies()
     }
 
     var currentThread: ChatThread? {
@@ -238,6 +248,10 @@ final class ChatStore {
         unsyncedThreadIDs = []
         resetPins()
         sidebarSections = SidebarSections()
+        projects = []
+        newChatProjectID = nil
+        clearUnread()
+        deletesChatFilesByDefault = false
         characterChatIDs = []
         castlessChatIDs = []
         autoTitle = false
@@ -295,6 +309,7 @@ final class ChatStore {
             unsyncedThreadIDs.subtract(listed.map(\.id))
             let localOnly = threads.filter { unsyncedThreadIDs.contains($0.id) }
             threads = (localOnly + withKnownSettings(listed)).sorted { $0.updatedAt > $1.updatedAt }
+            forgetUnread(keeping: Set(threads.map(\.id)))
             // A chat whose notification was tapped before the list had loaded.
             if let id = pendingOpenThreadID {
                 pendingOpenThreadID = nil
@@ -315,6 +330,7 @@ final class ChatStore {
     private func clearOpenChat() {
         messageLoadTask?.cancel()
         currentThreadID = nil
+        newChatProjectID = nil
         messages = []
         clearVersions()
         isLoadingMessages = false
@@ -323,6 +339,7 @@ final class ChatStore {
     }
 
     func open(_ thread: ChatThread) {
+        markRead(rowOf: thread)
         guard thread.id != currentThreadID else {
             // Tapping the open chat again retries a history load that failed.
             retryLoadingMessages()
@@ -332,6 +349,7 @@ final class ChatStore {
         messageLoadTask?.cancel()
         SandboxFileDownloads.discardAll()
         currentThreadID = thread.id
+        newChatProjectID = nil
         messages = []
         clearVersions()
         messagesLoadFailed = false
@@ -445,9 +463,10 @@ final class ChatStore {
         }
     }
 
-    /// Returns whether the chat was deleted on the server.
+    /// Returns whether the chat was deleted on the server. `deletingFiles`
+    /// also removes the chat's own sandbox folder, as the web app offers.
     @discardableResult
-    func delete(_ thread: ChatThread) async -> Bool {
+    func delete(_ thread: ChatThread, deletingFiles: Bool = false) async -> Bool {
         // Marked first, so a reply still streaming into this chat is dropped
         // rather than saved into a thread that is about to be gone.
         deletedThreadIDs.insert(thread.id)
@@ -462,10 +481,11 @@ final class ChatStore {
         do {
             try await api.send(
                 "DELETE", "/api/chat/threads",
-                body: ["ids": [thread.id], "delete_files": false]
+                body: ["ids": [thread.id], "delete_files": deletingFiles]
             )
             drafts.remove(for: thread.id)
             compaction.forget(thread.id)
+            forgetUnread(keeping: unreadThreadIDs.subtracting([thread.id]))
             _ = followUps.take(thread.id)
             branchHeads.remove(for: thread.id)
             return true
@@ -774,6 +794,9 @@ final class ChatStore {
             // Like the web app, a new chat keeps what it started with.
             created.settings = newChatSnapshot()
             created.title = Self.provisionalTitle(from: trimmed)
+            // A chat started in a project belongs to it from the first message.
+            created.projectID = project(id: newChatProjectID)?.id
+            newChatProjectID = nil
             threads.insert(created, at: 0)
             currentThreadID = created.id
             pendingTitleThreads.insert(created.id)

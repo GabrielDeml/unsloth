@@ -13,9 +13,9 @@ struct ChatThread: Identifiable, Equatable {
     var archived: Bool
     var createdAt: Date
     var updatedAt: Date
-    /// Compare-mode and project chats come from the web UI; they are listed
-    /// read-write but new chats from the phone are plain ones.
+    /// Compare-mode chats come from the web UI; they are listed read-write.
     var pairID: String?
+    /// The project the chat belongs to, which adds its instructions and documents.
     var projectID: String?
     /// Snoozed in the web app: hidden until this time, or until a run ends.
     var sleepUntil: Date?
@@ -58,7 +58,7 @@ struct ChatThread: Identifiable, Equatable {
         // (`modifiedAt`) does not bring a chat to the top.
         let activity = Date(milliseconds: json["updatedAt"].double) ?? createdAt
         pairID = json["pairId"].string.flatMap { $0.isEmpty ? nil : $0 }
-        projectID = json["projectId"].string
+        projectID = json["projectId"].string.flatMap { $0.isEmpty ? nil : $0 }
         let sleepUntil = Date(milliseconds: json["sleepUntil"].double)
         let sleepsUntilRunEnds = json["sleepEvent"].string != nil
         self.sleepUntil = sleepUntil
@@ -83,6 +83,7 @@ struct ChatThread: Identifiable, Equatable {
             "updatedAt": updatedAt.milliseconds,
         ]
         if let modelGgufVariant { payload["modelGgufVariant"] = modelGgufVariant }
+        if let projectID { payload["projectId"] = projectID }
         if let settings, !settings.isEmpty { payload["settings"] = settings.values.mapValues(\.any) }
         return payload
     }

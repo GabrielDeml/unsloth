@@ -21,17 +21,24 @@ struct SidebarView: View {
     @State private var renaming: SidebarRow?
     @State private var renameText = ""
     @State private var deleting: SidebarRow?
-    /// Custom sections folded away on this device.
+    /// Custom sections, the Projects group and projects folded away on this device.
     @State private var collapsedSections = Set<String>()
+    @State private var collapsedProjects = Set<String>()
+    /// Projects showing all their chats, not only the newest few.
+    @State private var expandedProjects = Set<String>()
+    @State private var showsAllProjects = false
+    @ScaledMetric(relativeTo: .caption) private var unreadDotSize: CGFloat = 8
 
     private var chat: ChatStore { app.chat }
 
     private var isSearching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
 
     /// Pinned chats first, in the server's order, then the web app's custom
-    /// sections, then the rest by recency. Chats snoozed in the web app stay
-    /// hidden until they wake; a pinned chat stays in Pinned, as in the web app.
-    private var groups: [ChatGroup] {
+    /// sections, then the projects with their chats, then the rest by
+    /// recency, as the web sidebar shows them. Chats snoozed in the web app
+    /// stay hidden until they wake; a pinned chat stays in Pinned, and a chat
+    /// filed in a section stays there, as in the web app.
+    private var groups: SidebarGroups {
         let now = Date()
         let visible = SidebarRow.rows(from: chat.threads).filter { !$0.isAsleep(at: now) }
         let byID = Dictionary(visible.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -40,14 +47,22 @@ struct SidebarView: View {
         let layout = chat.sidebarSections
         let custom = layout.sections
         let customIDs = Set(custom.map(\.id))
+        let projects = ChatProject.byActivity(chat.projects, threads: chat.threads)
+        let projectIDs = Set(projects.map(\.id))
 
         let calendar = Calendar.current
         var filed: [String: [SidebarRow]] = [:]
+        var inProject: [String: [SidebarRow]] = [:]
         var buckets: [String: [SidebarRow]] = [:]
         let order = ["Today", "Yesterday", "Previous 7 days", "Previous 30 days", "Older"]
         for row in visible where !pinnedIDs.contains(row.id) {
             if let sectionID = layout.sectionID(forRow: row.id), customIDs.contains(sectionID) {
                 filed[sectionID, default: []].append(row)
+                continue
+            }
+            // A chat of a project the phone does not list stays with the dates.
+            if let projectID = row.thread.projectID, projectIDs.contains(projectID) {
+                inProject[projectID, default: []].append(row)
                 continue
             }
             let updatedAt = row.thread.updatedAt
@@ -71,7 +86,11 @@ struct SidebarView: View {
             }
         }
         let dated = order.compactMap { key in buckets[key].map { ChatGroup(id: "date:" + key, title: key, rows: $0) } }
-        return (pinned.isEmpty ? [] : [ChatGroup(id: "pinned", title: "Pinned", rows: pinned)]) + sectioned + dated
+        return SidebarGroups(
+            leading: (pinned.isEmpty ? [] : [ChatGroup(id: "pinned", title: "Pinned", rows: pinned)]) + sectioned,
+            projects: projects.map { ProjectFolder(project: $0, rows: inProject[$0.id] ?? []) },
+            dated: dated
+        )
     }
 
     /// Search results: matches in titles and questions, then in replies.
@@ -127,19 +146,12 @@ struct SidebarView: View {
                 renaming = nil
             }
         }
-        .confirmationDialog(
-            "Delete this chat?",
-            isPresented: deletePresented,
-            titleVisibility: .visible,
-            presenting: deleting
-        ) { row in
-            Button("Delete", role: .destructive) {
+        .sheet(item: $deleting) { row in
+            DeleteChatSheet(title: row.thread.title, deletesFiles: chat.deletesChatFilesByDefault) { deleteFiles in
                 Task {
-                    for pane in row.panes { await chat.delete(pane) }
+                    for pane in row.panes { await chat.delete(pane, deletingFiles: deleteFiles) }
                 }
             }
-        } message: { row in
-            Text("“\(row.thread.title)” will be removed from the server for every device.")
         }
         .presentsOverChat(renaming != nil || deleting != nil)
     }
@@ -274,22 +286,124 @@ struct SidebarView: View {
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
         }
-        ForEach(groups) { group in
-            let collapsed = group.sectionID.map(collapsedSections.contains) ?? false
-            Section {
-                if !collapsed {
-                    ForEach(group.rows) { row in
-                        self.row(for: row)
-                    }
-                }
-            } header: {
-                if let sectionID = group.sectionID {
-                    sectionHeader(group.title, id: sectionID, collapsed: collapsed)
-                } else {
-                    groupTitle(group.title)
+        let groups = self.groups
+        ForEach(groups.leading) { group in
+            groupSection(group)
+        }
+        if !groups.projects.isEmpty {
+            projectsSection(groups.projects)
+        }
+        ForEach(groups.dated) { group in
+            groupSection(group)
+        }
+    }
+
+    private func groupSection(_ group: ChatGroup) -> some View {
+        let collapsed = group.sectionID.map(collapsedSections.contains) ?? false
+        return Section {
+            if !collapsed {
+                ForEach(group.rows) { row in
+                    self.row(for: row)
                 }
             }
-            .listSectionSeparator(.hidden)
+        } header: {
+            if let sectionID = group.sectionID {
+                SidebarFoldingHeader(title: group.title, collapsed: collapsed) { toggle(sectionID, in: &collapsedSections) }
+            } else {
+                groupTitle(group.title)
+            }
+        }
+        .listSectionSeparator(.hidden)
+    }
+
+    /// The projects, each with its newest chats and a button that starts a
+    /// chat in it, as the web sidebar shows them.
+    private func projectsSection(_ folders: [ProjectFolder]) -> some View {
+        let collapsed = collapsedSections.contains(Self.projectsGroupID)
+        return Section {
+            if !collapsed {
+                ForEach(showsAllProjects ? folders : Array(folders.prefix(Self.projectLimit))) { folder in
+                    projectFolder(folder)
+                }
+                if folders.count > Self.projectLimit {
+                    showMore(showsAll: showsAllProjects, indent: 12) {
+                        withAnimation(.snappy(duration: 0.2)) { showsAllProjects.toggle() }
+                    }
+                }
+            }
+        } header: {
+            SidebarFoldingHeader(title: "Projects", collapsed: collapsed) {
+                toggle(Self.projectsGroupID, in: &collapsedSections)
+            }
+        }
+        .listSectionSeparator(.hidden)
+    }
+
+    /// Not a section id the server hands out, so it cannot fold a section too.
+    private static let projectsGroupID = "projects:group"
+
+    /// How many projects, most recently used first, show before "Show
+    /// more", and how many chats an open project shows, as in the web app.
+    private static let projectLimit = 5
+    private static let projectChatLimit = 4
+
+    private func showMore(showsAll: Bool, indent: CGFloat, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(showsAll ? "Show less" : "Show more")
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(Theme.mutedForeground)
+                .padding(.leading, indent)
+                .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .listRowInsets(EdgeInsets(top: 1, leading: 8, bottom: 1, trailing: 8))
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
+    }
+
+    @ViewBuilder
+    private func projectFolder(_ folder: ProjectFolder) -> some View {
+        let project = folder.project
+        let open = !collapsedProjects.contains(project.id)
+        let showsAll = expandedProjects.contains(project.id)
+        ProjectFolderRow(
+            name: project.name,
+            open: open,
+            selected: chat.newChatProject?.id == project.id,
+            onToggle: { toggle(project.id, in: &collapsedProjects) },
+            onNewChat: {
+                chat.newChat(inProject: project.id)
+                onSelect()
+            }
+        )
+        .listRowInsets(EdgeInsets(top: 1, leading: 8, bottom: 1, trailing: 8))
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
+        if open {
+            ForEach(showsAll ? folder.rows : Array(folder.rows.prefix(Self.projectChatLimit))) { row in
+                self.row(for: row, indented: true)
+            }
+            if folder.rows.isEmpty {
+                Text("No chats")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.mutedForeground)
+                    .padding(.leading, ProjectFolderRow.indent + 12)
+                    .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                    .listRowInsets(EdgeInsets(top: 1, leading: 8, bottom: 1, trailing: 8))
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+            } else if folder.rows.count > Self.projectChatLimit {
+                showMore(showsAll: showsAll, indent: ProjectFolderRow.indent + 12) {
+                    toggle(project.id, in: &expandedProjects)
+                }
+            }
+        }
+    }
+
+    private func toggle(_ id: String, in set: inout Set<String>) {
+        withAnimation(.snappy(duration: 0.2)) {
+            if set.contains(id) { set.remove(id) } else { set.insert(id) }
         }
     }
 
@@ -301,30 +415,8 @@ struct SidebarView: View {
             .padding(.leading, 4)
     }
 
-    /// A custom section's title folds its chats away and back.
-    private func sectionHeader(_ title: String, id: String, collapsed: Bool) -> some View {
-        Button {
-            withAnimation(.snappy(duration: 0.2)) {
-                if collapsed { collapsedSections.remove(id) } else { collapsedSections.insert(id) }
-            }
-        } label: {
-            HStack(spacing: 4) {
-                groupTitle(title)
-                Image(systemName: "chevron.down")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(Theme.mutedForeground)
-                    .rotationEffect(.degrees(collapsed ? -90 : 0))
-                    .accessibilityHidden(true)
-                Spacer()
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
-        .accessibilityAddTraits(.isHeader)
-    }
-
-    private func row(for row: SidebarRow, snippet: String? = nil) -> some View {
+    /// `indented` sets a project's chats in under the project.
+    private func row(for row: SidebarRow, snippet: String? = nil, indented: Bool = false) -> some View {
         let thread = row.thread
         let selected = row.panes.contains { $0.id == chat.currentThreadID }
         let pinned = chat.isPinned(thread)
@@ -332,6 +424,7 @@ struct SidebarView: View {
         let isReplying = row.panes.contains { replying.contains($0.id) }
         let waiting = chat.approvalWaitingThreadIDs
         let isWaiting = row.panes.contains { waiting.contains($0.id) }
+        let isUnread = chat.isUnread(row.panes)
         return Button {
             chat.open(thread)
             onSelect()
@@ -356,6 +449,8 @@ struct SidebarView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                // One mark at a time: a question waiting for an answer comes
+                // first, then a reply still being written, then an unread one.
                 if isWaiting {
                     Image(systemName: "hand.raised.fill")
                         .font(.caption)
@@ -365,6 +460,11 @@ struct SidebarView: View {
                     ProgressView()
                         .controlSize(.mini)
                         .accessibilityLabel("Replying")
+                } else if isUnread {
+                    Image(systemName: "circle.fill")
+                        .font(.system(size: unreadDotSize))
+                        .foregroundStyle(Theme.primary)
+                        .accessibilityLabel("Unread")
                 }
             }
             .padding(.horizontal, 12)
@@ -380,6 +480,7 @@ struct SidebarView: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
+        .padding(.leading, indented ? ProjectFolderRow.indent : 0)
         .listRowInsets(EdgeInsets(top: 1, leading: 8, bottom: 1, trailing: 8))
         .listRowSeparator(.hidden)
         .listRowBackground(Color.clear)
@@ -412,7 +513,16 @@ struct SidebarView: View {
                 Label(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin")
             }
             .disabled(!chat.canPin(thread))
-            sectionMenu(for: thread)
+            Button {
+                chat.setUnread(row.panes, !isUnread)
+            } label: {
+                if isUnread {
+                    Label("Mark as read", systemImage: "eye")
+                } else {
+                    Label("Mark as unread", systemImage: "eye.slash")
+                }
+            }
+            moveMenu(for: row)
             Button {
                 beginRename(row)
             } label: {
@@ -454,34 +564,67 @@ struct SidebarView: View {
         }
     }
 
-    /// Files the row in one of the web app's sections, or takes it out.
+    /// Moves the row into a project or out of it, and files it in one of
+    /// the web app's sections or takes it out, as the web app's "Move to".
     @ViewBuilder
-    private func sectionMenu(for thread: ChatThread) -> some View {
+    private func moveMenu(for row: SidebarRow) -> some View {
+        let thread = row.thread
         let sections = chat.sidebarSections.sections
-        if !sections.isEmpty {
-            let current = chat.sidebarSections.sectionID(forRow: thread.rowID)
+        let currentProject = thread.projectID
+        // The most recently used projects, as many as the web app offers.
+        let projects = ChatProject.byActivity(chat.projects, threads: chat.threads)
+            .filter { $0.id != currentProject }
+            .prefix(12)
+        let canMove = chat.canMoveToProject(thread)
+        if !sections.isEmpty || (!chat.projects.isEmpty && canMove) {
+            let currentSection = chat.sidebarSections.sectionID(forRow: thread.rowID)
             Menu {
-                ForEach(sections) { section in
-                    Button {
-                        chat.move(thread, toSection: section.id)
-                    } label: {
-                        if section.id == current {
-                            Label(section.name, systemImage: "checkmark")
-                        } else {
-                            Text(section.name)
+                if !chat.projects.isEmpty, canMove {
+                    Section("Projects") {
+                        ForEach(projects) { project in
+                            Button {
+                                chat.move(row.panes, toProject: project.id)
+                            } label: {
+                                Label(project.name, systemImage: "folder")
+                            }
+                        }
+                        if currentProject != nil {
+                            Button {
+                                chat.move(row.panes, toProject: nil)
+                            } label: {
+                                let name = chat.project(id: currentProject)?.name
+                                Label(
+                                    name.map { "Remove from \($0)" } ?? "Remove from project",
+                                    systemImage: "folder.badge.minus"
+                                )
+                            }
                         }
                     }
                 }
-                if current != nil {
-                    Divider()
-                    Button {
-                        chat.move(thread, toSection: nil)
-                    } label: {
-                        Label("Remove from section", systemImage: "folder.badge.minus")
+                if !sections.isEmpty {
+                    Section("Sections") {
+                        ForEach(sections) { section in
+                            Button {
+                                chat.move(thread, toSection: section.id)
+                            } label: {
+                                if section.id == currentSection {
+                                    Label(section.name, systemImage: "checkmark")
+                                } else {
+                                    Text(section.name)
+                                }
+                            }
+                        }
+                        if currentSection != nil {
+                            Button {
+                                chat.move(thread, toSection: nil)
+                            } label: {
+                                Label("Remove from section", systemImage: "folder.badge.minus")
+                            }
+                        }
                     }
                 }
             } label: {
-                Label("Move to section", systemImage: "folder")
+                Label("Move to", systemImage: "folder")
             }
         }
     }
@@ -590,10 +733,14 @@ struct SidebarView: View {
     private var renamePresented: Binding<Bool> {
         Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })
     }
+}
 
-    private var deletePresented: Binding<Bool> {
-        Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })
-    }
+/// The chat list's groups in the order they show: Pinned and the custom
+/// sections, the projects, then the dates.
+private struct SidebarGroups {
+    let leading: [ChatGroup]
+    let projects: [ProjectFolder]
+    let dated: [ChatGroup]
 }
 
 /// A titled group of the chat list: Pinned, a custom section, or a date.

@@ -99,7 +99,8 @@ extension ChatStore {
     func loadListLayout() async {
         async let sections: Void = loadSidebarSections()
         async let characters: Void = loadCharacterChats()
-        _ = await (sections, characters)
+        async let projects: Void = loadProjects()
+        _ = await (sections, characters, projects)
     }
 
     /// Reads the server's layout. Skipped while a move is being saved: its
