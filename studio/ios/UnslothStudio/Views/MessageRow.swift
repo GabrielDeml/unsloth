@@ -276,7 +276,7 @@ private struct AssistantMessageView: View {
                         .foregroundStyle(Theme.foreground)
                         .replyImages(of: message)
                 case .toolCall(let call):
-                    ToolCallCard(call: call, isStreaming: message.isStreaming)
+                    ToolCallCard(call: call, isStreaming: message.isStreaming, threadID: message.threadID)
                 case .image(let source):
                     MessageImage(source: source, side: 280)
                         .frame(maxWidth: 280, maxHeight: 280)

@@ -12,8 +12,11 @@ struct ToolCallCard: View {
     let call: ToolCall
     /// The reply is still being written, so a call without a result is running.
     let isStreaming: Bool
+    /// The chat the call ran in, which owns any task it left running.
+    var threadID: String?
 
     @State private var expanded = false
+    @State private var background = BackgroundTaskLookup.loading
 
     private enum Phase {
         case waiting, running, done, failed, declined, stopped
@@ -47,6 +50,15 @@ struct ToolCallCard: View {
                 details
                     .transition(.opacity)
             }
+            if let threadID, let label = backgroundLabel {
+                BackgroundTaskPanel(
+                    threadID: threadID,
+                    label: label,
+                    handoffOutput: BackgroundHandoff.output(of: call.result ?? ""),
+                    expanded: expanded,
+                    lookup: $background
+                )
+            }
             let images = call.images
             if !images.isEmpty {
                 ToolImagesView(images: images, callID: call.id)
@@ -56,6 +68,8 @@ struct ToolCallCard: View {
                 SandboxFilesRow(files: files)
             }
         }
+        // A new call in this place starts with nothing known about its task.
+        .onChange(of: call.id) { background = .loading }
     }
 
     // MARK: Header
@@ -125,11 +139,21 @@ struct ToolCallCard: View {
 
     // MARK: Details
 
+    /// The task a finished Python or terminal call left running on the
+    /// server, while the server can say how it is doing.
+    private var backgroundLabel: String? {
+        guard threadID != nil, background != .unsupported else { return nil }
+        return call.backgroundTaskLabel
+    }
+
     @ViewBuilder
     private var details: some View {
         let input = ToolSummary.input(of: call)
-        let output = call.result ?? call.liveOutput
-        if input.isEmpty, output.isEmpty {
+        let knowledge = call.knowledgeResult
+        // The background panel shows the output itself.
+        let output = backgroundLabel != nil ? "" : knowledge?.text ?? call.result ?? call.liveOutput
+        let sources = knowledge?.sources ?? []
+        if input.isEmpty, output.isEmpty, sources.isEmpty, backgroundLabel == nil {
             Text(phase == .running ? "Nothing to show yet." : "This call returned nothing.")
                 .font(.footnote)
                 .foregroundStyle(Theme.mutedForeground)
@@ -137,7 +161,9 @@ struct ToolCallCard: View {
         if !input.isEmpty {
             ToolTextBox(title: ToolSummary.inputTitle(of: call), text: input)
         }
-        if !output.isEmpty {
+        if !sources.isEmpty {
+            KnowledgeSourcesView(results: KnowledgeResults(sources: sources))
+        } else if !output.isEmpty {
             ToolTextBox(title: phase == .failed ? "Error" : "Output", text: output, followsTail: call.result == nil)
         }
     }
@@ -188,6 +214,10 @@ struct ToolSummary {
             icon = "doc.text.magnifyingglass"
             title = tense("Searching documents", "Searched documents", "Document search")
             detail = call.argument("query")
+        case "deep_research":
+            icon = "binoculars"
+            title = tense("Starting deep research", "Started deep research", "Deep research")
+            detail = Self.firstLine(call.argument("question"))
         case "read_skill", "create_skill":
             icon = "book"
             title = call.name == "read_skill"
@@ -227,6 +257,7 @@ struct ToolSummary {
         case "web_search", "web_fetch":
             return call.argument("url") ?? call.argument("query") ?? call.formattedArguments
         case "search_knowledge_base": return call.argument("query") ?? call.formattedArguments
+        case "deep_research": return call.argument("question") ?? call.formattedArguments
         default: return call.formattedArguments
         }
     }
@@ -237,8 +268,14 @@ struct ToolSummary {
         case "terminal": return "Command"
         case "web_search", "web_fetch": return call.argument("url") != nil ? "Page" : "Search"
         case "search_knowledge_base": return "Search"
+        case "deep_research": return call.argument("question") != nil ? "Question" : "Input"
         default: return "Input"
         }
+    }
+
+    /// Input that is prose rather than code, read in the body font.
+    static func inputIsProse(_ call: ToolCall) -> Bool {
+        call.name == "deep_research" && call.argument("question") != nil
     }
 
     /// What the user is asked to allow.
@@ -252,6 +289,7 @@ struct ToolSummary {
         case "edit_file": return call.argument("path").map { "Change \($0)?" } ?? "Change a file?"
         case "view_image": return call.argument("path").map { "Look at \($0)?" } ?? "Look at an image?"
         case "search_knowledge_base": return "Search your documents?"
+        case "deep_research": return "Start deep research on this question?"
         default:
             if let mcp = ToolEnvelope.mcpTitle(toolName: call.name, provenance: call.provenance) { return "Use \(mcp)?" }
             return "Use \(readableName(call.name).lowercased())?"
@@ -283,7 +321,7 @@ private struct ToolApprovalCard: View {
             }
             let input = ToolSummary.input(of: call)
             if !input.isEmpty {
-                ApprovalPreview(text: input)
+                ApprovalPreview(text: input, prose: ToolSummary.inputIsProse(call))
             }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) { buttons }
@@ -341,6 +379,8 @@ private struct ToolApprovalCard: View {
 /// What an approval would run, cut to a few lines until asked for all of it.
 private struct ApprovalPreview: View {
     let text: String
+    /// A question or other plain sentences, not code.
+    var prose = false
     @State private var showAll = false
 
     private static let lineLimit = 8
@@ -353,7 +393,7 @@ private struct ApprovalPreview: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(showAll ? String(text.prefix(Self.charLimit)) : text)
-                .font(.caption.monospaced())
+                .font(prose ? .footnote : .caption.monospaced())
                 .foregroundStyle(Theme.foreground)
                 .lineLimit(showAll ? nil : Self.lineLimit)
                 .textSelection(.enabled)

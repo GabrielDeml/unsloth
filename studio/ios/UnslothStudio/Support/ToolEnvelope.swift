@@ -19,6 +19,9 @@ enum ToolEnvelope {
     private static let mcpImagesMarker = "\n__MCP_IMAGES__:"
     private static let mcpUIMarker = "\n__MCP_UI__:"
     private static let webImagesMarker = "\n__WEB_IMAGES__:"
+    private static let ragSourcesMarker = "\n__RAG_SOURCES__:"
+    /// Tools whose result ends in a source map for the card.
+    static let sourceMapTools: Set<String> = ["search_knowledge_base"]
 
     /// Splits a finished call's raw result into the text to show and the
     /// value to store: the raw text, or the web app's structured result.
@@ -93,6 +96,18 @@ enum ToolEnvelope {
     )
 
     // MARK: Envelopes
+
+    /// A document search's result without the source map the server adds
+    /// for the card, and the passages that map lists. Nil when the result
+    /// carries no well-formed map, as the server reads it: the last marker,
+    /// followed by a JSON array. The stored result keeps the map, as the
+    /// web app's does; the server drops it before the model reads it.
+    static func splitKnowledgeSources(_ raw: String) -> (text: String, sources: [KnowledgeSource])? {
+        guard let start = lastRange(of: ragSourcesMarker, in: raw),
+              case .array(let rows)? = parseJSON(String(raw[start.upperBound...])) else { return nil }
+        let text = String(String(raw[..<start.lowerBound]).reversed().drop(while: \.isWhitespace).reversed())
+        return (text, rows.enumerated().map { KnowledgeSource(row: $0.element, index: $0.offset) })
+    }
 
     private static func extractCreatedFiles(_ raw: String) -> (String, [JSONValue]) {
         guard let start = lastRange(of: filesMarker, in: raw) else { return (raw, []) }

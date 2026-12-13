@@ -76,6 +76,14 @@ Native:
   provider's sandbox, never on the computer Studio runs on. Anthropic
   connections also have a "Fetch pages" toggle so the model can read web
   pages you give it
+- Document search cards show what the search found, as in the web app:
+  "5 passages from 2 documents", each document with the pages it was cited
+  at, and the passages behind "Show passages"
+- A Python or terminal call that runs long and moves to the background on
+  the server shows whether it is still running, for how long, and its
+  latest output, with a Stop button that asks first. The card checks every
+  few seconds, only while it is on screen and the app is open
+- The Deep Research approval shows the question as plain text
 - Compact a long chat on demand: "Compact now" in the open chat's "…" menu
   marks the chat, and your next message asks the server to compact it, as
   "Compact conversation" does in the web app. A local model starts a fresh
@@ -250,6 +258,8 @@ server, is listed with a note and will not answer from the phone.
   CSV or text file if python should open it.
 - The provider's code sandbox starts fresh for each message sent from the
   phone.
+- Document names in search cards cannot be opened on the phone (the web
+  app opens the document at the cited page).
 - Compact now is offered for a chat with messages, on a cloud connection
   that can compact on demand or a local model that supports tools, and not
   while a reply is running. The request is kept for the current session

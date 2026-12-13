@@ -82,6 +82,20 @@ extension ToolCall {
         }
     }
 
+    /// A document search's text and passages, with the source map split
+    /// off; nil for other tools and for results without a map.
+    var knowledgeResult: (text: String, sources: [KnowledgeSource])? {
+        guard ToolEnvelope.sourceMapTools.contains(name), let result else { return nil }
+        return ToolEnvelope.splitKnowledgeSources(result)
+    }
+
+    /// The label of the server task a Python or terminal call moved to
+    /// when it ran too long, or nil when the call finished in place.
+    var backgroundTaskLabel: String? {
+        guard ToolEnvelope.sandboxRunTools.contains(name), let result else { return nil }
+        return BackgroundHandoff.label(in: result)
+    }
+
     /// Result text that can list sources: plain results, and search
     /// results that carried pictures.
     var searchResultText: String? {
