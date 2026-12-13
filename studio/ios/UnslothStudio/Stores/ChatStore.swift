@@ -125,6 +125,9 @@ final class ChatStore {
     var autoTitle = false
     let drafts = ChatDrafts()
     let followUps = FollowUpQueue()
+    /// Request fields this server's chat runs do not know yet (an older
+    /// server), left out of later runs so they are not refused first.
+    @ObservationIgnored var runFieldsRefused: Set<String> = []
     let search: ChatSearch
 
     init(api: APIClient) {
@@ -210,6 +213,7 @@ final class ChatStore {
     func reset() {
         abandonAllReplies()
         SandboxFileDownloads.discardAll()
+        runFieldsRefused = []
         messageLoadTask?.cancel()
         loadPollTask?.cancel()
         threads = []

@@ -28,7 +28,9 @@ Native:
 - Replies run on the server, as in the web app: a reply keeps going when you
   lock the phone, switch apps or open another chat, and is picked up again
   when you come back. Stop also stops a reply started on another device. The
-  chat list marks chats that are replying
+  chat list marks chats that are replying. This also holds on a server a
+  little older than the app: request options it does not know yet are left
+  out instead of giving up the server-run reply
 - Thread list grouped by date with a Pinned section (pins are stored on the
   server, so they match the web app), rename, archive, delete, fork,
   regenerate title, and an archived-chats screen (Settings) to restore them

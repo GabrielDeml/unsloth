@@ -310,12 +310,14 @@ extension ChatStore {
     /// Creates the server run. The request is safe to repeat: the server
     /// returns the same run for the same id.
     private func admit(_ reply: ReplyFollower, request: ReplyRequest) async -> Admission {
-        let body: [String: Any] = [
+        var payload = request.payload
+        for field in runFieldsRefused { payload[field] = nil }
+        var body: [String: Any] = [
             "runId": reply.runID,
             "threadId": reply.threadID,
             "userMessageId": request.userMessageID,
             "assistantMessageId": reply.assistantID,
-            "requestPayload": request.payload,
+            "requestPayload": payload,
         ]
         var failures = 0
         while true {
@@ -326,7 +328,15 @@ extension ChatStore {
                 guard let run = ChatRunSnapshot(json: json) else { return .failed(APIError.invalidResponse) }
                 return .run(run)
             } catch APIError.server(let status, let message) where Self.runsOnLiveStream(status: status, message: message) {
-                return .liveStream
+                // An older server names the fields it does not know. The
+                // live stream would ignore them too, so the run is asked for
+                // again without them: a reply the server owns keeps going
+                // while the phone is locked, a live stream does not.
+                let unknown = Self.unknownRunFields(in: message).filter { payload[$0] != nil }
+                guard !unknown.isEmpty, owns(reply), !reply.stopRequested else { return .liveStream }
+                runFieldsRefused.formUnion(unknown)
+                for field in unknown { payload[field] = nil }
+                body["requestPayload"] = payload
             } catch {
                 guard owns(reply) else { return .failed(CancellationError()) }
                 if reply.stopRequested {
@@ -357,6 +367,18 @@ extension ChatStore {
             "Tool-enabled chat runs use the legacy streaming path",
             "userMessageId must identify a user message in the thread",
         ].contains(message)
+    }
+
+    /// The optional request fields a refusal names. A field the turn cannot
+    /// do without is never dropped; such a turn goes out on the live stream.
+    private static func unknownRunFields(in message: String) -> [String] {
+        let prefix = "Unsupported durable request fields:"
+        guard message.hasPrefix(prefix) else { return [] }
+        let required: Set<String> = ["model", "messages", "stream"]
+        return message.dropFirst(prefix.count)
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !required.contains($0) }
     }
 
     /// A reply that never started: dropped, or kept on screen with its error.
