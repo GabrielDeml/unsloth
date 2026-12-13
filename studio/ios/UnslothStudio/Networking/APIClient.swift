@@ -272,23 +272,27 @@ actor APIClient {
 
     // MARK: Requests
 
+    /// `body` is encoded as JSON, unless it is `Data`, which is sent as is
+    /// with `contentType` (a multipart upload, say).
     @discardableResult
     func send(
         _ method: String,
         _ path: String,
         query: [URLQueryItem] = [],
         body: Any? = nil,
+        contentType: String = "application/json",
         authenticated: Bool = true,
         timeout: TimeInterval = 60
     ) async throws -> JSONValue {
-        let payload = try body.map { try JSON.encode($0) }
+        let payload = try body.map { try $0 as? Data ?? JSON.encode($0) }
         var didRefresh = false
 
         while true {
-            let request = try makeRequest(
+            var request = try makeRequest(
                 method, path, query: query, body: payload,
                 authenticated: authenticated, timeout: timeout
             )
+            if payload != nil { request.setValue(contentType, forHTTPHeaderField: "Content-Type") }
             let data: Data
             let response: URLResponse
             do {

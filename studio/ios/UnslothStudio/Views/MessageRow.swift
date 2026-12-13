@@ -41,13 +41,22 @@ private struct UserMessageView: View {
         VStack(alignment: .trailing, spacing: 6) {
             let images = message.imageSources
             if !images.isEmpty {
-                HStack(spacing: 6) {
-                    ForEach(Array(images.prefix(4).enumerated()), id: \.offset) { _, source in
-                        MessageImage(source: source)
-                            .frame(width: images.count == 1 ? 200 : 96, height: images.count == 1 ? 200 : 96)
-                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                // Rows of three, so any number of images fits a phone's width.
+                VStack(alignment: .trailing, spacing: 6) {
+                    ForEach(Array(stride(from: 0, to: images.count, by: 3)), id: \.self) { start in
+                        HStack(spacing: 6) {
+                            ForEach(start..<min(start + 3, images.count), id: \.self) { index in
+                                MessageImage(source: images[index])
+                                    .frame(width: images.count == 1 ? 200 : 96, height: images.count == 1 ? 200 : 96)
+                                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            }
+                        }
                     }
                 }
+            }
+            let documents = message.attachments.filter { !$0.isImage }
+            if !documents.isEmpty {
+                SentDocumentsView(attachments: documents)
             }
             if !message.text.isEmpty {
                 Text(message.text)

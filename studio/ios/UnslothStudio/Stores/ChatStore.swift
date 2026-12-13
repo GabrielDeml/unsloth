@@ -579,9 +579,9 @@ final class ChatStore {
     /// Returns whether the message was accepted, so the composer keeps the
     /// draft when it was not.
     @discardableResult
-    func send(text: String, images: [PendingImage] = []) -> Bool {
+    func send(text: String, images: [PendingImage] = [], documents: [MessageAttachment] = []) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard canSend, !(trimmed.isEmpty && images.isEmpty) else { return false }
+        guard canSend, !(trimmed.isEmpty && images.isEmpty && documents.isEmpty) else { return false }
         guard hasModel else {
             banner = "Choose a model first — tap the model name at the top."
             return false
@@ -616,8 +616,8 @@ final class ChatStore {
             createdAt: Self.stamp(after: messages.last)
         )
         user.attachments = images.map {
-            MessageAttachment(id: $0.id, name: "photo.jpg", contentType: "image/jpeg", dataURL: $0.dataURL)
-        }
+            MessageAttachment(id: $0.id, name: $0.name, contentType: "image/jpeg", dataURL: $0.dataURL)
+        } + documents
         messages.append(user)
 
         startGeneration(thread: thread, unsavedUserMessage: user)
@@ -904,12 +904,13 @@ final class ChatStore {
         for message in history {
             switch message.role {
             case .user:
-                // Documents attached in the web app travel as their extracted text.
+                // Documents travel as their stored text, which already carries
+                // the file's label, joined the way the web app joins them.
                 let documents = message.attachments.compactMap { attachment -> String? in
-                    guard let text = attachment.text, !text.isEmpty else { return nil }
-                    return "[\(attachment.name)]\n\(text)"
+                    guard !attachment.isImage, let text = attachment.text, !text.isEmpty else { return nil }
+                    return text
                 }
-                let text = ([message.text] + documents).filter { !$0.isEmpty }.joined(separator: "\n\n")
+                let text = ([message.text] + documents).filter { !$0.isEmpty }.joined(separator: "\n")
                 let images = message.imageSources
                 if images.isEmpty {
                     guard !text.isEmpty else { continue }

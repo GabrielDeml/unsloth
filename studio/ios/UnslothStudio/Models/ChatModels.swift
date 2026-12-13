@@ -238,9 +238,10 @@ struct ChatMessage: Identifiable, Equatable {
         attachments = json["attachments"].array.compactMap { item in
             guard let id = item["id"].string else { return nil }
             let image = item["content"].array.first { $0["type"].string == "image" }?["image"].string
+            // Joined as the web app joins text parts when it sends the turn.
             let text = item["content"].array
                 .compactMap { $0["type"].string == "text" ? $0["text"].string : nil }
-                .joined(separator: "\n\n")
+                .joined(separator: "\n")
             return MessageAttachment(
                 id: id,
                 name: item["name"].string ?? "Attachment",
@@ -338,13 +339,15 @@ struct ChatMessage: Identifiable, Equatable {
                 if let raw = attachment.raw, let stored = raw.any as? [String: Any] { return stored }
                 var item: [String: Any] = [
                     "id": attachment.id,
-                    "type": attachment.isImage ? "image" : "file",
+                    "type": attachment.isImage ? "image" : "document",
                     "name": attachment.name,
                     "contentType": attachment.contentType,
                     "status": ["type": "complete"],
                 ]
                 if let dataURL = attachment.dataURL {
                     item["content"] = [["type": "image", "image": dataURL]]
+                } else if let text = attachment.text {
+                    item["content"] = [["type": "text", "text": text]]
                 } else {
                     item["content"] = [[String: Any]]()
                 }
@@ -594,10 +597,12 @@ struct ModelLoadProgress: Equatable {
 
 // MARK: - Pending attachments (composer)
 
-struct PendingImage: Identifiable, Equatable {
+struct PendingImage: Identifiable, Equatable, @unchecked Sendable {
     let id = UUID().uuidString.lowercased()
+    /// A small copy for the composer chip; the full image lives only in `dataURL`.
     var image: UIImage
     var dataURL: String
+    var name = "photo.jpg"
 
     /// Downscales and JPEG-encodes a picked photo so the request body stays small.
     init?(image: UIImage, maxDimension: CGFloat = 1568) {
@@ -613,7 +618,11 @@ struct PendingImage: Identifiable, Equatable {
             image.draw(in: CGRect(origin: .zero, size: size))
         }
         guard let data = resized.jpegData(compressionQuality: 0.82) else { return nil }
-        self.image = resized
+        let side: CGFloat = 192
+        let thumbScale = min(1, side / max(size.width, size.height, 1))
+        self.image = resized.preparingThumbnail(
+            of: CGSize(width: size.width * thumbScale, height: size.height * thumbScale)
+        ) ?? resized
         self.dataURL = "data:image/jpeg;base64," + data.base64EncodedString()
     }
 }

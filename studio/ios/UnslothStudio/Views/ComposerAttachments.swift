@@ -1,0 +1,345 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026-present the Unsloth AI Inc. team. All rights reserved. See /studio/LICENSE.AGPL-3.0
+
+import PDFKit
+import PhotosUI
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// What the composer holds besides the text: images and documents waiting to
+/// be sent, and the offer to attach a YouTube transcript. Files are read when
+/// they are picked, so Send never waits on an upload.
+@MainActor
+@Observable
+final class ComposerAttachments {
+    private(set) var images: [PendingImage] = []
+    private(set) var documents: [PendingDocument] = []
+    /// Image batches still being read and downscaled; Send waits for them.
+    private(set) var imageImports = 0
+    private(set) var transcript: TranscriptState?
+    /// YouTube links the user attached or dismissed, so they are not offered again.
+    private(set) var settledLinks = Set<String>()
+
+    enum TranscriptState: Equatable {
+        case fetching(url: String)
+        case failed(url: String, message: String)
+
+        var url: String {
+            switch self {
+            case .fetching(let url), .failed(let url, _): return url
+            }
+        }
+    }
+
+    @ObservationIgnored private var tasks: [String: Task<Void, Never>] = [:]
+
+    var isEmpty: Bool { images.isEmpty && documents.isEmpty }
+
+    /// Nothing is still being read, and nothing failed that would be lost.
+    var isReadyToSend: Bool {
+        imageImports == 0 && documents.allSatisfy { $0.attachment != nil }
+    }
+
+    var readyDocuments: [MessageAttachment] { documents.compactMap(\.attachment) }
+
+    // MARK: Removing
+
+    func remove(imageID: String) {
+        images.removeAll { $0.id == imageID }
+    }
+
+    func remove(documentID: String) {
+        tasks.removeValue(forKey: documentID)?.cancel()
+        documents.removeAll { $0.id == documentID }
+    }
+
+    func discardImages() {
+        for (key, task) in tasks where key.hasPrefix("images-") {
+            task.cancel()
+            tasks[key] = nil
+        }
+        imageImports = 0
+        images = []
+    }
+
+    func discardAll() {
+        tasks.values.forEach { $0.cancel() }
+        tasks = [:]
+        imageImports = 0
+        images = []
+        documents = []
+        transcript = nil
+    }
+
+    private func run(_ key: String, _ work: @escaping @MainActor () async -> Void) {
+        tasks[key] = Task { [weak self] in
+            await work()
+            if !Task.isCancelled { self?.tasks[key] = nil }
+        }
+    }
+
+    // MARK: Images
+
+    func addPhotos(_ items: [PhotosPickerItem], chat: ChatStore) {
+        importImages(items.map { .photo($0) }, chat: chat)
+    }
+
+    func addImages(_ pictures: [UIImage], chat: ChatStore) {
+        importImages(pictures.map { .picture($0) }, chat: chat)
+    }
+
+    private enum ImageSource {
+        case photo(PhotosPickerItem)
+        case file(URL)
+        case picture(UIImage)
+    }
+
+    /// Every image source ends here: read one at a time, checked against the
+    /// web app's size limit, and downscaled off the main thread.
+    private func importImages(_ sources: [ImageSource], chat: ChatStore) {
+        guard !sources.isEmpty else { return }
+        imageImports += 1
+        run("images-" + UUID().uuidString) { [weak self] in
+            let limit = AttachmentLimits.imageBytes
+            var loaded: [PendingImage] = []
+            var tooLarge: [String] = []
+            var failed = 0
+            for source in sources {
+                guard !Task.isCancelled else { return }
+                var image: PendingImage?
+                switch source {
+                case .photo(let item):
+                    guard let data = try? await item.loadTransferable(type: Data.self) else { break }
+                    guard data.count <= limit else {
+                        tooLarge.append("This photo")
+                        continue
+                    }
+                    image = await Self.normalize { UIImage(data: data) }
+                case .file(let url):
+                    let name = url.lastPathComponent
+                    switch await Self.read(url, limit: limit) {
+                    case .tooLarge:
+                        tooLarge.append(name)
+                        continue
+                    case .failed:
+                        break
+                    case .data(let data):
+                        image = await Self.normalize { UIImage(data: data) }
+                        image?.name = (name as NSString).deletingPathExtension + ".jpg"
+                    }
+                case .picture(let picture):
+                    image = await Self.normalize { picture }
+                }
+                if let image { loaded.append(image) } else { failed += 1 }
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.imageImports = max(0, self.imageImports - 1)
+            self.images += loaded
+            let megabytes = AttachmentLimits.megabytes(limit)
+            if tooLarge.count == 1 {
+                chat.banner = "\(tooLarge[0]) is over the \(megabytes) MB image limit."
+            } else if tooLarge.count > 1 {
+                chat.banner = "\(tooLarge.count) images are over the \(megabytes) MB image limit."
+            } else if failed > 0 {
+                chat.banner = failed == 1 ? "One image couldn't be added." : "\(failed) images couldn't be added."
+            }
+        }
+    }
+
+    private nonisolated static func normalize(_ decode: @escaping @Sendable () -> UIImage?) async -> PendingImage? {
+        await Task.detached(priority: .userInitiated) {
+            decode().flatMap { PendingImage(image: $0) }
+        }.value
+    }
+
+    // MARK: Files
+
+    /// Files picked in the Files app: pictures join the images, everything
+    /// else is read as a document.
+    func addFiles(_ urls: [URL], chat: ChatStore) {
+        var pictures: [ImageSource] = []
+        for url in urls {
+            let name = url.lastPathComponent
+            guard DocumentText.isPicture(name) else {
+                addDocument(url, chat: chat)
+                continue
+            }
+            if chat.canAttachImages {
+                pictures.append(.file(url))
+            } else {
+                chat.banner = "The selected model can't read images, so \(name) wasn't attached."
+            }
+        }
+        importImages(pictures, chat: chat)
+    }
+
+    private func addDocument(_ url: URL, chat: ChatStore) {
+        let name = url.lastPathComponent
+        let type = UTType(filenameExtension: url.pathExtension) ?? .data
+        let plainText = DocumentText.isPlainText(type)
+        let limit = plainText ? AttachmentLimits.textBytes : AttachmentLimits.documentBytes
+        let document = PendingDocument(name: name, contentType: type.preferredMIMEType ?? "application/octet-stream")
+        documents.append(document)
+
+        run(document.id) { [weak self] in
+            let outcome: ReadOutcome
+            switch await Self.read(url, limit: limit) {
+            case .tooLarge:
+                let kind = plainText ? "text files" : "documents"
+                outcome = ReadOutcome(
+                    state: .failed("Too large"),
+                    notice: "\(name) is over the \(AttachmentLimits.megabytes(limit)) MB limit for \(kind)."
+                )
+            case .failed:
+                outcome = ReadOutcome(state: .failed("Couldn't open"), notice: "Couldn't open \(name).")
+            case .data(let data):
+                outcome = await Self.documentText(data, name: name, type: type, plainText: plainText, chat: chat)
+            }
+            // A document removed or discarded meanwhile leaves no trace.
+            guard let self, !Task.isCancelled,
+                  let index = self.documents.firstIndex(where: { $0.id == document.id }) else { return }
+            self.documents[index].state = outcome.state
+            if let error = outcome.error {
+                chat.report(error, prefix: "Couldn't read \(name). ")
+            } else if let notice = outcome.notice {
+                chat.banner = notice
+            }
+        }
+    }
+
+    private struct ReadOutcome {
+        var state: PendingDocument.State
+        /// Shown in the banner: a limit that was hit, or a server warning.
+        var notice: String?
+        /// Reported through the store, which also catches a lost session.
+        var error: Error?
+    }
+
+    /// Reads a document's text the way the web app does: plain text on the
+    /// device, everything else on the server, with PDFKit standing in for a
+    /// server that cannot read PDFs.
+    private static func documentText(
+        _ data: Data, name: String, type: UTType, plainText: Bool, chat: ChatStore
+    ) async -> ReadOutcome {
+        let empty = ReadOutcome(state: .failed("No text"), notice: "\(name) has no text to read.")
+        if plainText, let text = await decodeText(data) {
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return empty }
+            return ReadOutcome(state: .ready(DocumentText.stored(name: name, text: text)))
+        }
+        var extracted: ChatStore.ExtractedText?
+        var sessionError: Error?
+        do {
+            extracted = try await chat.extractText(
+                of: data, name: name, contentType: type.preferredMIMEType ?? "application/octet-stream"
+            )
+        } catch is CancellationError {
+            return ReadOutcome(state: .failed("Cancelled"))
+        } catch {
+            guard type.conforms(to: .pdf), let local = await pdfText(data) else {
+                return ReadOutcome(state: .failed("Couldn't read"), error: error)
+            }
+            extracted = local
+            // Read on the device, but a lost session still needs signing in again.
+            if ChatStore.isSessionError(error) { sessionError = error }
+        }
+        guard let extracted, !extracted.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return empty
+        }
+        var notice: String?
+        if let warning = extracted.warning, !warning.isEmpty {
+            notice = warning
+        } else if extracted.truncated {
+            notice = "\(name) is long, so only its first \(AttachmentLimits.megabytes(AttachmentLimits.textBytes)) MB of text is attached."
+        }
+        let text = extracted.truncated ? extracted.text + DocumentText.truncationNote : extracted.text
+        return ReadOutcome(state: .ready(DocumentText.stored(name: name, text: text)), notice: notice, error: sessionError)
+    }
+
+    private nonisolated static func decodeText(_ data: Data) async -> String? {
+        await Task.detached(priority: .userInitiated) {
+            guard var text = String(data: data, encoding: .utf8) else { return nil }
+            if text.hasPrefix("\u{FEFF}") { text.removeFirst() }
+            return text
+        }.value
+    }
+
+    /// On-device PDF text, capped like the server's.
+    private nonisolated static func pdfText(_ data: Data) async -> ChatStore.ExtractedText? {
+        await Task.detached(priority: .userInitiated) {
+            guard let text = PDFDocument(data: data)?.string,
+                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            let limit = AttachmentLimits.textBytes
+            guard text.utf8.count > limit else { return ChatStore.ExtractedText(text: text, truncated: false) }
+            let clipped = String(decoding: text.utf8.prefix(limit), as: UTF8.self)
+            return ChatStore.ExtractedText(text: clipped, truncated: true)
+        }.value
+    }
+
+    private enum FileRead {
+        case data(Data)
+        case tooLarge
+        case failed
+    }
+
+    /// Reads a picked file, downloading it first if it is in iCloud.
+    private nonisolated static func read(_ url: URL, limit: Int) async -> FileRead {
+        await Task.detached(priority: .userInitiated) {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            var result = FileRead.failed
+            var coordinationError: NSError?
+            NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinationError) { readable in
+                let size = (try? readable.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+                if size > limit {
+                    result = .tooLarge
+                } else if let data = try? Data(contentsOf: readable) {
+                    result = data.count > limit ? .tooLarge : .data(data)
+                }
+            }
+            return result
+        }.value
+    }
+
+    // MARK: YouTube transcripts
+
+    /// The link to offer a transcript for: the one being fetched or that
+    /// failed, else the first video link in the draft not yet handled.
+    func transcriptLink(in draft: String) -> String? {
+        if let transcript { return transcript.url }
+        guard let link = YouTubeLink.first(in: draft), !settledLinks.contains(link) else { return nil }
+        return link
+    }
+
+    func attachTranscript(_ url: String, chat: ChatStore) {
+        guard transcript == nil else { return }
+        transcript = .fetching(url: url)
+        run("transcript") { [weak self] in
+            do {
+                let result = try await chat.youTubeTranscript(url: url)
+                guard let self, !Task.isCancelled else { return }
+                let name = result.fileName
+                self.documents.append(PendingDocument(
+                    name: name, contentType: "text/plain",
+                    state: .ready(DocumentText.stored(name: name, text: result.fileText))
+                ))
+                self.settledLinks.insert(url)
+                self.transcript = nil
+            } catch {
+                guard let self, !Task.isCancelled, !(error is CancellationError) else { return }
+                // A signed-out session goes to the app shell; anything else is
+                // shown quietly in the offer itself.
+                if ChatStore.isSessionError(error) { chat.report(error) }
+                let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                self.transcript = .failed(url: url, message: message)
+            }
+        }
+    }
+
+    func dismissTranscript(_ url: String) {
+        settledLinks.insert(url)
+        if transcript?.url == url {
+            tasks.removeValue(forKey: "transcript")?.cancel()
+            transcript = nil
+        }
+    }
+}

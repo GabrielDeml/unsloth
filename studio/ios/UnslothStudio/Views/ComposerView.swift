@@ -14,17 +14,19 @@ struct ComposerView: View {
     @Binding var editing: ChatMessage?
     var focused: FocusState<Bool>.Binding
 
-    @State private var images: [PendingImage] = []
+    @State private var attachments = ComposerAttachments()
     @State private var pickerItems: [PhotosPickerItem] = []
-    /// Photos still being read from the library; Send waits for them.
-    @State private var importsInFlight = 0
-    @State private var importTask: Task<Void, Never>?
+    @State private var showPhotos = false
+    @State private var showCamera = false
+    @State private var showFiles = false
+    @State private var showPrompts = false
+    @State private var clipboardHasImage = false
 
     private var chat: ChatStore { app.chat }
 
     private var canSubmit: Bool {
-        chat.canSend && chat.hasModel && importsInFlight == 0
-            && !(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && images.isEmpty)
+        chat.canSend && chat.hasModel && attachments.isReadyToSend
+            && !(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.isEmpty)
     }
 
     var body: some View {
@@ -49,41 +51,15 @@ struct ComposerView: View {
                 .foregroundStyle(Theme.mutedForeground)
                 .padding(.leading, 6)
             }
-            if !images.isEmpty || importsInFlight > 0 {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        if importsInFlight > 0 {
-                            ProgressView()
-                                .frame(width: 64, height: 64)
-                                .background(
-                                    Theme.secondary,
-                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                )
-                                .accessibilityLabel("Adding photos")
-                        }
-                        ForEach(images) { item in
-                            Image(uiImage: item.image)
-                                .resizable()
-                                .scaledToFill()
-                                .frame(width: 64, height: 64)
-                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                .overlay(alignment: .topTrailing) {
-                                    Button {
-                                        images.removeAll { $0.id == item.id }
-                                    } label: {
-                                        Image(systemName: "xmark.circle.fill")
-                                            .font(.system(size: 18))
-                                            .symbolRenderingMode(.palette)
-                                            .foregroundStyle(.white, .black.opacity(0.65))
-                                    }
-                                    .offset(x: 6, y: -6)
-                                    .accessibilityLabel("Remove image")
-                                }
-                        }
-                    }
-                    .padding(.top, 6)
-                    .padding(.trailing, 6)
-                }
+            if editing == nil, let link = attachments.transcriptLink(in: text) {
+                TranscriptOfferRow(
+                    state: attachments.transcript,
+                    onAttach: { attachments.attachTranscript(link, chat: chat) },
+                    onDismiss: { attachments.dismissTranscript(link) }
+                )
+            }
+            if !attachments.isEmpty || attachments.imageImports > 0 {
+                ComposerAttachmentStrip(attachments: attachments)
             }
 
             TextField("Ask anything", text: $text, axis: .vertical)
@@ -95,19 +71,18 @@ struct ComposerView: View {
                 .padding(.top, 4)
 
             HStack(spacing: 8) {
-                if chat.canAttachImages, editing == nil {
-                    PhotosPicker(
-                        selection: $pickerItems,
-                        maxSelectionCount: 4,
-                        matching: .images
-                    ) {
+                if editing == nil {
+                    Menu {
+                        attachMenu
+                    } label: {
                         Image(systemName: "plus")
                             .font(.system(size: 17, weight: .medium))
                             .frame(width: 36, height: 36)
                             .foregroundStyle(Theme.iconForeground)
                             .background(Theme.secondary, in: Circle())
                     }
-                    .accessibilityLabel("Attach image")
+                    .menuOrder(.fixed)
+                    .accessibilityLabel("Attach")
                 }
 
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -150,17 +125,86 @@ struct ComposerView: View {
         )
         .compositingGroup()
         .shadow(color: .black.opacity(0.10), radius: 8, x: 0, y: 2)
+        .photosPicker(
+            isPresented: $showPhotos, selection: $pickerItems, maxSelectionCount: nil,
+            matching: .images, preferredItemEncoding: .current
+        )
+        .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            switch result {
+            case .success(let urls): attachments.addFiles(urls, chat: chat)
+            case .failure: chat.banner = "Couldn't open that file. Try choosing it again."
+            }
+        }
+        .fullScreenCover(isPresented: $showCamera) {
+            CameraPicker { attachments.addImages([$0], chat: chat) }
+                .ignoresSafeArea()
+        }
+        .sheet(isPresented: $showPrompts) {
+            SavedPromptsSheet(onPick: insertPrompt)
+        }
         .onChange(of: pickerItems) { _, items in
             guard !items.isEmpty else { return }
-            importTask = Task { await importPhotos(items) }
+            attachments.addPhotos(items, chat: chat)
+            pickerItems = []
         }
         .onChange(of: chat.canAttachImages) { _, allowed in
-            if !allowed { discardImages() }
+            if !allowed { attachments.discardImages() }
         }
         .onChange(of: editing?.id) { _, id in
             // An edit keeps the original message's attachments, not new ones.
-            if id != nil { discardImages() }
+            if id != nil { attachments.discardAll() }
         }
+        .onAppear(perform: refreshClipboard)
+        .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
+            refreshClipboard()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            refreshClipboard()
+        }
+    }
+
+    /// Images for vision models only; documents and prompts work with any model.
+    @ViewBuilder
+    private var attachMenu: some View {
+        if chat.canAttachImages {
+            Button("Photo library", systemImage: "photo.on.rectangle") { showPhotos = true }
+            if CameraPicker.isAvailable {
+                Button("Take photo", systemImage: "camera") { showCamera = true }
+            }
+        }
+        Button("Choose files", systemImage: "folder") { showFiles = true }
+        if chat.canAttachImages, clipboardHasImage {
+            Button("Paste image", systemImage: "doc.on.clipboard") { pasteImages() }
+        }
+        Divider()
+        Button("Saved prompts", systemImage: "text.bubble") { showPrompts = true }
+    }
+
+    /// Whether the clipboard holds an image. Checking does not read it, so
+    /// iOS asks for paste permission only when Paste image is chosen.
+    private func refreshClipboard() {
+        let hasImage = UIPasteboard.general.hasImages
+        if hasImage != clipboardHasImage { clipboardHasImage = hasImage }
+    }
+
+    private func pasteImages() {
+        let pasted = UIPasteboard.general.images ?? []
+        if pasted.isEmpty {
+            chat.banner = "There's no image on the clipboard to paste."
+        } else {
+            attachments.addImages(pasted, chat: chat)
+        }
+    }
+
+    /// Adds a saved prompt at the end of the draft, on its own paragraph.
+    private func insertPrompt(_ prompt: String) {
+        if text.isEmpty {
+            text = prompt
+        } else {
+            let trailingBreaks = text.reversed().prefix { $0 == "\n" }.count
+            text += String(repeating: "\n", count: max(0, 2 - trailingBreaks)) + prompt
+        }
+        focused.wrappedValue = true
     }
 
     @ViewBuilder
@@ -223,41 +267,13 @@ struct ComposerView: View {
         if let original = editing {
             accepted = chat.resend(editing: original, text: text)
         } else {
-            accepted = chat.send(text: text, images: images)
+            accepted = chat.send(text: text, images: attachments.images, documents: attachments.readyDocuments)
         }
         guard accepted else { return }
         Haptics.tap()
         text = ""
         editing = nil
-        discardImages()
-    }
-
-    private func discardImages() {
-        importTask?.cancel()
-        importTask = nil
-        importsInFlight = 0
-        images = []
-        pickerItems = []
-    }
-
-    private func importPhotos(_ items: [PhotosPickerItem]) async {
-        importsInFlight += 1
-        var loaded: [PendingImage] = []
-        for item in items {
-            guard let data = try? await item.loadTransferable(type: Data.self),
-                  let image = UIImage(data: data),
-                  let pending = PendingImage(image: image) else { continue }
-            loaded.append(pending)
-        }
-        // Cancelled means the composer was cleared while photos were loading.
-        guard !Task.isCancelled else { return }
-        importsInFlight = max(0, importsInFlight - 1)
-        images = Array((images + loaded).prefix(4))
-        pickerItems = []
-        if loaded.count < items.count {
-            let missing = items.count - loaded.count
-            chat.banner = missing == 1 ? "One photo couldn't be added." : "\(missing) photos couldn't be added."
-        }
+        attachments.discardAll()
     }
 }
 
