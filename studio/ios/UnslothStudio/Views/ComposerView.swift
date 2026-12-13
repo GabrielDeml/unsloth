@@ -74,7 +74,7 @@ struct ComposerView: View {
                 .font(.body)
                 .foregroundStyle(Theme.foreground)
                 .focused(focused)
-                .onKeyPress(keys: [.return, .escape], phases: [.down, .repeat], action: handleKey)
+                .onKeyPress(keys: [.return], phases: [.down, .repeat], action: handleKey)
                 .padding(.horizontal, 6)
                 .padding(.top, 4)
 
@@ -268,6 +268,12 @@ struct ComposerView: View {
         guard canSubmit else { return }
         // The draft is cleared only once the store has taken the message.
         if let original = editing {
+            // Deleted, or on a version of the chat that is no longer shown.
+            guard chat.messages.contains(where: { $0.id == original.id }) else {
+                chat.banner = "That message is no longer in this chat."
+                endEditing()
+                return
+            }
             guard chat.resend(editing: original, text: text) else { return }
             Haptics.tap()
             endEditing()
@@ -289,31 +295,19 @@ struct ComposerView: View {
         text = chat.drafts.text(for: chat.currentThreadID)
     }
 
-    /// Return and Escape from a hardware keyboard; the on-screen keyboard
-    /// sends no key presses, so typing there is unchanged. Return follows the
-    /// account's send preference, and answers a pending tool approval when
-    /// the draft is empty; Escape denies it.
+    /// Return from a hardware keyboard, following the account's send
+    /// preference; the on-screen keyboard sends no key presses, so typing
+    /// there is unchanged. Tool approvals are never answered from the
+    /// keyboard: the card may not be on screen.
     private func handleKey(_ press: KeyPress) -> KeyPress.Result {
-        let approval = chat.pendingApproval
-        if press.key == .escape {
-            guard let approval else { return .ignored }
-            if press.phase == .down { chat.decide(approval, allow: false) }
-            return .handled
-        }
         guard chat.sendShortcut.sends(modifiers: press.modifiers, draft: text) else { return .ignored }
-        // A held key sends once.
-        guard press.phase == .down else { return .handled }
-        if chat.isGenerating {
-            if let approval, text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                chat.decide(approval, allow: true)
-            }
-        } else {
-            primaryAction()
-            // The field lets go of the keyboard once Return is handled;
-            // take it back so the next message can be typed straight away.
-            let focus = focused
-            Task { @MainActor in focus.wrappedValue = true }
-        }
+        // A held key sends once, and Return never stops a running reply.
+        guard press.phase == .down, !chat.isGenerating else { return .handled }
+        primaryAction()
+        // The field lets go of the keyboard once Return is handled;
+        // take it back so the next message can be typed straight away.
+        let focus = focused
+        Task { @MainActor in focus.wrappedValue = true }
         return .handled
     }
 }

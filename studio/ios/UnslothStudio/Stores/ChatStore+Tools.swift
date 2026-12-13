@@ -50,7 +50,7 @@ final class ChatTools {
     init() {
         codeEnabled = defaults.bool(forKey: Keys.code)
         mcpEnabled = defaults.bool(forKey: Keys.mcp)
-        permissionMode = defaults.string(forKey: Keys.permission).flatMap(ToolPermissionMode.init(rawValue:)) ?? .ask
+        permissionMode = defaults.string(forKey: Keys.permission).flatMap(ToolPermissionMode.init(rawValue:)) ?? .auto
     }
 }
 
@@ -86,14 +86,34 @@ extension ChatStore {
         return threadID
     }
 
+    /// The approval mode for a chat: every call asks when either this device
+    /// or the chat itself (as set in the web app) says so.
+    func permissionMode(threadID: String) -> ToolPermissionMode {
+        let stored = threads.first { $0.id == threadID }?.settings?.values["permissionMode"]?.string
+        return stored == ToolPermissionMode.ask.rawValue ? .ask : tools.permissionMode
+    }
+
     /// The tool fields of a chat request, as the web app sends them.
     func toolRequestFields(threadID: String) -> [String: Any] {
         var names: [String] = []
         if settings.webSearchEnabled, canSearchWeb { names.append("web_search") }
         if tools.codeEnabled, canRunCode { names += ["python", "terminal", "edit_file", "view_image"] }
         let mcp = tools.mcpEnabled && canUseMCP
-        guard !names.isEmpty || mcp else { return ["enable_tools": false] }
-        let mode = tools.permissionMode
+        let mode = permissionMode(threadID: threadID)
+        guard !names.isEmpty || mcp else {
+            guard cloudModel == nil else { return ["enable_tools": false] }
+            // A server started with tools forced on runs them anyway, so it
+            // is still told which to offer (none) and when to ask.
+            var off: [String: Any] = [
+                "enable_tools": false,
+                "enabled_tools": [String](),
+                "permission_mode": mode.rawValue,
+                "sandbox_level": "high",
+                "bypass_permissions": false,
+            ]
+            if mode == .ask { off["confirm_tool_calls"] = true }
+            return off
+        }
         var fields: [String: Any] = [
             "enable_tools": true,
             "enabled_tools": names,

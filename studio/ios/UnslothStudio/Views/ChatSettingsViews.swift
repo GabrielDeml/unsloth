@@ -96,6 +96,7 @@ struct AdvancedSamplingSection: View {
                     if let value = settings.advancedSampling[row.key.rawValue] {
                         SliderRow(
                             title: row.title,
+                            showsTitle: false,
                             value: Binding(
                                 get: { value },
                                 set: { settings.advancedSampling[row.key.rawValue] = $0 }
@@ -158,27 +159,46 @@ struct AdvancedSamplingSection: View {
     }
 }
 
-/// A labelled slider with its value.
+/// A slider with its value, under its title or, where the row above
+/// already names it, beside the value alone.
 struct SliderRow: View {
     let title: String
+    var showsTitle = true
     @Binding var value: Double
     let range: ClosedRange<Double>
     let step: Double
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(title)
-                Spacer()
-                Text(formatted)
-                    .monospacedDigit()
-                    .foregroundStyle(Theme.mutedForeground)
+        if showsTitle {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(title)
+                    Spacer()
+                    valueLabel
+                }
+                .accessibilityHidden(true)
+                slider
             }
-            .accessibilityHidden(true)
-            Slider(value: $value, in: range, step: step)
-                .accessibilityLabel(title)
-                .accessibilityValue(formatted)
+        } else {
+            HStack(spacing: 12) {
+                slider
+                valueLabel
+                    .frame(minWidth: 44, alignment: .trailing)
+                    .accessibilityHidden(true)
+            }
         }
+    }
+
+    private var slider: some View {
+        Slider(value: $value, in: range, step: step)
+            .accessibilityLabel(title)
+            .accessibilityValue(formatted)
+    }
+
+    private var valueLabel: some View {
+        Text(formatted)
+            .monospacedDigit()
+            .foregroundStyle(Theme.mutedForeground)
     }
 
     private var formatted: String {

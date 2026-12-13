@@ -49,7 +49,7 @@ struct ToolCallCard: View {
             }
             let images = call.images
             if !images.isEmpty {
-                ToolImagesView(images: images)
+                ToolImagesView(images: images, callID: call.id)
             }
         }
     }
@@ -279,7 +279,6 @@ private struct ToolApprovalCard: View {
         } label: {
             capsule(call.imageDisclosure == nil ? "Allow" : "Share once", primary: true)
         }
-        .keyboardShortcut(.defaultAction)
         if call.imageDisclosure == nil {
             Button {
                 app.chat.decide(call, allow: true, always: true)
@@ -295,7 +294,6 @@ private struct ToolApprovalCard: View {
         } label: {
             capsule("Deny", primary: false)
         }
-        .keyboardShortcut(.cancelAction)
     }
 
     private func capsule(_ title: String, primary: Bool) -> some View {
@@ -406,12 +404,13 @@ struct ToolTextBox: View {
 /// Images a call produced, side by side; tapping one opens it full screen.
 private struct ToolImagesView: View {
     let images: [ToolImage]
+    let callID: String
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(images) { image in
-                    ToolImageThumbnail(image: image, large: images.count == 1)
+                    ToolImageThumbnail(image: image, callID: callID, large: images.count == 1)
                 }
             }
         }
@@ -422,6 +421,7 @@ private struct ToolImagesView: View {
 private struct ToolImageThumbnail: View {
     @Environment(AppModel.self) private var app
     let image: ToolImage
+    let callID: String
     let large: Bool
 
     @State private var loaded: UIImage?
@@ -476,12 +476,12 @@ private struct ToolImageThumbnail: View {
 
     private func load() async {
         if loaded != nil { return }
-        if let cached = ToolImageLoader.cached(image) {
+        if let cached = ToolImageLoader.cached(image, call: callID) {
             loaded = cached
             return
         }
         do {
-            let fetched = try await ToolImageLoader.load(image, api: app.chat.api)
+            let fetched = try await ToolImageLoader.load(image, call: callID, api: app.chat.api)
             guard !Task.isCancelled else { return }
             loaded = fetched
         } catch {
@@ -502,11 +502,16 @@ enum ToolImageLoader {
 
     private struct Unreadable: Error {}
 
-    static func cached(_ image: ToolImage) -> UIImage? {
-        cache.object(forKey: image.id as NSString)
+    /// Kept per call: a later call can write a new picture to the same file.
+    private static func key(_ image: ToolImage, call: String) -> NSString {
+        "\(call)|\(image.id)" as NSString
     }
 
-    static func load(_ image: ToolImage, api: APIClient) async throws -> UIImage {
+    static func cached(_ image: ToolImage, call: String) -> UIImage? {
+        cache.object(forKey: key(image, call: call))
+    }
+
+    static func load(_ image: ToolImage, call: String, api: APIClient) async throws -> UIImage {
         let data: Data
         switch image {
         case .sandbox(let session, let file):
@@ -518,7 +523,7 @@ enum ToolImageLoader {
         }
         guard let decoded = UIImage(data: data) else { throw Unreadable() }
         let prepared = await decoded.byPreparingForDisplay() ?? decoded
-        cache.setObject(prepared, forKey: image.id as NSString, cost: data.count)
+        cache.setObject(prepared, forKey: key(image, call: call), cost: data.count)
         return prepared
     }
 

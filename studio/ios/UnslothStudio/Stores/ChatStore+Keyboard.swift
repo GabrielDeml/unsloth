@@ -33,16 +33,4 @@ extension ChatStore {
         guard let json = try? await api.send("GET", "/api/settings/client-preferences", timeout: 20) else { return }
         sendShortcut = json["chat"]["sendShortcut"].string.flatMap(SendShortcut.init(rawValue:)) ?? .enter
     }
-
-    /// The tool call of the running reply that waits for the user to allow
-    /// or deny it, if any.
-    var pendingApproval: ToolCall? {
-        guard isGenerating, let last = messages.last, last.role == .assistant else { return nil }
-        for case .toolCall(let call) in last.parts {
-            if let approvalID = call.approvalID, call.result == nil, !decidedApprovals.contains(approvalID) {
-                return call
-            }
-        }
-        return nil
-    }
 }
