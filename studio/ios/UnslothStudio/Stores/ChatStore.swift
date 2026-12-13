@@ -1003,7 +1003,12 @@ final class ChatStore {
         // As in the web app, a reply with nothing for the model is left out
         // with the question it answered, so turns still alternate; the last
         // question stays.
-        let replays = history.map { $0.role == .assistant ? $0.replayTurns(reasoning: replaysReasoning) : [] }
+        // The server refuses any picture for a local model that cannot read
+        // them; a connection drops them itself.
+        let replaysPictures = cloudModel != nil || canAttachImages
+        let replays = history.map {
+            $0.role == .assistant ? $0.replayTurns(reasoning: replaysReasoning, pictures: replaysPictures) : []
+        }
         let abandoned = history.indices.map { history[$0].isAbandonedReplay(replays[$0]) }
         let lastKept = abandoned.lastIndex(of: false) ?? -1
         var kept: [Int] = []

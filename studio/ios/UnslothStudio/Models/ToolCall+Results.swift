@@ -232,7 +232,8 @@ extension ChatMessage {
     /// The reply as the turns the model gets back: text, pictures, calls and
     /// their results, split where the reply moved on after a call. With
     /// `reasoning`, each turn also carries the thinking that led to it.
-    func replayTurns(reasoning includesReasoning: Bool) -> [[String: Any]] {
+    /// Without `pictures` the reply's own pictures are left out.
+    func replayTurns(reasoning includesReasoning: Bool, pictures includesPictures: Bool = true) -> [[String: Any]] {
         var turns: [[String: Any]] = []
         var texts: [String] = []
         var thoughts: [String] = []
@@ -240,7 +241,7 @@ extension ChatMessage {
         var results: [[String: Any]] = []
         var openRound: Int?
         // The reply's own pictures go back once, on its first turn.
-        var images = replayImageParts
+        var images = includesPictures ? replayImageParts : []
         let endedEarly = incompleteReason.map { Self.incompleteLabels[$0] != nil } ?? false
         func flush(force: Bool = false) {
             // Image tokens and audio data are markup for showing that reply,
