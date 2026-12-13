@@ -42,6 +42,9 @@ struct ChatScreen: View {
             let docked = isDocked
             let sidebarWidth = docked ? Self.dockedSidebarWidth : min(geometry.size.width * 0.84, 340)
             let progress = docked ? 0 : drawerProgress(width: sidebarWidth)
+            // In landscape the sidebar starts inside the leading safe area, so
+            // it has that much further to go before it is off the screen.
+            let hiddenShift = sidebarWidth + geometry.safeAreaInsets.leading
 
             ZStack(alignment: .leading) {
                 mainColumn
@@ -80,7 +83,7 @@ struct ChatScreen: View {
                     }
                 }
                 .compositingGroup()
-                .offset(x: docked ? (sidebarHidden ? -sidebarWidth : 0) : (progress - 1) * sidebarWidth)
+                .offset(x: docked ? (sidebarHidden ? -hiddenShift : 0) : (progress - 1) * hiddenShift)
                 // VoiceOver's escape gesture closes the drawer.
                 .accessibilityElement(children: .contain)
                 .accessibilityAction(.escape) { closeDrawer() }
@@ -333,6 +336,7 @@ struct ChatScreen: View {
 
 private struct TranscriptView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Binding var draft: String
     var onChooseModel: () -> Void
     var onEdit: (ChatMessage) -> Void
@@ -531,8 +535,8 @@ private struct TranscriptView: View {
                     Image("Mascot")
                         .resizable()
                         .scaledToFit()
-                        .frame(width: 88, height: 88)
-                        .padding(.bottom, 14)
+                        .frame(width: isShort ? 56 : 88, height: isShort ? 56 : 88)
+                        .padding(.bottom, isShort ? 8 : 14)
                         .accessibilityHidden(true)
                     Text("How can I help?")
                         .font(.title2.weight(.semibold))
@@ -566,13 +570,17 @@ private struct TranscriptView: View {
                     }
                 }
                 .padding(.horizontal, 20)
-                .padding(.top, 72)
+                .padding(.top, isShort ? 12 : 72)
                 .frame(maxWidth: 520)
                 .frame(maxWidth: .infinity)
             }
             .scrollDismissesKeyboard(.interactively)
         }
     }
+
+    /// A phone on its side: the greeting is drawn smaller, so the
+    /// suggestions stay on screen.
+    private var isShort: Bool { verticalSizeClass == .compact }
 
     private static let suggestions: [(icon: String, title: String, prompt: String)] = [
         ("lightbulb", "Explain a concept", "Explain how attention works in a transformer, in plain language."),
