@@ -210,7 +210,15 @@ private struct TranscriptView: View {
     var onChooseModel: () -> Void
     var onEdit: (ChatMessage) -> Void
 
-    @State private var isAtBottom = true
+    /// Whether the view keeps up with new text. Scrolling back turns it off;
+    /// reaching the end again turns it on.
+    @State private var isFollowing = true
+    @State private var lastScroll = ScrollSnapshot()
+    /// How many of the latest messages are laid out. Older ones are added on
+    /// request, which keeps opening a very long chat quick.
+    @State private var shownCount = TranscriptView.pageSize
+
+    private static let pageSize = 40
 
     private var chat: ChatStore { app.chat }
     private let bottomID = "transcript-bottom"
@@ -225,8 +233,15 @@ private struct TranscriptView: View {
             GeometryReader { viewport in
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 24) {
-                        ForEach(chat.messages) { message in
+                    // Not lazy on purpose: a lazy stack guesses the height of
+                    // rows it has not laid out, and with replies that can be
+                    // many screens tall those guesses leave the view on blank
+                    // space. Exact heights keep scrolling to the end reliable.
+                    VStack(alignment: .leading, spacing: 24) {
+                        if chat.messages.count > shownCount {
+                            earlierMessagesButton(proxy)
+                        }
+                        ForEach(chat.messages.suffix(shownCount)) { message in
                             MessageRow(
                                 message: message,
                                 isLast: message.id == chat.messages.last?.id,
@@ -247,30 +262,16 @@ private struct TranscriptView: View {
                     .frame(maxWidth: 760)
                     // Short chats start at the top instead of hugging the composer.
                     .frame(maxWidth: .infinity, minHeight: viewport.size.height, alignment: .top)
-                    .background {
-                        // Where the content ends, measured from the top of
-                        // the scroll view: equal to its height at the bottom.
-                        GeometryReader { content in
-                            Color.clear.preference(
-                                key: ContentBottomKey.self,
-                                value: content.frame(in: .named(scrollSpace)).maxY
-                            )
-                        }
-                    }
+                    .reportingFrame(in: scrollSpace)
                 }
                 .coordinateSpace(name: scrollSpace)
-                .onPreferenceChange(ContentBottomKey.self) { contentBottom in
-                    // Derived from the scroll position alone, so the state
-                    // cannot feed back into the layout that produced it.
-                    guard let contentBottom else { return }
-                    let atBottom = contentBottom <= viewport.size.height + bottomSlack
-                    if atBottom != isAtBottom { isAtBottom = atBottom }
-                }
-                .defaultScrollAnchor(.bottom)
+                .onScrollMetricsChange(viewportHeight: viewport.size.height, updateFollowing)
+                .startingAtBottom()
                 .scrollDismissesKeyboard(.interactively)
                 .overlay(alignment: .bottom) {
-                    if !isAtBottom {
+                    if !isFollowing {
                         Button {
+                            isFollowing = true
                             withAnimation(.snappy) { proxy.scrollTo(bottomID, anchor: .bottom) }
                         } label: {
                             Image(systemName: "arrow.down")
@@ -287,29 +288,62 @@ private struct TranscriptView: View {
                         .accessibilityLabel("Scroll to latest")
                     }
                 }
-                .animation(.snappy(duration: 0.2), value: isAtBottom)
-                .task {
-                    // A lazy stack guesses its height until the last rows are
-                    // laid out, so the default anchor can land past the end
-                    // of a chat with one very tall reply. Go to the real end,
-                    // and once more when that layout has settled.
-                    proxy.scrollTo(bottomID, anchor: .bottom)
-                    try? await Task.sleep(for: .milliseconds(80))
-                    proxy.scrollTo(bottomID, anchor: .bottom)
-                }
+                .animation(.snappy(duration: 0.2), value: isFollowing)
                 .onChange(of: chat.streamTick) { _, _ in
-                    guard isAtBottom else { return }
+                    guard isFollowing else { return }
                     proxy.scrollTo(bottomID, anchor: .bottom)
                 }
                 .onChange(of: chat.messages.count) { old, new in
                     // A new turn always jumps to the tail, even if scrolled up.
                     guard new > old else { return }
+                    isFollowing = true
                     withAnimation(.snappy) { proxy.scrollTo(bottomID, anchor: .bottom) }
                 }
             }
             }
             .id(chat.currentThreadID ?? "new")
         }
+    }
+
+    /// Lays out one more page of older messages, keeping the message that
+    /// was at the top where it is.
+    private func earlierMessagesButton(_ proxy: ScrollViewProxy) -> some View {
+        Button {
+            let anchor = chat.messages.suffix(shownCount).first?.id
+            isFollowing = false
+            shownCount += Self.pageSize
+            guard let anchor else { return }
+            Task { @MainActor in proxy.scrollTo(anchor, anchor: .top) }
+        } label: {
+            Text("Show earlier messages")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(Theme.mutedForeground)
+                .padding(.horizontal, 14)
+                .frame(height: 34)
+                .background(Theme.secondary, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity)
+    }
+
+    /// Decides from one scroll update whether to keep following new text.
+    /// Only the reader moving back toward older messages stops it: text that
+    /// grows faster than the view can scroll must not, or a long reply would
+    /// stop being followed on its own.
+    private func updateFollowing(_ scroll: ScrollMetrics) {
+        let previous = lastScroll.metrics
+        lastScroll.metrics = scroll
+        let movedBack = scroll.top < previous.top - 1
+        // Content that got shorter (a reply being replaced) also moves the
+        // position back, without the reader having done anything.
+        let shrank = scroll.contentHeight < previous.contentHeight - 1
+        var following = isFollowing
+        if movedBack, !shrank, scroll.hiddenBelow > 8 {
+            following = false
+        } else if scroll.hiddenBelow <= bottomSlack, !movedBack || shrank {
+            following = true
+        }
+        if following != isFollowing { isFollowing = following }
     }
 
     @ViewBuilder
@@ -421,12 +455,83 @@ private struct TranscriptView: View {
     }
 }
 
-/// The bottom edge of the transcript's content in the scroll view's space.
-private struct ContentBottomKey: PreferenceKey {
-    static let defaultValue: CGFloat? = nil
-    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
+private extension View {
+    /// Opens a scroll view at its end. Where the system allows it, only the
+    /// starting position is anchored: anchoring size changes as well would
+    /// pull the reader back to the end every time a streaming reply grows.
+    @ViewBuilder
+    func startingAtBottom() -> some View {
+        if #available(iOS 18.0, *) {
+            defaultScrollAnchor(.bottom, for: .initialOffset)
+        } else {
+            defaultScrollAnchor(.bottom)
+        }
+    }
+}
+
+/// Where a scroll view is: how far it is from the top, how much content is
+/// out of sight below, and how tall the content is.
+private struct ScrollMetrics: Equatable {
+    var top: CGFloat = 0
+    var hiddenBelow: CGFloat = 0
+    var contentHeight: CGFloat = 0
+}
+
+/// The last scroll position seen. A reference, so that recording it on every
+/// scroll frame does not invalidate the view.
+private final class ScrollSnapshot {
+    var metrics = ScrollMetrics()
+}
+
+/// The frame of scrolled content in its scroll view's space. Only used where
+/// the system cannot report scroll geometry itself.
+private struct ContentFrameKey: PreferenceKey {
+    static let defaultValue: CGRect? = nil
+    static func reduce(value: inout CGRect?, nextValue: () -> CGRect?) {
         // Views that do not report keep the measurement that was made.
         value = nextValue() ?? value
+    }
+}
+
+private extension View {
+    /// On scrolled content: publishes its frame for `onScrollMetricsChange`.
+    @ViewBuilder
+    func reportingFrame(in space: String) -> some View {
+        if #available(iOS 18.0, *) {
+            self
+        } else {
+            background {
+                GeometryReader { content in
+                    Color.clear.preference(key: ContentFrameKey.self, value: content.frame(in: .named(space)))
+                }
+            }
+        }
+    }
+
+    /// On a scroll view: calls `action` whenever it scrolls or its content
+    /// changes size.
+    @ViewBuilder
+    func onScrollMetricsChange(viewportHeight: CGFloat, _ action: @escaping (ScrollMetrics) -> Void) -> some View {
+        if #available(iOS 18.0, *) {
+            onScrollGeometryChange(for: ScrollMetrics.self) { geometry in
+                ScrollMetrics(
+                    top: geometry.visibleRect.minY,
+                    hiddenBelow: geometry.contentSize.height - geometry.visibleRect.maxY,
+                    contentHeight: geometry.contentSize.height
+                )
+            } action: { _, metrics in
+                action(metrics)
+            }
+        } else {
+            onPreferenceChange(ContentFrameKey.self) { frame in
+                guard let frame else { return }
+                action(ScrollMetrics(
+                    top: -frame.minY,
+                    hiddenBelow: frame.maxY - viewportHeight,
+                    contentHeight: frame.height
+                ))
+            }
+        }
     }
 }
 
