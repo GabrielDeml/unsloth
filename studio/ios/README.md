@@ -14,6 +14,15 @@ Native:
 
 - Streaming chat with markdown (tables, lists, task lists, quotes), highlighted
   code blocks with copy, and a collapsible reasoning section
+- Math in replies ($…$, \(…\), $$…$$, \[…\]) is drawn natively: Greek letters
+  and operators as symbols, real superscripts and subscripts, fractions and
+  roots on one line. Prices like $5 stay text
+- Pictures in replies: the web search pictures the model places in its
+  answer, images from the chat's sandbox and embedded images. Tap one to view
+  it full screen
+- Preview for HTML code blocks in a finished reply: the page runs in a
+  sandboxed view with no network access and no access to the app's sign-in;
+  links open in Safari
 - Replies run on the server, as in the web app: a reply keeps going when you
   lock the phone, switch apps or open another chat, and is picked up again
   when you come back. Stop also stops a reply started on another device. The
@@ -21,6 +30,9 @@ Native:
 - Thread list grouped by date with a Pinned section (pins are stored on the
   server, so they match the web app), rename, archive, delete, fork,
   regenerate title, and an archived-chats screen (Settings) to restore them
+- Sections made in the web app show in the chat list between Pinned and the
+  date groups and fold away when their title is tapped. A chat's menu moves
+  it into a section or takes it out
 - Search that looks inside chats: titles match at once, messages of the
   newest 200 chats follow with a one-line snippet
 - Share a chat as Markdown (row menu, or the "…" menu of the open chat)
@@ -29,7 +41,9 @@ Native:
   chat) show up within a few seconds while the app is open
 - Model picker: load and unload the models on the server, choose a GGUF
   variant, watch load progress. Opening a chat picks the model it last used
-  when that needs no loading, and offers a one-tap Load otherwise
+  when that needs no loading, and offers a one-tap Load otherwise. The slider
+  button on a GGUF model loads it with a chosen context length and KV cache
+  type, showing the server's memory estimate
 - Cloud models: chat through the connections saved on the server (OpenAI,
   Anthropic, OpenRouter, another OpenAI-compatible server, and so on) without
   loading anything locally
@@ -38,7 +52,13 @@ Native:
   and the account's MCP servers. Each call shows as a card with its
   arguments, live output, result, images and sources. Earlier calls and
   their results go back to the model with the history, so follow-up
-  questions can use them
+  questions can use them. Files the code tools create (CSV, PDF, documents
+  and so on) are listed under the card and open in Quick Look, to share or
+  save
+- Retrieval in the Tools menu: search the chat's documents or one of the
+  server's knowledge bases. A chat keeps the choice, shared with the web app
+- Skills installed on the server are offered to the model when Code is on, or
+  when a message mentions one with @
 - Tool approvals: "Approve for me" asks only about risky calls and pages the
   model chose itself; "Ask for approval" asks about every call. A call is
   allowed or denied by tapping its card, and "Always allow" lasts for that
@@ -51,6 +71,9 @@ Native:
 - A YouTube link in a message offers to attach the video's transcript
 - Saved prompts from Studio can be added to a message
 - Stop, regenerate, edit and resend a message, copy and share replies
+- Read a reply aloud from its "…" menu, in the reply's language; code, math
+  and tool output are skipped. Tap the speaker to stop
+- Fork from here: start a new chat that ends at any earlier question or reply
 - Every version of an edited question or a regenerated reply is kept, with a
   "2/3" picker to move between them, as in the web app
 - Continue a reply that stopped early, answer a question again when its
@@ -60,6 +83,9 @@ Native:
   variables), temperature and thinking setting, shared with the web app.
   Settings also holds this device's defaults, the response length and the
   advanced sampling values (top-p, top-k, min-p, penalties, seed)
+- Every reply also carries what the web app sends ahead of the chat's own
+  prompt: Studio's AGENTS.md, a project's instructions for project chats, and
+  the account's global system prompt
 - Long chats drop their oldest turns instead of failing when the model's
   context fills up, with a marker where that happened; a ring on the model
   button shows a nearly full context. The account's "Auto-compact" setting
@@ -69,10 +95,13 @@ Native:
 - While waiting for the first words, the reply says what the server is doing
   (waiting for a slot, reading the conversation, compacting)
 - Chat titles follow the server's "Auto-title new chats" setting
-- Optional notification when a reply finishes shortly after you leave the app
+- Optional notification when a reply finishes shortly after you leave the
+  app, or when a reply had to be paused because the app was in the background
+- Chats made with the web app's characters are marked in the list and open
+  read-only, with a button that opens the chat in Full Studio
 - Light and dark mode, following the system or set in Settings
 - iPad: the chat list is a docked sidebar at full width and a drawer in Slide
-  Over and narrow split view
+  Over and narrow split view. Works in landscape on a phone
 - Hardware keyboard: Return sends and Shift-Return starts a new line,
   following the account's "send with" setting. Hold Command to see the
   shortcuts (new chat, settings, sidebar, stop, search, choose model)
@@ -161,6 +190,20 @@ server, is listed with a note and will not answer from the phone.
 - Drafts are kept on the device only and cleared on sign-out.
 - Documents are limited like the web app: 20 MB for text files, 200 MB for
   other documents.
+- Math is drawn as styled text, not typeset: fractions read as a/b, and
+  matrices, aligned equations and less common commands show as TeX source.
+- Markdown images that point at other websites are not loaded, as in the web
+  app. HTML previews cannot load anything from the network, and React or JSX
+  blocks and Mermaid diagrams have no preview.
+- Reading aloud uses the device's voices and stops when the app leaves the
+  foreground.
+- Character chats can be read but not continued: their replies are written
+  from character cards, persona and lorebook, which only the web app builds.
+- Sections, knowledge bases, skills, the global system prompt and AGENTS.md
+  are created and edited in the web app (Full Studio); the phone uses them.
+- Deep Research, compare mode, temporary chats, audio input and queued
+  follow-ups have no native screen; use Full Studio for those. The app is in
+  English only.
 
 ## Layout
 
