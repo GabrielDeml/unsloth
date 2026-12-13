@@ -126,11 +126,15 @@ struct AccountChatDefaults: Equatable {
     var seed: Int?
     /// The web app's "Auto-compact" switch; on unless turned off.
     var autoCompactEnabled = true
+    /// Retrieval values (`ragSource`, `ragMode`, `ragTopK` and so on) a chat
+    /// uses where it stores none.
+    var retrieval: [String: JSONValue] = [:]
 
     init() {}
 
     init(json settings: JSONValue) {
         autoCompactEnabled = settings["autoCompactEnabled"].bool ?? true
+        retrieval = settings.object?.filter { $0.key.hasPrefix("rag") } ?? [:]
         reasoningEnabled = settings["reasoningEnabled"].bool
         reasoningEffort = settings["reasoningEffort"].string
         let params = settings["inferenceParams"]

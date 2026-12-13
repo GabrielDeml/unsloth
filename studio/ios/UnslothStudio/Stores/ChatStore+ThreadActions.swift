@@ -14,6 +14,7 @@ extension ChatStore {
     /// Reads the account's chat settings the web app keeps on the server.
     /// Only the auto-title choice matters here; it is off unless turned on.
     func refreshChatSettings() async {
+        Task { await refreshAccountExtras() }
         let session = pins.session
         guard let json = try? await api.send("GET", "/api/chat/settings", timeout: 20),
               pins.session == session else { return }

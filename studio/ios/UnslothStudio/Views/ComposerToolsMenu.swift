@@ -33,6 +33,18 @@ struct ComposerToolsMenu: View {
                         Label("MCP servers", systemImage: "server.rack")
                     }
                 }
+                if chat.canChooseRetrieval {
+                    Picker(selection: Binding(get: { chat.openChatRetrieval }, set: { chat.setRetrieval($0) })) {
+                        Text("Off").tag(RetrievalChoice.off)
+                        Text("This chat's documents").tag(RetrievalChoice.thread)
+                        ForEach(tools.knowledgeBases ?? []) { base in
+                            Text(base.name).tag(RetrievalChoice.knowledgeBase(base.id))
+                        }
+                    } label: {
+                        Label("Retrieval", systemImage: "doc.text.magnifyingglass")
+                    }
+                    .pickerStyle(.menu)
+                }
             }
             Picker(selection: Binding(get: { tools.permissionMode }, set: { tools.permissionMode = $0 })) {
                 ForEach(ToolPermissionMode.allCases) { mode in

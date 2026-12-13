@@ -8,7 +8,8 @@ import Foundation
 // this device's settings, then from the defaults saved with the account, then
 // from the model.
 
-/// Writes to chats' settings that the server has not confirmed yet.
+/// Writes to chats' settings that the server has not confirmed yet, and
+/// what the server puts ahead of every chat's system prompt.
 @MainActor
 final class ChatSettingsWrites {
     /// Changes not confirmed by the server yet, by chat, so a list refresh
@@ -28,6 +29,8 @@ final class ChatSettingsWrites {
     var sequence = 0
     /// The instant a chat's system prompt date variables were filled in with.
     var promptClocks: [String: Date] = [:]
+    /// What the server puts ahead of every chat's system prompt.
+    var instructions = ChatInstructions()
 
     func reset() {
         timers.values.forEach { $0.cancel() }
@@ -36,6 +39,7 @@ final class ChatSettingsWrites {
         sending = []
         unsaved = [:]
         promptClocks = [:]
+        instructions = ChatInstructions()
     }
 }
 
@@ -85,12 +89,21 @@ extension ChatStore {
 
     // MARK: Request fields
 
-    /// The system message for a reply, with its variables filled in.
+    /// The system message for a reply, with its variables filled in, behind
+    /// what the server puts ahead of every chat's prompt.
     func systemMessage(_ resolved: ResolvedChatSettings, threadID: String) -> String {
-        let prompt = resolved.systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard prompt.contains("{{") else { return prompt }
-        return SystemPromptTemplate.resolve(prompt, variables: resolved.systemVariables, at: promptClock(for: threadID))
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        var pinned: Date?
+        func clock() -> Date {
+            if let pinned { return pinned }
+            let now = promptClock(for: threadID)
+            pinned = now
+            return now
+        }
+        var prompt = resolved.systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        if prompt.contains("{{") {
+            prompt = SystemPromptTemplate.resolve(prompt, variables: resolved.systemVariables, at: clock())
+        }
+        return composedInstructions(chatPrompt: prompt, threadID: threadID, clock: clock)
     }
 
     /// One instant per chat for up to an hour on the same day, as in the web
@@ -146,7 +159,9 @@ extension ChatStore {
     /// stores what a new chat starts with. A recommended temperature is left
     /// out unless chosen, so a later model's own recommendation applies.
     func newChatSnapshot() -> ThreadSettings {
-        snapshot(of: resolvedSettings(for: nil))
+        var values = snapshot(of: resolvedSettings(for: nil))
+        if tools.newChatRetrieval != .off { values.merge(tools.newChatRetrieval.settingsChanges) }
+        return values
     }
 
     /// Only what "This chat" can change later is stored: the other sampling
@@ -259,9 +274,11 @@ extension ChatStore {
         try? await loadSettings(ofThread: threadID)
     }
 
-    /// Reads a chat's own settings, which only the single-chat read carries.
+    /// Reads a chat's own settings, which only the single-chat read carries,
+    /// and, beside them, what its project adds.
     func loadSettings(ofThread threadID: String) async throws {
         guard !unsyncedThreadIDs.contains(threadID) else { return }
+        if let project = projectID(ofThread: threadID) { Task { await refreshProject(project) } }
         let session = self.session
         let json = try await api.send("GET", "/api/chat/threads/\(Self.pathComponent(threadID))", timeout: 20)
         guard session == self.session else { return }

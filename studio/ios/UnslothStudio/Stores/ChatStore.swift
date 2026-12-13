@@ -1068,7 +1068,7 @@ final class ChatStore {
         if !replayedCalls.isEmpty, replayedCalls.allSatisfy(\.isLocal) {
             payload["studio_tool_history"] = true
         }
-        payload.merge(toolRequestFields(threadID: threadID)) { _, new in new }
+        payload.merge(toolRequestFields(threadID: threadID, history: history)) { _, new in new }
         // Sampling fields are omitted unless overridden, so the server applies
         // the model's own recommended defaults.
         applyRunSettings(resolved, to: &payload)

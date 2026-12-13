@@ -44,6 +44,14 @@ final class ChatTools {
 
     /// MCP servers switched on for the account; MCP is offered only with one.
     var enabledMCPServers = 0
+    /// Skills the model can read, and with Code on also create.
+    var skills: [UsableSkill] = []
+    /// The account's knowledge bases; `nil` until read.
+    var knowledgeBases: [KnowledgeBase]?
+    /// False when the server cannot run retrieval (no embedding model, say).
+    var retrievalAvailable = true
+    /// Retrieval for chats started here; each stores it once created.
+    var newChatRetrieval = RetrievalChoice.off
     /// Tools the user chose to always allow, by chat, until the app quits.
     var alwaysAllowed: [String: Set<String>] = [:]
 
@@ -75,6 +83,7 @@ extension ChatStore {
         (settings.webSearchEnabled && canSearchWeb ? 1 : 0)
             + (tools.codeEnabled && canRunCode ? 1 : 0)
             + (tools.mcpEnabled && canUseMCP ? 1 : 0)
+            + (canSearchWeb && openChatRetrieval != .off ? 1 : 0)
     }
 
     /// The sandbox a chat's tools run in: the project's for a project chat,
@@ -94,10 +103,18 @@ extension ChatStore {
     }
 
     /// The tool fields of a chat request, as the web app sends them.
-    func toolRequestFields(threadID: String) -> [String: Any] {
-        var names: [String] = []
+    /// `history` is the conversation sent with it, whose @mentions of a
+    /// skill let the model read that skill.
+    func toolRequestFields(threadID: String, history: [ChatMessage]) -> [String: Any] {
+        let retrieval = canSearchWeb ? retrievalScope(threadID: threadID) : nil
+        let codeOn = tools.codeEnabled && canRunCode
+        var names: [String] = retrieval == nil ? [] : ["search_knowledge_base"]
         if settings.webSearchEnabled, canSearchWeb { names.append("web_search") }
-        if tools.codeEnabled, canRunCode { names += ["python", "terminal", "edit_file", "view_image"] }
+        if canSearchWeb {
+            let texts = history.filter { $0.role == .user }.map(\.text)
+            names += UsableSkill.toolNames(tools.skills, codeOn: codeOn, userTexts: texts)
+        }
+        if codeOn { names += ["python", "terminal", "edit_file", "view_image"] }
         let mcp = tools.mcpEnabled && canUseMCP
         let mode = permissionMode(threadID: threadID)
         guard !names.isEmpty || mcp else {
@@ -130,6 +147,7 @@ extension ChatStore {
         ]
         // "auto" leaves it out, so the server still runs safe calls without asking.
         if mode == .ask { fields["confirm_tool_calls"] = true }
+        if let retrieval { fields["rag_scope"] = retrieval }
         return fields
     }
 
@@ -161,6 +179,10 @@ extension ChatStore {
     /// Forgets the account's tool state on sign-out or a server change.
     func resetTools() {
         tools.enabledMCPServers = 0
+        tools.skills = []
+        tools.knowledgeBases = nil
+        tools.retrievalAvailable = true
+        tools.newChatRetrieval = .off
         tools.alwaysAllowed = [:]
         ToolImageLoader.clear()
     }
