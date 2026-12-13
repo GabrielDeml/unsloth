@@ -268,6 +268,12 @@ private struct TableBlockView: View {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(Theme.border, lineWidth: 0.5)
             )
+            // Offer the table the visible width, so it wraps text to fit the
+            // screen, and more than that only when it has too many columns
+            // to stay readable: then it scrolls sideways.
+            .containerRelativeFrame(.horizontal, alignment: .leading) { visible, _ in
+                max(visible, CGFloat(columnCount) * TableLayout.narrowestFlexibleColumn)
+            }
         }
     }
 
@@ -290,51 +296,90 @@ private struct TableBlockView: View {
 }
 
 /// Lays cells out row by row in `columns` columns. A column is as wide as its
-/// widest cell, up to a cap; a row is as tall as its tallest cell once the
-/// text has wrapped to that width. `Grid` sizes rows before it knows the
-/// wrapped height, which squeezes multi-line cells.
+/// widest cell; when the table is offered less width than that, the widest
+/// columns are narrowed to share what is left and their text wraps. A row is
+/// as tall as its tallest cell once the text has wrapped. `Grid` sizes rows
+/// before it knows the wrapped height, which squeezes multi-line cells.
 private struct TableLayout: Layout {
     let columns: Int
 
+    /// Columns are never narrowed below this to make a table fit.
+    static let narrowestFlexibleColumn: CGFloat = 96
     private static let minColumnWidth: CGFloat = 64
     private static let maxColumnWidth: CGFloat = 284
 
     struct Metrics {
+        /// The width each column would like.
+        var natural: [CGFloat] = []
+        /// The widths and row heights last worked out, and the width they fit.
+        var fittedWidth: CGFloat?
         var widths: [CGFloat] = []
         var heights: [CGFloat] = []
     }
 
     func makeCache(subviews: Subviews) -> Metrics {
-        measure(subviews)
+        Metrics(natural: naturalWidths(subviews))
     }
 
     func updateCache(_ cache: inout Metrics, subviews: Subviews) {
-        cache = measure(subviews)
+        cache = Metrics(natural: naturalWidths(subviews))
     }
 
-    private func measure(_ subviews: Subviews) -> Metrics {
-        guard columns > 0, !subviews.isEmpty else { return Metrics() }
+    private func naturalWidths(_ subviews: Subviews) -> [CGFloat] {
+        guard columns > 0 else { return [] }
         var widths = [CGFloat](repeating: Self.minColumnWidth, count: columns)
         for (index, subview) in subviews.enumerated() {
             let ideal = subview.sizeThatFits(.unspecified).width
             let column = index % columns
             widths[column] = max(widths[column], min(ideal.rounded(.up), Self.maxColumnWidth))
         }
-        let rowCount = (subviews.count + columns - 1) / columns
-        var heights = [CGFloat](repeating: 0, count: rowCount)
+        return widths
+    }
+
+    /// Narrows the widest columns until the table is `available` wide:
+    /// columns that need less than an equal share keep their width and the
+    /// others split the rest.
+    private func fit(_ natural: [CGFloat], into available: CGFloat) -> [CGFloat] {
+        guard natural.reduce(0, +) > available else { return natural }
+        var widths = natural
+        var remaining = available
+        let order = natural.indices.sorted { natural[$0] < natural[$1] }
+        for (position, column) in order.enumerated() {
+            let share = remaining / CGFloat(order.count - position)
+            if natural[column] <= share {
+                remaining -= natural[column]
+            } else {
+                for rest in order[position...] { widths[rest] = share.rounded(.down) }
+                break
+            }
+        }
+        return widths
+    }
+
+    private func resolve(_ proposal: ProposedViewSize, subviews: Subviews, cache: inout Metrics) {
+        let available = proposal.width ?? .infinity
+        if cache.fittedWidth == available { return }
+        let widths = fit(cache.natural, into: available)
+        var heights = [CGFloat](repeating: 0, count: columns > 0 ? (subviews.count + columns - 1) / columns : 0)
         for (index, subview) in subviews.enumerated() {
             let size = subview.sizeThatFits(ProposedViewSize(width: widths[index % columns], height: nil))
             heights[index / columns] = max(heights[index / columns], size.height.rounded(.up))
         }
-        return Metrics(widths: widths, heights: heights)
+        cache.fittedWidth = available
+        cache.widths = widths
+        cache.heights = heights
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Metrics) -> CGSize {
-        CGSize(width: cache.widths.reduce(0, +), height: cache.heights.reduce(0, +))
+        resolve(proposal, subviews: subviews, cache: &cache)
+        return CGSize(width: cache.widths.reduce(0, +), height: cache.heights.reduce(0, +))
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Metrics) {
         guard columns > 0 else { return }
+        if cache.fittedWidth == nil {
+            resolve(ProposedViewSize(width: bounds.width, height: nil), subviews: subviews, cache: &cache)
+        }
         var y = bounds.minY
         for row in cache.heights.indices {
             var x = bounds.minX
