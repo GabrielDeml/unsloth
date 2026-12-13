@@ -495,7 +495,7 @@ struct SettingsSheet: View {
                 } header: {
                     Text("Notifications")
                 } footer: {
-                    Text("Works for about half a minute after you leave the app. A longer reply keeps going on your server but can't notify you.")
+                    Text("Also when a tool call is waiting for your approval. Works for about half a minute after you leave the app. A longer reply keeps going on your server but can't notify you.")
                 }
                 .task { await notifications.refreshPermission() }
 

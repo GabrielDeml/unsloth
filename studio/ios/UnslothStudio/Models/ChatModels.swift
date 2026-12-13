@@ -113,6 +113,9 @@ struct ToolCall: Equatable, Identifiable {
     /// What the server asks before sharing the user's image with a tool.
     /// Such a call is never allowed automatically. Transient.
     var imageDisclosure: String?
+    /// What a call waiting for approval could reach inside the server's OS
+    /// sandbox once allowed. Transient.
+    var sandboxNote: String?
 }
 
 enum MessagePart: Equatable {

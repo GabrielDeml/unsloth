@@ -146,7 +146,7 @@ struct ToolCallCard: View {
 // MARK: - What a call is
 
 /// The words and symbol a tool call is shown with.
-private struct ToolSummary {
+struct ToolSummary {
     var icon: String
     var title: String
     var detail: String?
@@ -262,7 +262,7 @@ private struct ToolSummary {
 // MARK: - Approval
 
 /// Allow, Always allow and Deny for a call the server holds, with what it
-/// would run.
+/// would run and what it could reach.
 private struct ToolApprovalCard: View {
     @Environment(AppModel.self) private var app
     let call: ToolCall
@@ -274,6 +274,10 @@ private struct ToolApprovalCard: View {
                 .foregroundStyle(Theme.foreground)
             if let disclosure = call.imageDisclosure {
                 Text(disclosure)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.mutedForeground)
+            } else if let note = call.sandboxNote {
+                Text(note)
                     .font(.footnote)
                     .foregroundStyle(Theme.mutedForeground)
             }

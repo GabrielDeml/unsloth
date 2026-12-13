@@ -62,7 +62,10 @@ Native:
 - Tool approvals: "Approve for me" asks only about risky calls and pages the
   model chose itself; "Ask for approval" asks about every call. A call is
   allowed or denied by tapping its card, and "Always allow" lasts for that
-  tool in that chat until the app quits
+  tool in that chat until the app quits. The card says which files a
+  sandboxed call could read or change. A chat waiting for an answer shows a
+  hand in the chat list, and with notifications on, a call that starts
+  waiting just after you leave the app sends a notification
 - Thinking on/off and reasoning effort, when the model supports them
 - Attach menu: photos from the library, the camera, Files or the clipboard for
   vision models; documents for any model (PDF, Word, Excel, PowerPoint,
@@ -183,6 +186,9 @@ server, is listed with a note and will not answer from the phone.
   part received so far is kept.
 - Replies that use tools also run on a live stream, as the server requires,
   so they stop if iOS suspends the app.
+- A tool call waiting for approval is denied by the server a few minutes
+  after no device is following the reply. "Run automatically" and Full
+  access are left to the web app (Full Studio).
 - Chats made in the web app with compare mode or projects open read-write,
   but new chats from the phone are plain ones.
 - Response length and the advanced sampling values are per device, not per

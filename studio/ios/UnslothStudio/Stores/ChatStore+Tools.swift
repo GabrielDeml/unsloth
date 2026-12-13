@@ -56,6 +56,10 @@ final class ChatTools {
     var newChatRetrieval = RetrievalChoice.off
     /// Tools the user chose to always allow, by chat, until the app quits.
     var alwaysAllowed: [String: Set<String>] = [:]
+    /// Approvals the server is holding, by the reply they belong to.
+    var waitingApprovals: [String: Set<String>] = [:]
+    /// Approvals already seen, so each is announced at most once.
+    @ObservationIgnored var seenApprovals = Set<String>()
 
     init() {
         codeEnabled = defaults.bool(forKey: Keys.code)
@@ -187,6 +191,8 @@ extension ChatStore {
         tools.retrievalAvailable = true
         tools.newChatRetrieval = .off
         tools.alwaysAllowed = [:]
+        tools.waitingApprovals = [:]
+        tools.seenApprovals = []
         ToolImageLoader.clear()
     }
 }

@@ -616,7 +616,7 @@ extension StreamAccumulator {
         return String(decoding: data, as: UTF8.self)
     }
 
-    /// Takes the provenance and image-sharing prompt a frame carries.
+    /// Takes the provenance, image-sharing prompt and sandbox paths a frame carries.
     static func merge(_ frame: JSONValue, into call: inout ToolCall) {
         if case .object(let incoming) = frame["provenance"] {
             var merged = call.provenance?.object ?? [:]
@@ -632,5 +632,6 @@ extension StreamAccumulator {
             let destination = disclosure["destination"].string.map { " at \($0)" } ?? ""
             call.imageDisclosure = "Send your attached image\(size) to \(server)\(tool)\(destination)? The server may keep it."
         }
+        if let note = ToolCall.sandboxNote(frame["sandbox_paths"]) { call.sandboxNote = note }
     }
 }

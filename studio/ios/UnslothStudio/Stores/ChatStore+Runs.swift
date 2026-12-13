@@ -137,12 +137,14 @@ extension ChatStore {
         settlingReplies[reply.assistantID] = reply
         finishedRunIDs.insert(reply.runID)
         serverReplyingThreadIDs.remove(reply.threadID)
+        withdrawApprovals(ofReply: reply.assistantID)
     }
 
     private func endReply(_ reply: ReplyFollower) {
         guard owns(reply) else { return }
         replies[reply.assistantID] = nil
         settlingReplies[reply.assistantID] = nil
+        withdrawApprovals(ofReply: reply.assistantID)
         replyChanges[reply.threadID, default: 0] += 1
         if reply.saveFailed {
             finishedRunIDs.remove(reply.runID)
@@ -158,6 +160,7 @@ extension ChatStore {
         for reply in Array(replies.values) + Array(settlingReplies.values) where reply.threadID == threadID {
             replies[reply.assistantID] = nil
             settlingReplies[reply.assistantID] = nil
+            withdrawApprovals(ofReply: reply.assistantID)
             if reply.isLive { postLiveCancel(reply.runID) }
             reply.task?.cancel()
         }
@@ -606,6 +609,7 @@ extension ChatStore {
         showUpdate(reply.message)
         if !reply.startedHere { recheckApprovals(in: reply) }
         allowRemembered(in: reply.message)
+        noteWaitingApprovals(in: reply.message)
     }
 
     /// A reply picked up from the server can show approval requests that

@@ -330,6 +330,8 @@ struct SidebarView: View {
         let pinned = chat.isPinned(thread)
         let replying = chat.replyingThreadIDs
         let isReplying = row.panes.contains { replying.contains($0.id) }
+        let waiting = chat.approvalWaitingThreadIDs
+        let isWaiting = row.panes.contains { waiting.contains($0.id) }
         return Button {
             chat.open(thread)
             onSelect()
@@ -354,7 +356,12 @@ struct SidebarView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                if isReplying {
+                if isWaiting {
+                    Image(systemName: "hand.raised.fill")
+                        .font(.caption)
+                        .foregroundStyle(Theme.primary)
+                        .accessibilityLabel("Waiting for approval")
+                } else if isReplying {
                     ProgressView()
                         .controlSize(.mini)
                         .accessibilityLabel("Replying")
