@@ -57,6 +57,13 @@ Native:
   questions can use them. Files the code tools create (CSV, PDF, documents
   and so on) are listed under the card and open in Quick Look, to share or
   save
+- Deep research in the Tools menu (with a model that runs Studio's tools):
+  when the model hands your question to Deep Research, the reply becomes a
+  research card. Review the plan and start or cancel it, watch what it
+  searches and reads, stop it at any time, and retry a stopped or failed
+  run. The run continues on the server with the app closed and is picked up
+  again when you reopen the chat. The finished report and its sources are
+  the reply, exactly as in the web app
 - Retrieval in the Tools menu: search the chat's documents or one of the
   server's knowledge bases. A chat keeps the choice, shared with the web app
 - Skills installed on the server are offered to the model when Code is on, or
@@ -217,8 +224,12 @@ server, is listed with a note and will not answer from the phone.
   are created and edited in the web app (Full Studio); the phone uses them.
 - One queued message per chat, text only; attachments wait in the composer.
   After a relaunch a queued message is back in the field, unsent.
-- Deep Research, compare mode, temporary chats and audio input have no
-  native screen; use Full Studio for those. The app is in English only.
+- Deep Research plans can be approved or cancelled but not edited on the
+  phone. Research settings (allowed and blocked websites, MCP search
+  sources, model time limit) are set in Full Studio; the phone uses what is
+  saved there.
+- Compare mode, temporary chats and audio input have no native screen; use
+  Full Studio for those. The app is in English only.
 
 ## Layout
 

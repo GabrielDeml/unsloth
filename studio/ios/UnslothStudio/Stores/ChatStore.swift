@@ -75,6 +75,7 @@ final class ChatStore {
 
     let settings = ChatSettings()
     let tools = ChatTools()
+    let research = ChatResearch()
     /// The chat defaults saved with the account, used where neither the
     /// chat nor this device sets a value.
     var accountChatDefaults = AccountChatDefaults()
@@ -242,6 +243,7 @@ final class ChatStore {
         search.reset()
         resetTools()
         returnAllFollowUps()
+        resetResearch()
         banner = nil
     }
 
@@ -357,6 +359,7 @@ final class ChatStore {
             showStored(all, threadID: threadID)
             messagesLoadFailed = false
             recoverReplies(in: all, threadID: threadID)
+            refreshResearch(threadID: threadID, messages: all)
         } catch {
             guard currentThreadID == threadID, !Task.isCancelled else { return }
             // A background refresh leaves what is on screen alone.
@@ -717,7 +720,7 @@ final class ChatStore {
 
     var canSend: Bool {
         !isGenerating && loadProgress == nil && !isLoadingMessages && !messagesLoadFailed
-            && !openChatIsCharacterChat
+            && !openChatIsCharacterChat && !openChatIsResearching
     }
 
     /// Returns whether the message was accepted, so the composer keeps the
@@ -904,6 +907,8 @@ final class ChatStore {
             threadID: thread.id, runID: runID, message: assistant, history: history, startedHere: true
         )
         reply.modelID = modelRecord?.id
+        // Noted first, so the request below offers the hand-off.
+        noteResearchHandoff(runID: runID, threadID: thread.id)
         let request = ReplyRequest(
             thread: thread,
             unsavedUserMessage: unsavedUserMessage,
@@ -918,6 +923,7 @@ final class ChatStore {
         register(reply)
         reply.task = Task { [weak self] in
             await self?.produceReply(reply, request: request)
+            await self?.startHandedOffResearch(reply)
         }
     }
 
@@ -1092,6 +1098,7 @@ final class ChatStore {
             payload["studio_tool_history"] = true
         }
         payload.merge(toolRequestFields(threadID: threadID, history: history)) { _, new in new }
+        armResearch(&payload, cancelID: cancelID, threadID: threadID)
         // Sampling fields are omitted unless overridden, so the server applies
         // the model's own recommended defaults.
         applyRunSettings(resolved, to: &payload)

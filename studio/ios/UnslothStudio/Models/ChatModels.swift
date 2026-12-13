@@ -168,6 +168,8 @@ struct ChatMessage: Identifiable, Equatable {
     /// The server-owned run that writes this reply, while no client has saved
     /// its final text yet.
     var unsettledRunID: String?
+    /// The Deep Research run that writes this reply.
+    var researchRunID: String?
     /// Which model wrote the reply, as the web app records it.
     var modelStamp: ModelStamp?
     /// When the reply finished, where the web app recorded it.
@@ -314,6 +316,7 @@ struct ChatMessage: Identifiable, Equatable {
         let metadata = json["metadata"]
         incompleteReason = metadata["incomplete"]["reason"].string
         unsettledRunID = Self.unsettledRun(in: metadata)
+        researchRunID = metadata["researchRunId"].string
         modelStamp = ModelStamp(metadata: metadata)
         finishedAt = Self.finishedAt(in: metadata)
         contextUsage = ContextUsage(json: metadata["contextUsage"])

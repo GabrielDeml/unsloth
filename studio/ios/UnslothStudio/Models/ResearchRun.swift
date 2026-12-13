@@ -1,0 +1,239 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026-present the Unsloth AI Inc. team. All rights reserved. See /studio/LICENSE.AGPL-3.0
+
+import Foundation
+
+/// A Deep Research run as the server reports it (`/api/chat/research-runs`).
+/// The server plans, searches and writes the report on its own; the finished
+/// report and its sources are stored in the chat as the reply.
+struct ResearchRun: Equatable {
+    struct Step: Equatable {
+        var title: String
+        var query: String
+    }
+
+    /// One action the run has taken or is taking.
+    struct Action: Equatable {
+        var position: Int
+        var title: String
+        var input: String
+        /// "search" or "fetch".
+        var kind: String
+        /// "pending", "queued", "running", "completed" or "failed".
+        var status: String
+    }
+
+    var id: String
+    var threadID: String
+    var userMessageID: String
+    var assistantMessageID: String?
+    var status: String
+    var planTitle: String?
+    var planSteps: [Step] = []
+    var planRevision: Int
+    var planHash: String?
+    var actions: [Action] = []
+    /// Web pages and documents the run has gathered.
+    var sourceCount: Int
+    var error: String?
+    var retryCount: Int
+    var lastEventSeq: Int
+    var createdAt: Date?
+    var completedAt: Date?
+
+    init?(json: JSONValue) {
+        guard let id = json["id"].string, let threadID = json["threadId"].string,
+              let status = json["status"].string else { return nil }
+        self.id = id
+        self.threadID = threadID
+        self.status = status
+        userMessageID = json["userMessageId"].string ?? ""
+        assistantMessageID = json["assistantMessageId"].string
+        let plan = json["plan"]
+        planTitle = plan["title"].string
+        planSteps = plan["steps"].array.compactMap { step in
+            guard let title = step["title"].string else { return nil }
+            return Step(title: title, query: step["query"].string ?? "")
+        }
+        planRevision = json["planRevision"].int ?? 0
+        planHash = json["planHash"].string
+        actions = json["steps"].array.compactMap { step in
+            guard let position = step["position"].int else { return nil }
+            return Action(
+                position: position,
+                title: step["title"].string ?? "",
+                input: step["input"].string ?? step["query"].string ?? "",
+                kind: step["result"]["action"].string ?? "search",
+                status: step["status"].string ?? "pending"
+            )
+        }
+        // A document counts once, however many of its passages were used.
+        let documents = Set(json["documentSources"].array.map {
+            $0["documentId"].string ?? $0["filename"].string ?? ""
+        })
+        sourceCount = json["sources"].array.count + documents.count
+        error = json["error"].string
+        retryCount = json["retryCount"].int ?? 0
+        lastEventSeq = json["lastEventSeq"].int ?? 0
+        createdAt = Date(milliseconds: json["createdAt"].double)
+        completedAt = Date(milliseconds: json["completedAt"].double)
+    }
+
+    var isTerminal: Bool { ["completed", "failed", "cancelled"].contains(status) }
+
+    /// The server takes a retry of a stopped or failed run.
+    var canRetry: Bool { status == "failed" || status == "cancelled" }
+
+    /// A stopped run leaves Deep Research on offer in its chat; one that
+    /// finished or failed uses it up, as the server counts it.
+    var spendsChat: Bool { status == "completed" || status == "failed" }
+
+    /// The run's state in the web app's words.
+    var statusTitle: String {
+        switch status {
+        case "planning": return "Planning"
+        case "awaiting_approval": return "Review plan"
+        case "queued": return "Queued"
+        case "running": return "Researching"
+        case "paused": return "Paused"
+        case "cancelling": return "Stopping"
+        case "cancelled": return "Stopped"
+        case "completed": return "Complete"
+        default: return "Failed"
+        }
+    }
+
+    /// What the run is doing right now: the action it is taking, else what
+    /// its live events last reported, else what its state implies.
+    func activity(live: String?) -> String {
+        if let action = actions.last(where: { $0.status == "running" }) {
+            let verb = action.kind == "fetch" ? "Reading" : "Searching"
+            let target = action.input.isEmpty ? action.title : action.input
+            return target.isEmpty ? verb : "\(verb) \(target)"
+        }
+        if let live { return live }
+        switch status {
+        case "planning": return "Building a research plan"
+        case "queued": return "Waiting to start"
+        case "cancelling": return "Stopping safely"
+        default: return planTitle ?? "Investigating your question"
+        }
+    }
+
+    /// Elapsed time, sources and steps, as the web app's summary line.
+    func progressSummary(now: Date) -> String {
+        var parts = [Self.elapsed(from: createdAt ?? now, to: completedAt ?? now)]
+        if sourceCount > 0 { parts.append("\(sourceCount) \(sourceCount == 1 ? "source" : "sources")") }
+        let finished = actions.filter { $0.status == "completed" || $0.status == "failed" }.count
+        if let active = actions.first(where: { $0.status == "running" }) {
+            parts.append("step \(active.position + 1)")
+        } else if finished > 0 {
+            parts.append("\(finished) \(finished == 1 ? "step" : "steps")")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    static func elapsed(from start: Date, to end: Date) -> String {
+        let seconds = max(0, Int(end.timeIntervalSince(start).rounded()))
+        guard seconds >= 60 else { return "\(seconds)s" }
+        let rest = seconds % 60
+        return rest == 0 ? "\(seconds / 60)m" : "\(seconds / 60)m \(rest)s"
+    }
+
+    /// The title of a model call the run is making, from its `phase` events.
+    static func phaseTitle(_ phase: String?) -> String {
+        switch phase {
+        case "planning": return "Planning an approach"
+        case "synthesis_audit": return "Checking the evidence"
+        case "synthesis", "synthesis_recovery": return "Writing the report"
+        case "decision": return "Choosing the next step"
+        default: return "Working"
+        }
+    }
+
+    /// A newer report of the same run: a retry or a new question restarts
+    /// its event count, so the attempt is compared first.
+    func isNewer(than other: ResearchRun) -> Bool {
+        retryCount != other.retryCount ? retryCount > other.retryCount : lastEventSeq >= other.lastEventSeq
+    }
+}
+
+// MARK: - Starting a run
+
+enum ResearchRequest {
+    /// The opening of the deep_research tool's result: the tool ran and the
+    /// server expects the client to start the run.
+    static let startedMarker = "Deep Research has started"
+    /// `CreateResearchRun.question` takes at most this many characters.
+    static let questionLimit = 2000
+    /// `CreateResearchRun.instructions` takes at most this many characters.
+    static let instructionsLimit = 32_000
+
+    /// The question a reply handed off to Deep Research: `nil` when it did
+    /// not, empty when the user's own message is the question.
+    static func handedOffQuestion(in parts: [MessagePart]) -> String? {
+        for case .toolCall(let call) in parts where call.name == "deep_research" {
+            guard call.result?.hasPrefix(startedMarker) == true else { continue }
+            let arguments = call.arguments.data(using: .utf8).flatMap { try? JSONValue(data: $0) } ?? .null
+            let question = (arguments["question"].string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return clipped(question, to: questionLimit)
+        }
+        return nil
+    }
+
+    /// Cut to `limit` Unicode scalars, which is how the server counts.
+    static func clipped(_ text: String, to limit: Int) -> String {
+        guard text.unicodeScalars.count > limit else { return text }
+        var scalars = String.UnicodeScalarView()
+        scalars.append(contentsOf: text.unicodeScalars.prefix(limit))
+        return String(scalars)
+    }
+
+    /// A Hub repo id names the quantization it was loaded with, so a run
+    /// lasting longer than this load still asks for the same files.
+    static func pinnedCheckpoint(_ checkpoint: String, variant: String?) -> String {
+        guard let variant, !variant.isEmpty,
+              checkpoint.range(of: #"^[^/:\\\s]+/[^/:\\\s]+$"#, options: .regularExpression) != nil else {
+            return checkpoint
+        }
+        return "\(checkpoint):\(variant)"
+    }
+
+    /// The research choices the web app keeps with the account: time per
+    /// model request, website access and MCP search sources.
+    static func accountFields(_ settings: JSONValue) -> [String: Any] {
+        var timeout = settings["researchModelTimeoutSeconds"].int ?? 0
+        if timeout != 0, !(10...(365 * 24 * 3600)).contains(timeout) { timeout = 0 }
+        let policy = settings["researchWebsitePolicy"]
+        var fields: [String: Any] = [
+            "budgets": ["modelTimeoutSeconds": timeout],
+            "websitePolicy": [
+                "allowedDomains": policy["allowedDomains"].stringArray,
+                "blockedDomains": policy["blockedDomains"].stringArray,
+            ],
+        ]
+        var seen = Set<String>()
+        let sources: [[String: String]] = settings["researchMcpSources"].array.compactMap { source in
+            guard let server = source["serverId"].string, (1...200).contains(server.count),
+                  let tool = source["tool"].string, (1...500).contains(tool.count),
+                  seen.insert(server + "\u{0}" + tool).inserted else { return nil }
+            return ["serverId": server, "tool": tool]
+        }
+        if !sources.isEmpty { fields["mcpSources"] = Array(sources.prefix(20)) }
+        return fields
+    }
+}
+
+extension ChatMessage {
+    /// The reply as shown: once a research run writes it, the deep_research
+    /// call that handed the question off is not shown; the run is the answer.
+    var hidingResearchHandoff: ChatMessage {
+        guard researchRunID != nil else { return self }
+        var shown = self
+        shown.parts.removeAll {
+            if case .toolCall(let call) = $0 { return call.name == "deep_research" }
+            return false
+        }
+        return shown
+    }
+}

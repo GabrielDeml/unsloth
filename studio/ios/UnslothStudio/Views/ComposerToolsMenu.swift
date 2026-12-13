@@ -12,7 +12,7 @@ struct ComposerToolsMenu: View {
     var body: some View {
         let chat = app.chat
         let tools = chat.tools
-        let count = chat.activeToolCount
+        let count = chat.activeToolCount + (chat.researchArmedHere ? 1 : 0)
         Menu {
             Section {
                 if chat.canSearchWeb {
@@ -31,6 +31,11 @@ struct ComposerToolsMenu: View {
                 if chat.canUseMCP {
                     Toggle(isOn: Binding(get: { tools.mcpEnabled }, set: { tools.mcpEnabled = $0 })) {
                         Label("MCP servers", systemImage: "server.rack")
+                    }
+                }
+                if chat.canDeepResearchHere {
+                    Toggle(isOn: Binding(get: { chat.research.armed }, set: { chat.research.armed = $0 })) {
+                        Label("Deep research", systemImage: "binoculars")
                     }
                 }
                 if chat.canChooseRetrieval {

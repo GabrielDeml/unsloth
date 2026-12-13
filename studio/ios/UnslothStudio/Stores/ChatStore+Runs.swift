@@ -115,7 +115,7 @@ extension ChatStore {
     /// Chats with a reply in progress: followed here, or reported by the
     /// server (which knows about replies from the models it runs itself).
     var replyingThreadIDs: Set<String> {
-        Set(replies.values.map(\.threadID)).union(serverReplyingThreadIDs)
+        Set(replies.values.map(\.threadID)).union(serverReplyingThreadIDs).union(researchingThreadIDs)
     }
 
     func register(_ reply: ReplyFollower) {

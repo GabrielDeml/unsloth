@@ -397,15 +397,24 @@ private struct TranscriptView: View {
                             if let truncation = compactionNotices[message.id] {
                                 CompactionDivider(truncation: truncation)
                             }
-                            MessageRow(
-                                message: message,
-                                isLast: message.id == chat.messages.last?.id,
-                                canRegenerate: chat.canSend && chat.hasModel,
-                                onRegenerate: { chat.regenerate() },
-                                onEdit: message.role == .user && chat.canSend ? { onEdit(message) } : nil
-                            )
-                            .equatable()
-                            .id(message.id)
+                            let research = chat.researchRun(for: message)
+                            if let research, !research.isTerminal {
+                                ResearchCard(run: research)
+                                    .id(message.id)
+                            } else {
+                                MessageRow(
+                                    message: message.hidingResearchHandoff,
+                                    isLast: message.id == chat.messages.last?.id,
+                                    canRegenerate: chat.canSend && chat.hasModel && message.researchRunID == nil,
+                                    onRegenerate: { chat.regenerate() },
+                                    onEdit: message.role == .user && chat.canSend ? { onEdit(message) } : nil
+                                )
+                                .equatable()
+                                .id(message.id)
+                                if let research, research.canRetry {
+                                    ResearchRetryButton(run: research)
+                                }
+                            }
                         }
                         Color.clear
                             .frame(height: 1)
