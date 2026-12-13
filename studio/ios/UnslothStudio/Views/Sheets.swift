@@ -457,7 +457,7 @@ struct SettingsSheet: View {
                 } header: {
                     Text("Notifications")
                 } footer: {
-                    Text("For replies that finish while Unsloth is in the background. iOS pauses the app about half a minute after you leave it. A reply that takes longer keeps going on your server and is waiting when you come back, but can't send a notification.")
+                    Text("Works for about half a minute after you leave the app. A longer reply keeps going on your server but can't notify you.")
                 }
                 .task { await notifications.refreshPermission() }
 

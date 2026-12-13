@@ -6,6 +6,22 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Each chat's composer attachments, so photos and documents stay with the
+/// chat they were added in, as its unsent text does. Kept in memory only.
+@MainActor
+final class ComposerAttachmentsByChat {
+    private var byChat: [String: ComposerAttachments] = [:]
+
+    /// `nil` is a new chat.
+    func attachments(for threadID: String?) -> ComposerAttachments {
+        let key = threadID ?? ""
+        if let existing = byChat[key] { return existing }
+        let created = ComposerAttachments()
+        byChat[key] = created
+        return created
+    }
+}
+
 /// What the composer holds besides the text: images and documents waiting to
 /// be sent, and the offer to attach a YouTube transcript. Files are read when
 /// they are picked, so Send never waits on an upload.
@@ -177,13 +193,21 @@ final class ComposerAttachments {
         let name = url.lastPathComponent
         let type = UTType(filenameExtension: url.pathExtension) ?? .data
         let plainText = DocumentText.isPlainText(type)
+        // Checked before reading, so a file the server would turn away is
+        // not read and uploaded first.
+        guard plainText || DocumentText.serverReads(name) else {
+            chat.banner = "\(name) wasn't attached. This type of file can't be read."
+            return
+        }
         let limit = plainText ? AttachmentLimits.textBytes : AttachmentLimits.documentBytes
-        let document = PendingDocument(name: name, contentType: type.preferredMIMEType ?? "application/octet-stream")
+        let contentType = type.preferredMIMEType ?? "application/octet-stream"
+        let document = PendingDocument(name: name, contentType: contentType)
         documents.append(document)
+        let form = ChatStore.FileUploadForm(fileName: name, contentType: contentType)
 
         run(document.id) { [weak self] in
             let outcome: ReadOutcome
-            switch await Self.read(url, limit: limit) {
+            switch await Self.read(url, limit: limit, form: form) {
             case .tooLarge:
                 let kind = plainText ? "text files" : "documents"
                 outcome = ReadOutcome(
@@ -192,8 +216,8 @@ final class ComposerAttachments {
                 )
             case .failed:
                 outcome = ReadOutcome(state: .failed("Couldn't open"), notice: "Couldn't open \(name).")
-            case .data(let data):
-                outcome = await Self.documentText(data, name: name, type: type, plainText: plainText, chat: chat)
+            case .data(let body):
+                outcome = await Self.documentText(body, form: form, name: name, type: type, plainText: plainText, chat: chat)
             }
             // A document removed or discarded meanwhile leaves no trace.
             guard let self, !Task.isCancelled,
@@ -217,11 +241,12 @@ final class ComposerAttachments {
 
     /// Reads a document's text the way the web app does: plain text on the
     /// device, everything else on the server, with PDFKit standing in for a
-    /// server that cannot read PDFs.
+    /// server that cannot read PDFs. `body` is the file inside `form`.
     private static func documentText(
-        _ data: Data, name: String, type: UTType, plainText: Bool, chat: ChatStore
+        _ body: Data, form: ChatStore.FileUploadForm, name: String, type: UTType, plainText: Bool, chat: ChatStore
     ) async -> ReadOutcome {
         let empty = ReadOutcome(state: .failed("No text"), notice: "\(name) has no text to read.")
+        let data = form.file(in: body)
         if plainText, let text = await decodeText(data) {
             guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return empty }
             return ReadOutcome(state: .ready(DocumentText.stored(name: name, text: text)))
@@ -229,9 +254,7 @@ final class ComposerAttachments {
         var extracted: ChatStore.ExtractedText?
         var sessionError: Error?
         do {
-            extracted = try await chat.extractText(
-                of: data, name: name, contentType: type.preferredMIMEType ?? "application/octet-stream"
-            )
+            extracted = try await chat.extractText(body, form: form)
         } catch is CancellationError {
             return ReadOutcome(state: .failed("Cancelled"))
         } catch {
@@ -276,13 +299,16 @@ final class ComposerAttachments {
     }
 
     private enum FileRead {
+        /// The file, between the form's head and tail when read with one.
         case data(Data)
         case tooLarge
         case failed
     }
 
-    /// Reads a picked file, downloading it first if it is in iCloud.
-    private nonisolated static func read(_ url: URL, limit: Int) async -> FileRead {
+    /// Reads a picked file, downloading it first if it is in iCloud. With a
+    /// form, the file is read straight into the form's body, so a large
+    /// document is held in memory once rather than copied into an upload.
+    private nonisolated static func read(_ url: URL, limit: Int, form: ChatStore.FileUploadForm? = nil) async -> FileRead {
         await Task.detached(priority: .userInitiated) {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
@@ -290,11 +316,29 @@ final class ComposerAttachments {
             var coordinationError: NSError?
             NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinationError) { readable in
                 let size = (try? readable.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
-                if size > limit {
+                guard size <= limit else {
                     result = .tooLarge
-                } else if let data = try? Data(contentsOf: readable) {
-                    result = data.count > limit ? .tooLarge : .data(data)
+                    return
                 }
+                guard let handle = try? FileHandle(forReadingFrom: readable) else { return }
+                defer { try? handle.close() }
+                let head = form?.head ?? Data()
+                let tail = form?.tail ?? Data()
+                var data = Data(capacity: head.count + size + tail.count)
+                data.append(head)
+                do {
+                    while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty {
+                        data.append(chunk)
+                        guard data.count - head.count <= limit else {
+                            result = .tooLarge
+                            return
+                        }
+                    }
+                } catch {
+                    return
+                }
+                data.append(tail)
+                result = .data(data)
             }
             return result
         }.value

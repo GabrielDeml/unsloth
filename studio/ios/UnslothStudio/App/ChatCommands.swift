@@ -8,7 +8,6 @@ import SwiftUI
 struct ChatShellActions: Equatable {
     /// False while a sheet covers the chat.
     var isAvailable: Bool
-    var canStartNewChat: Bool
     var isGenerating: Bool
     var sidebarVisible: Bool
     /// The layout and motion setting the actions were made for: a change
@@ -29,11 +28,29 @@ struct ChatShellActions: Equatable {
     /// which re-renders the chat screen.
     static func == (lhs: ChatShellActions, rhs: ChatShellActions) -> Bool {
         lhs.isAvailable == rhs.isAvailable
-            && lhs.canStartNewChat == rhs.canStartNewChat
             && lhs.isGenerating == rhs.isGenerating
             && lhs.sidebarVisible == rhs.sidebarVisible
             && lhs.isDocked == rhs.isDocked
             && lhs.reducesMotion == rhs.reducesMotion
+    }
+}
+
+/// Whether a view inside the chat screen shows a sheet, dialog or picker.
+/// The screen turns the shortcuts off meanwhile, so they do not act on the
+/// chat behind it.
+struct ChatPresentingKey: PreferenceKey {
+    static let defaultValue = false
+
+    static func reduce(value: inout Bool, nextValue: () -> Bool) {
+        value = value || nextValue()
+    }
+}
+
+extension View {
+    /// Reports to the chat screen that this view is presenting something.
+    /// Combines with what views inside it report.
+    func presentsOverChat(_ isPresenting: Bool) -> some View {
+        transformPreference(ChatPresentingKey.self) { $0 = $0 || isPresenting }
     }
 }
 
@@ -62,7 +79,7 @@ struct ChatCommands: Commands {
         CommandGroup(replacing: .newItem) {
             Button("New chat") { available?.newChat() }
                 .keyboardShortcut("n")
-                .disabled(available?.canStartNewChat != true)
+                .disabled(available == nil)
         }
         CommandGroup(replacing: .appSettings) {
             Button("Settings") { available?.openSettings() }

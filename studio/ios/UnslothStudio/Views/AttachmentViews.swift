@@ -192,6 +192,7 @@ struct SentDocumentsView: View {
         .sheet(item: $shown) { attachment in
             DocumentTextSheet(attachment: attachment)
         }
+        .presentsOverChat(shown != nil)
     }
 
     private var chips: some View {

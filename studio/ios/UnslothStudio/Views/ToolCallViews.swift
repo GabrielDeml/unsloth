@@ -471,6 +471,7 @@ private struct ToolImageThumbnail: View {
                 ToolImageViewer(image: loaded, name: image.name)
             }
         }
+        .presentsOverChat(viewing)
     }
 
     private func load() async {

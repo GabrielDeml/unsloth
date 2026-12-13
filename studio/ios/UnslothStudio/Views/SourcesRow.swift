@@ -48,6 +48,7 @@ struct SourcesRow: View {
             SourceBrowser(url: source.url) { opened = nil }
                 .ignoresSafeArea()
         }
+        .presentsOverChat(opened != nil)
     }
 }
 

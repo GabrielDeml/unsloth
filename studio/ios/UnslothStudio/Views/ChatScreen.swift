@@ -21,6 +21,9 @@ struct ChatScreen: View {
     @State private var showModels = false
     @State private var showSettings = false
     @State private var showStudio = false
+    /// A view inside the screen (composer, sidebar, a message) is showing a
+    /// sheet, dialog or picker.
+    @State private var childPresenting = false
     @State private var draft = ""
     @State private var editing: ChatMessage?
     @FocusState private var composerFocused: Bool
@@ -86,6 +89,7 @@ struct ChatScreen: View {
             }
             .gesture(drawerGesture(width: sidebarWidth), including: docked ? .subviews : .all)
         }
+        .onPreferenceChange(ChatPresentingKey.self) { childPresenting = $0 }
         .background(Theme.background.ignoresSafeArea())
         .sheet(isPresented: $showModels) {
             ModelPickerSheet()
@@ -127,11 +131,11 @@ struct ChatScreen: View {
     }
 
     /// What the keyboard shortcuts in `ChatCommands` act on. Shortcuts are
-    /// off while a sheet covers the chat.
+    /// off while a sheet, dialog or picker covers the chat.
     private var shellActions: ChatShellActions {
         ChatShellActions(
-            isAvailable: !(showModels || showSettings || showStudio),
-            canStartNewChat: !chat.isGenerating,
+            isAvailable: !(showModels || showSettings || showStudio || childPresenting
+                || chat.swapConfirmation != nil),
             isGenerating: chat.isGenerating,
             sidebarVisible: sidebarVisible,
             isDocked: isDocked,
@@ -171,6 +175,8 @@ struct ChatScreen: View {
                         composerFocused = true
                     }
                 )
+                // A chat starts at its latest page, following new text.
+                .id(chat.currentThreadID ?? "new")
                 if let banner = chat.banner {
                     BannerView(message: banner) { chat.banner = nil }
                         .padding(.horizontal, 12)
@@ -439,7 +445,6 @@ private struct TranscriptView: View {
                 }
             }
             }
-            .id(chat.currentThreadID ?? "new")
         }
     }
 

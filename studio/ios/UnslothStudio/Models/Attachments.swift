@@ -98,6 +98,34 @@ enum DocumentText {
             && !type.conforms(to: .rtfd)
     }
 
+    /// The file types the server reads (`UPLOAD_EXTS` in the backend's RAG
+    /// config): documents, and text and source files.
+    private static let serverExtensions = Set("""
+        pdf txt md markdown docx html htm
+        doc docm dotx dotm xls xlt xlsx xlsm xltx xltm ppt pps pptx pptm potx potm ppsx ppsm odt ods odp
+        ott ots otp msg eml mht mhtml rtf epub xhtml xht
+        text log mdx rst adoc asciidoc org textile wiki tex latex sty cls bib rmd qmd srt vtt sbv ass
+        ssa sub lrc csv tsv psv json jsonl ndjson jsonc json5 geojson kml gpx har avsc xml yaml yml toml
+        ini cfg conf cnf env properties plist edn ron cue lock mod sum reg desktop service po pot
+        strings resx xliff xlf ics vcf mbox m3u8 pls css scss sass less styl svg vue svelte astro
+        pug jade haml slim ejs erb hbs handlebars mustache njk jinja jinja2 j2 twig liquid cshtml razor
+        aspx jsp tpl qml js jsx mjs cjs ts tsx mts cts py pyi pyx pxd ipynb java kt kts scala groovy
+        gradle sbt clj cljs cljc c h cc cpp hpp cxx hxx hh ipp inl cu cuh rs go zig odin nim nims nimble
+        cr d v sv svh vhd vhdl asm s cs vb vbs fs fsi fsx csproj vbproj fsproj sln props targets m mm
+        swift applescript metal rb rake gemspec podspec php pl pm r jl lua tcl dart hx hs lhs ml mli ex
+        exs erl hrl rkt scm ss lisp lsp cl el pas pp ada adb ads cob cbl f for f90 f95 f03 sas awk sed
+        m4 sol move cairo mojo gd sqf sh bash zsh fish ksh csh tcsh nu ps1 psm1 psd1 bat cmd sql psql
+        plsql hql cql graphql gql proto thrift capnp prisma tf tfvars tfstate hcl nix dhall bicep
+        dockerfile containerfile makefile mk mak cmake ninja bzl bazel star starlark gn gni pro pri
+        cabal opam glsl frag vert geom comp hlsl wgsl shader mmd mermaid puml plantuml dot gv feature
+        robot http rest diff patch
+        """.split(whereSeparator: \.isWhitespace).map(String.init))
+
+    /// Whether the server can read a file of this name.
+    static func serverReads(_ name: String) -> Bool {
+        serverExtensions.contains((name as NSString).pathExtension.lowercased())
+    }
+
     /// Image formats the phone decodes and sends to vision models.
     static func isPicture(_ name: String) -> Bool {
         let ext = (name as NSString).pathExtension.lowercased()

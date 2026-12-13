@@ -81,8 +81,13 @@ struct SidebarView: View {
         }
         .onChange(of: query) { _, text in
             chat.search.update(query: text, threads: chat.threads)
+            // Chats that changed since the field was focused are read again.
+            if isSearching { chat.search.prepare(threads: chat.threads) }
         }
         .onChange(of: chat.threads) { _, threads in
+            // New and changed chats are read while search is in use, not only
+            // when the field is focused.
+            if searchFocused || isSearching { chat.search.prepare(threads: threads) }
             if isSearching { chat.search.update(query: query, threads: threads) }
         }
         .onChange(of: focusSearch) { _, _ in
@@ -116,6 +121,7 @@ struct SidebarView: View {
         } message: { row in
             Text("“\(row.thread.title)” will be removed from the server for every device.")
         }
+        .presentsOverChat(renaming != nil || deleting != nil)
     }
 
     private var header: some View {

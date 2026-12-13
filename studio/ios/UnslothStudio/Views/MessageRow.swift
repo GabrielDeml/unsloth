@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026-present the Unsloth AI Inc. team. All rights reserved. See /studio/LICENSE.AGPL-3.0
 
+import ImageIO
 import SwiftUI
 import UIKit
 
@@ -51,8 +52,9 @@ private struct UserMessageView: View {
                     ForEach(Array(stride(from: 0, to: images.count, by: 3)), id: \.self) { start in
                         HStack(spacing: 6) {
                             ForEach(start..<min(start + 3, images.count), id: \.self) { index in
-                                MessageImage(source: images[index])
-                                    .frame(width: images.count == 1 ? 200 : 96, height: images.count == 1 ? 200 : 96)
+                                let side: CGFloat = images.count == 1 ? 200 : 96
+                                MessageImage(source: images[index], side: side)
+                                    .frame(width: side, height: side)
                                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                                     .accessibilityLabel("Your image")
                             }
@@ -116,6 +118,7 @@ private struct UserMessageView: View {
         } message: {
             Text("Messages that came after stay in the chat.")
         }
+        .presentsOverChat(pendingDeleteCount != nil)
     }
 
     private var deleteTitle: String {
@@ -127,12 +130,39 @@ private struct UserMessageView: View {
 /// Decodes `data:` URLs locally and loads remote images lazily.
 struct MessageImage: View {
     let source: String
+    /// The side of the square the image fills, in points.
+    let side: CGFloat
+
+    @Environment(\.displayScale) private var displayScale
+    @State private var decoded: (key: String, image: UIImage?)?
 
     var body: some View {
-        if let image = Self.decode(source) {
-            Image(uiImage: image)
-                .resizable()
-                .scaledToFill()
+        if source.hasPrefix("data:") {
+            let key = cacheKey
+            Group {
+                if let image = Self.cache.object(forKey: key as NSString)
+                    ?? (decoded?.key == key ? decoded?.image : nil) {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                } else if decoded?.key == key {
+                    placeholder
+                } else {
+                    Theme.secondary
+                }
+            }
+            .task(id: key) {
+                guard Self.cache.object(forKey: key as NSString) == nil else { return }
+                let source = source
+                let pixels = side * displayScale
+                let image = await Task.detached(priority: .userInitiated) {
+                    Self.thumbnail(of: source, fillingPixels: pixels)
+                }.value
+                if let image, let cgImage = image.cgImage {
+                    Self.cache.setObject(image, forKey: key as NSString, cost: cgImage.bytesPerRow * cgImage.height)
+                }
+                decoded = (key, image)
+            }
         } else if let url = URL(string: source), url.scheme?.hasPrefix("http") == true {
             AsyncImage(url: url) { phase in
                 if let image = phase.image {
@@ -142,20 +172,51 @@ struct MessageImage: View {
                 }
             }
         } else {
-            Theme.secondary.overlay(Image(systemName: "photo").foregroundStyle(Theme.mutedForeground))
+            placeholder
         }
     }
 
-    private static let cache = NSCache<NSString, UIImage>()
+    private var placeholder: some View {
+        Theme.secondary.overlay(Image(systemName: "photo").foregroundStyle(Theme.mutedForeground))
+    }
 
-    private static func decode(_ source: String) -> UIImage? {
-        guard source.hasPrefix("data:"), let comma = source.firstIndex(of: ",") else { return nil }
-        let key = "\(source.count)-\(source.suffix(48))" as NSString
-        if let hit = cache.object(forKey: key) { return hit }
-        guard let data = Data(base64Encoded: String(source[source.index(after: comma)...])),
-              let image = UIImage(data: data) else { return nil }
-        cache.setObject(image, forKey: key)
-        return image
+    /// Cheap to build from a data URL megabytes long: its UTF-8 length is
+    /// stored, and only its end is read.
+    private var cacheKey: String {
+        "\(source.utf8.count)-\(source.suffix(48))-\(Int(side * displayScale))"
+    }
+
+    /// Thumbnails only, so a few large photos cannot fill memory.
+    private static let cache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.totalCostLimit = 48 * 1024 * 1024
+        return cache
+    }()
+
+    /// Decodes a `data:` URL at the size it is shown, not at full resolution:
+    /// big enough that its shorter side fills `pixels`.
+    private nonisolated static func thumbnail(of source: String, fillingPixels pixels: CGFloat) -> UIImage? {
+        guard let comma = source.firstIndex(of: ","),
+              let data = Data(base64Encoded: String(source[source.index(after: comma)...])),
+              let imageSource = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let properties = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) as? [CFString: Any]
+        let width = properties?[kCGImagePropertyPixelWidth] as? Int ?? 0
+        let height = properties?[kCGImagePropertyPixelHeight] as? Int ?? 0
+        var longest = pixels
+        if width > 0, height > 0 {
+            let aspect = CGFloat(max(width, height)) / CGFloat(min(width, height))
+            longest = min(pixels * aspect, CGFloat(max(width, height)))
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(1, Int(longest.rounded(.up))),
+        ]
+        guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(imageSource, 0, options as CFDictionary) else {
+            return nil
+        }
+        return UIImage(cgImage: thumbnail)
     }
 }
 
@@ -193,7 +254,7 @@ private struct AssistantMessageView: View {
                 case .toolCall(let call):
                     ToolCallCard(call: call, isStreaming: message.isStreaming)
                 case .image(let source):
-                    MessageImage(source: source)
+                    MessageImage(source: source, side: 280)
                         .frame(maxWidth: 280, maxHeight: 280)
                         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 case .file(let name):
@@ -234,9 +295,14 @@ private struct AssistantMessageView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Theme.destructive.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
             } else if !message.isStreaming, let note = Self.endNote(message.incompleteReason) {
-                Label(note, systemImage: "exclamationmark.circle")
-                    .font(.footnote)
-                    .foregroundStyle(Theme.mutedForeground)
+                Label {
+                    Text(note)
+                } icon: {
+                    Image(systemName: "exclamationmark.circle")
+                        .accessibilityHidden(true)
+                }
+                .font(.footnote)
+                .foregroundStyle(Theme.mutedForeground)
             }
 
             if isLast, !message.isStreaming, ChatStore.continuationText(of: message) != nil {
@@ -256,6 +322,7 @@ private struct AssistantMessageView: View {
         .sheet(isPresented: $showsDetails) {
             ResponseDetailsSheet(message: message)
         }
+        .presentsOverChat(showsDetails)
     }
 
     private var actions: some View {

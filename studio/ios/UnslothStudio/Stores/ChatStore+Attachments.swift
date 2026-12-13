@@ -12,25 +12,43 @@ extension ChatStore {
         var warning: String?
     }
 
+    /// A file sent as the only part of a multipart form. The file is read
+    /// straight into the body, between `head` and `tail`, so a large document
+    /// is held in memory once.
+    struct FileUploadForm: Sendable {
+        let boundary = "unsloth-" + UUID().uuidString
+        let head: Data
+        let tail: Data
+
+        init(fileName: String, contentType: String) {
+            // The server only needs the extension; quotes, backslashes and
+            // control characters such as line breaks would break the header.
+            let safeName = String(String.UnicodeScalarView(fileName.unicodeScalars.map { scalar in
+                scalar == "\"" || scalar == "\\" || CharacterSet.controlCharacters.contains(scalar) ? "_" : scalar
+            }))
+            head = Data((
+                "--\(boundary)\r\n"
+                    + "Content-Disposition: form-data; name=\"file\"; filename=\"\(safeName)\"\r\n"
+                    + "Content-Type: \(contentType)\r\n\r\n"
+            ).utf8)
+            tail = Data("\r\n--\(boundary)--\r\n".utf8)
+        }
+
+        /// The file's own bytes in a body built from this form.
+        func file(in body: Data) -> Data {
+            body[(body.startIndex + head.count)..<(body.endIndex - tail.count)]
+        }
+    }
+
     /// Asks the server for a document's text (`POST /api/rag/extract-text`),
     /// the same endpoint the web app uses for files it cannot read itself.
-    func extractText(of data: Data, name: String, contentType: String) async throws -> ExtractedText {
-        let boundary = "unsloth-" + UUID().uuidString
-        // The server only needs the extension; quotes and line breaks would
-        // break the header.
-        let safeName = name.map { "\"\r\n".contains($0) ? "_" : String($0) }.joined()
-        var body = Data()
-        body.append(Data("--\(boundary)\r\n".utf8))
-        body.append(Data("Content-Disposition: form-data; name=\"file\"; filename=\"\(safeName)\"\r\n".utf8))
-        body.append(Data("Content-Type: \(contentType)\r\n\r\n".utf8))
-        body.append(data)
-        body.append(Data("\r\n--\(boundary)--\r\n".utf8))
-
+    /// `body` is the file between `form.head` and `form.tail`.
+    func extractText(_ body: Data, form: FileUploadForm) async throws -> ExtractedText {
         let json: JSONValue
         do {
             json = try await api.send(
                 "POST", "/api/rag/extract-text", body: body,
-                contentType: "multipart/form-data; boundary=\(boundary)", timeout: 600
+                contentType: "multipart/form-data; boundary=\(form.boundary)", timeout: 600
             )
         } catch APIError.server(let status, let message) where message.hasPrefix("Unsupported file type") {
             // The server lists every type it knows; that list is no use on a phone.

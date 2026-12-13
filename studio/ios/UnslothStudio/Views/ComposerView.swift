@@ -14,7 +14,7 @@ struct ComposerView: View {
     @Binding var editing: ChatMessage?
     var focused: FocusState<Bool>.Binding
 
-    @State private var attachments = ComposerAttachments()
+    @State private var attachmentsByChat = ComposerAttachmentsByChat()
     @State private var pickerItems: [PhotosPickerItem] = []
     @State private var showPhotos = false
     @State private var showCamera = false
@@ -26,9 +26,16 @@ struct ComposerView: View {
 
     private var chat: ChatStore { app.chat }
 
+    /// The open chat's attachments.
+    private var attachments: ComposerAttachments { attachmentsByChat.attachments(for: chat.currentThreadID) }
+
     private var canSubmit: Bool {
-        chat.canSend && chat.hasModel && attachments.isReadyToSend
-            && !(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.isEmpty)
+        guard chat.canSend, chat.hasModel else { return false }
+        let hasText = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        // An edit keeps the original message's attachments; the pending ones
+        // wait for the next message.
+        if editing != nil { return hasText }
+        return attachments.isReadyToSend && (hasText || !attachments.isEmpty)
     }
 
     var body: some View {
@@ -39,10 +46,7 @@ struct ComposerView: View {
                         .accessibilityHidden(true)
                     Text("Editing message")
                     Spacer()
-                    Button {
-                        editing = nil
-                        text = ""
-                    } label: {
+                    Button(action: endEditing) {
                         Image(systemName: "xmark")
                             .font(.system(size: 12, weight: .bold))
                             .frame(width: 28, height: 28)
@@ -61,7 +65,7 @@ struct ComposerView: View {
                     onDismiss: { attachments.dismissTranscript(link) }
                 )
             }
-            if !attachments.isEmpty || attachments.imageImports > 0 {
+            if editing == nil, !attachments.isEmpty || attachments.imageImports > 0 {
                 ComposerAttachmentStrip(attachments: attachments)
             }
 
@@ -140,6 +144,7 @@ struct ComposerView: View {
         .sheet(isPresented: $showPrompts) {
             SavedPromptsSheet(onPick: insertPrompt)
         }
+        .presentsOverChat(showPhotos || showFiles || showCamera || showPrompts)
         .onChange(of: pickerItems) { _, items in
             guard !items.isEmpty else { return }
             attachments.addPhotos(items, chat: chat)
@@ -148,9 +153,9 @@ struct ComposerView: View {
         .onChange(of: chat.canAttachImages) { _, allowed in
             if !allowed { attachments.discardImages() }
         }
-        .onChange(of: editing?.id) { _, id in
-            // An edit keeps the original message's attachments, not new ones.
-            if id != nil { attachments.discardAll() }
+        .onChange(of: chat.currentThreadID) { _, _ in
+            // The model may have changed while another chat was open.
+            if !chat.canAttachImages { attachments.discardImages() }
         }
         .onAppear(perform: refreshClipboard)
         .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
@@ -262,17 +267,26 @@ struct ComposerView: View {
         }
         guard canSubmit else { return }
         // The draft is cleared only once the store has taken the message.
-        let accepted: Bool
         if let original = editing {
-            accepted = chat.resend(editing: original, text: text)
-        } else {
-            accepted = chat.send(text: text, images: attachments.images, documents: attachments.readyDocuments)
+            guard chat.resend(editing: original, text: text) else { return }
+            Haptics.tap()
+            endEditing()
+            return
         }
-        guard accepted else { return }
+        // Sending a new chat's first message opens that chat, so these are
+        // the attachments to clear.
+        let sent = attachments
+        guard chat.send(text: text, images: sent.images, documents: sent.readyDocuments) else { return }
         Haptics.tap()
         text = ""
+        sent.discardAll()
+    }
+
+    /// Leaves editing and brings back the chat's unsent draft, which the
+    /// edit had replaced in the field.
+    private func endEditing() {
         editing = nil
-        attachments.discardAll()
+        text = chat.drafts.text(for: chat.currentThreadID)
     }
 
     /// Return and Escape from a hardware keyboard; the on-screen keyboard
@@ -295,6 +309,10 @@ struct ComposerView: View {
             }
         } else {
             primaryAction()
+            // The field lets go of the keyboard once Return is handled;
+            // take it back so the next message can be typed straight away.
+            let focus = focused
+            Task { @MainActor in focus.wrappedValue = true }
         }
         return .handled
     }
