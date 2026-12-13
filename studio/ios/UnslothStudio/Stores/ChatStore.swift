@@ -69,6 +69,9 @@ final class ChatStore {
 
     /// A user-facing error for the banner; cleared by the view.
     var banner: String?
+    /// The banner with this text is news ("Sleeping until 5 PM"), not a
+    /// problem, and is drawn without the warning mark.
+    @ObservationIgnored var noticeText: String?
 
     /// Which Return chord sends from a hardware keyboard (the account's web preference).
     var sendShortcut = SendShortcut.enter
@@ -129,6 +132,11 @@ final class ChatStore {
     /// Chats with a finished reply not read yet (see ChatStore+Unread).
     var unreadThreadIDs = UnreadMarks.restore()
     @ObservationIgnored var replyWatch = ReplyWatch()
+    /// Whether this server can put chats to sleep, and a tick bumped when a
+    /// sleep time passes so the list draws again (see ChatStore+Sleep).
+    var canSleepChats = false
+    var sleepTick = 0
+    @ObservationIgnored var sleepWatch = SleepWatch()
     /// The account's web setting for whether deleting a chat also deletes its files.
     var deletesChatFilesByDefault = false
     /// Character chats whose characters were all deleted, which go on as ordinary chats.
@@ -148,6 +156,7 @@ final class ChatStore {
             self?.openThread(id: threadID)
         }
         watchFinishedReplies()
+        watchSleepingChats()
     }
 
     var currentThread: ChatThread? {
@@ -251,6 +260,7 @@ final class ChatStore {
         projects = []
         newChatProjectID = nil
         clearUnread()
+        resetSleep()
         deletesChatFilesByDefault = false
         characterChatIDs = []
         castlessChatIDs = []
@@ -301,6 +311,7 @@ final class ChatStore {
                 "GET", "/api/chat/threads",
                 query: [URLQueryItem(name: "include_archived", value: "false")]
             )
+            noteSleepSupport(in: json["threads"].array)
             let listed = json["threads"].array
                 .compactMap(ChatThread.init(json:))
                 .filter { !$0.archived && !deletedThreadIDs.contains($0.id) }
@@ -930,6 +941,7 @@ final class ChatStore {
     }
 
     private func startGeneration(thread: ChatThread, unsavedUserMessage: ChatMessage?) {
+        if unsavedUserMessage != nil { forgetSleep(rowOf: thread) }
         // The chat reopens with the model that answered last, on every device.
         rememberModel(inThread: thread.id)
         let history = messages

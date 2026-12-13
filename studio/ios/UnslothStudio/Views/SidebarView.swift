@@ -21,6 +21,10 @@ struct SidebarView: View {
     @State private var renaming: SidebarRow?
     @State private var renameText = ""
     @State private var deleting: SidebarRow?
+    /// The row whose custom sleep time is being picked.
+    @State private var choosingSleepTime: SidebarRow?
+    /// The Sleeping group starts folded, as in the web app.
+    @State private var showsSleeping = false
     /// Custom sections, the Projects group and projects folded away on this device.
     @State private var collapsedSections = Set<String>()
     @State private var collapsedProjects = Set<String>()
@@ -35,12 +39,16 @@ struct SidebarView: View {
 
     /// Pinned chats first, in the server's order, then the web app's custom
     /// sections, then the projects with their chats, then the rest by
-    /// recency, as the web sidebar shows them. Chats snoozed in the web app
-    /// stay hidden until they wake; a pinned chat stays in Pinned, and a chat
-    /// filed in a section stays there, as in the web app.
+    /// recency, as the web sidebar shows them. Sleeping chats leave these
+    /// groups for the Sleeping group at the bottom until they wake; a pinned
+    /// chat then returns to Pinned, and a chat filed in a section to its
+    /// section, as in the web app.
     private var groups: SidebarGroups {
+        // Read so the list draws again when a sleep time passes.
+        _ = chat.sleepTick
         let now = Date()
-        let visible = SidebarRow.rows(from: chat.threads).filter { !$0.isAsleep(at: now) }
+        let all = SidebarRow.rows(from: chat.threads)
+        let visible = all.filter { !$0.isAsleep(at: now) }
         let byID = Dictionary(visible.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let pinned = chat.pinnedIDs.compactMap { byID[$0] }
         let pinnedIDs = Set(pinned.map(\.id))
@@ -89,7 +97,8 @@ struct SidebarView: View {
         return SidebarGroups(
             leading: (pinned.isEmpty ? [] : [ChatGroup(id: "pinned", title: "Pinned", rows: pinned)]) + sectioned,
             projects: projects.map { ProjectFolder(project: $0, rows: inProject[$0.id] ?? []) },
-            dated: dated
+            dated: dated,
+            sleeping: all.filter { $0.isAsleep(at: now) }
         )
     }
 
@@ -153,7 +162,10 @@ struct SidebarView: View {
                 }
             }
         }
-        .presentsOverChat(renaming != nil || deleting != nil)
+        .sheet(item: $choosingSleepTime) { row in
+            SleepUntilSheet { date in chat.sleep(row, .until(date)) }
+        }
+        .presentsOverChat(renaming != nil || deleting != nil || choosingSleepTime != nil)
     }
 
     private var header: some View {
@@ -295,6 +307,71 @@ struct SidebarView: View {
         }
         ForEach(groups.dated) { group in
             groupSection(group)
+        }
+        if !groups.sleeping.isEmpty {
+            sleepingSection(groups.sleeping)
+        }
+    }
+
+    /// Chats put to sleep, folded at the bottom, each with when it comes
+    /// back and a Wake action.
+    private func sleepingSection(_ rows: [SidebarRow]) -> some View {
+        Section {
+            if showsSleeping {
+                ForEach(rows) { row in
+                    sleepingRow(row)
+                }
+            }
+        } header: {
+            SidebarFoldingHeader(title: "Sleeping (\(rows.count))", collapsed: !showsSleeping) {
+                withAnimation(.snappy(duration: 0.2)) { showsSleeping.toggle() }
+            }
+            .accessibilityLabel(rows.count == 1 ? "Sleeping, 1 chat" : "Sleeping, \(rows.count) chats")
+        }
+        .listSectionSeparator(.hidden)
+    }
+
+    private func sleepingRow(_ row: SidebarRow) -> some View {
+        SleepingChatRow(
+            title: row.thread.title,
+            wakesAt: row.wakesAt,
+            selected: row.panes.contains { $0.id == chat.currentThreadID }
+        ) {
+            chat.open(row.thread)
+            onSelect()
+        }
+        .listRowInsets(EdgeInsets(top: 1, leading: 8, bottom: 1, trailing: 8))
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
+        .swipeActions(edge: .trailing) {
+            wakeButton(row)
+                .tint(Theme.primary)
+        }
+        .contextMenu {
+            wakeButton(row)
+        }
+    }
+
+    private func wakeButton(_ row: SidebarRow) -> some View {
+        Button {
+            chat.wake(row)
+        } label: {
+            Label("Wake", systemImage: "sun.max")
+        }
+    }
+
+    /// Wake for a sleeping chat (found by search), else the Sleep submenu
+    /// on a server that can put chats to sleep.
+    @ViewBuilder
+    private func sleepItems(for row: SidebarRow, replying: Bool) -> some View {
+        if row.isAsleep(at: Date()) {
+            wakeButton(row)
+        } else if chat.canSleep(row) {
+            SleepMenu(
+                offersReplyEnd: replying && !row.isCompare,
+                onSleep: { chat.sleep(row, $0) },
+                onCustom: { choosingSleepTime = row }
+            )
         }
     }
 
@@ -522,6 +599,7 @@ struct SidebarView: View {
                     Label("Mark as unread", systemImage: "eye.slash")
                 }
             }
+            sleepItems(for: row, replying: isReplying)
             moveMenu(for: row)
             Button {
                 beginRename(row)
@@ -736,11 +814,12 @@ struct SidebarView: View {
 }
 
 /// The chat list's groups in the order they show: Pinned and the custom
-/// sections, the projects, then the dates.
+/// sections, the projects, the dates, then the sleeping chats.
 private struct SidebarGroups {
     let leading: [ChatGroup]
     let projects: [ProjectFolder]
     let dated: [ChatGroup]
+    let sleeping: [SidebarRow]
 }
 
 /// A titled group of the chat list: Pinned, a custom section, or a date.

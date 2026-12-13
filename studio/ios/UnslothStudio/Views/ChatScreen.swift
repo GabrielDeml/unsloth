@@ -184,7 +184,7 @@ struct ChatScreen: View {
                 // A chat starts at its latest page, following new text.
                 .id(chat.currentThreadID ?? "new")
                 if let banner = chat.banner {
-                    BannerView(message: banner) { chat.banner = nil }
+                    BannerView(message: banner, isNotice: banner == chat.noticeText) { chat.banner = nil }
                         .padding(.horizontal, 12)
                         .padding(.top, 6)
                         .frame(maxWidth: 760)
@@ -778,12 +778,14 @@ struct BarButton: View {
 
 private struct BannerView: View {
     let message: String
+    /// News rather than a problem: no warning mark.
+    var isNotice = false
     let onDismiss: () -> Void
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "exclamationmark.circle.fill")
-                .foregroundStyle(Theme.destructive)
+            Image(systemName: isNotice ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                .foregroundStyle(isNotice ? Theme.primary : Theme.destructive)
                 .accessibilityHidden(true)
             Text(message)
                 .font(.footnote)
@@ -803,7 +805,7 @@ private struct BannerView: View {
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Theme.destructive.opacity(0.35), lineWidth: 1)
+                .strokeBorder(isNotice ? Theme.border : Theme.destructive.opacity(0.35), lineWidth: 1)
         )
         .shadow(color: .black.opacity(0.12), radius: 10, y: 3)
     }

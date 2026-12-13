@@ -44,6 +44,11 @@ extension ChatStore {
         Haptics.tap()
     }
 
+    /// A sleeping chat that woke on its own is news, as in the web app.
+    func markUnread(_ panes: [ChatThread]) {
+        updateUnread { $0.formUnion(panes.map(\.id)) }
+    }
+
     /// Opening a chat reads it, with the other pane of a compare chat.
     func markRead(rowOf thread: ChatThread) {
         let rowID = thread.rowID

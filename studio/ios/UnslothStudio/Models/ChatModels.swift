@@ -63,8 +63,9 @@ struct ChatThread: Identifiable, Equatable {
         let sleepsUntilRunEnds = json["sleepEvent"].string != nil
         self.sleepUntil = sleepUntil
         self.sleepsUntilRunEnds = sleepsUntilRunEnds
-        // A chat that woke from a snooze counts as active since it woke.
-        if let sleepUntil, !sleepsUntilRunEnds {
+        // A chat that woke from a snooze counts as active since it woke; one
+        // still asleep keeps its own last activity.
+        if let sleepUntil, !sleepsUntilRunEnds, sleepUntil <= Date() {
             updatedAt = max(activity, sleepUntil)
         } else {
             updatedAt = activity

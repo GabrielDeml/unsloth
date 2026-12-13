@@ -44,6 +44,12 @@ Native:
 - A chat whose reply finished while another chat was open is marked with a
   dot until you open it; its menu also offers Mark as unread / Mark as
   read. Marks are kept on this device and cleared on sign-out
+- Sleeping chats, as in the web app: a chat's menu has Sleep (in 1 hour, in
+  3 hours, this evening, tomorrow, next week, a custom day and time, and
+  "When this chat finishes" while it is replying). The chat leaves the list
+  and waits in a folded "Sleeping" group at the bottom with the time it
+  wakes; swipe or long-press it to wake it now. When its time passes, or
+  its reply ends, it comes back to the top of the list marked unread
 - Deleting a chat offers the web app's "Delete files and sandbox folder"
   switch, which starts from the account's "always delete chat files"
   setting
@@ -246,6 +252,9 @@ server, is listed with a note and will not answer from the phone.
   access are left to the web app (Full Studio).
 - Chats made in the web app with compare mode open read-write, but new
   chats from the phone are single chats.
+- A sleeping chat wakes on its own only while the app is open (the server
+  keeps it hidden until a device shows it as woken, as with the web app).
+  Sleep is not offered on a server that cannot put chats to sleep.
 - Projects are created, renamed, deleted and given files in the web app
   (Full Studio). The phone lists projects by recent use; the web app's
   manual order, and projects pinned or filed in a section there, are not
