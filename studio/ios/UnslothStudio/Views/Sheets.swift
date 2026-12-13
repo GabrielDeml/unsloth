@@ -1,0 +1,624 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026-present the Unsloth AI Inc. team. All rights reserved. See /studio/LICENSE.AGPL-3.0
+
+import SwiftUI
+
+// MARK: - Model picker
+
+/// Chooses what answers: a model on the server (loading it if needed) or a
+/// cloud model from one of the server's saved connections.
+struct ModelPickerSheet: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var query = ""
+    @State private var isRefreshing = false
+    @State private var variantChoice: VariantChoice?
+    @State private var resolvingVariants: String?
+    /// Shown inside the sheet: the chat screen's banner is hidden behind it.
+    @State private var failure: String?
+
+    private struct VariantChoice: Identifiable {
+        let model: LocalModel
+        let variants: [GGUFVariant]
+        var id: String { model.id }
+    }
+
+    private var chat: ChatStore { app.chat }
+
+    private var needle: String { query.trimmingCharacters(in: .whitespaces) }
+
+    private var filtered: [LocalModel] {
+        guard !needle.isEmpty else { return chat.models }
+        return chat.models.filter {
+            $0.displayName.localizedCaseInsensitiveContains(needle)
+                || $0.loadID.localizedCaseInsensitiveContains(needle)
+        }
+    }
+
+    /// Connections with the models that match the search.
+    private var cloudSections: [(connection: ProviderConnection, models: [String])] {
+        chat.connections.compactMap { connection in
+            let models = needle.isEmpty || connection.name.localizedCaseInsensitiveContains(needle)
+                ? connection.models
+                : connection.models.filter { $0.localizedCaseInsensitiveContains(needle) }
+            return models.isEmpty ? nil : (connection, models)
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let failure {
+                    Section {
+                        Label {
+                            Text(failure)
+                                .font(.subheadline)
+                                .foregroundStyle(Theme.foreground)
+                        } icon: {
+                            Image(systemName: "exclamationmark.circle.fill")
+                                .foregroundStyle(Theme.destructive)
+                        }
+                    }
+                }
+
+                if let progress = chat.loadProgress {
+                    Section {
+                        LoadProgressRow(progress: progress)
+                    }
+                } else {
+                    currentSection
+                }
+
+                Section {
+                    if chat.models.isEmpty {
+                        Text(isRefreshing ? "Looking for models…" : "No chat models are downloaded on this server yet. Download one from Unsloth Studio on your computer.")
+                            .font(.subheadline)
+                            .foregroundStyle(Theme.mutedForeground)
+                    }
+                    ForEach(filtered) { model in
+                        modelRow(model)
+                    }
+                } header: {
+                    Text("On this server")
+                } footer: {
+                    if !chat.models.isEmpty {
+                        Text("Loading a model replaces the one currently in memory on the server.")
+                    }
+                }
+
+                ForEach(cloudSections, id: \.connection.id) { section in
+                    Section {
+                        ForEach(section.models, id: \.self) { model in
+                            cloudRow(model, in: section.connection)
+                        }
+                    } header: {
+                        Text(section.connection.name)
+                    } footer: {
+                        if let problem = section.connection.problem {
+                            Text("\(problem). Chats through this connection may fail until that is fixed in Full Studio.")
+                        }
+                    }
+                }
+
+                if chat.connections.isEmpty, !isRefreshing {
+                    Section {
+                        Text("Connections added in Full Studio (Settings › Connections) appear here, so you can chat with cloud models.")
+                            .font(.subheadline)
+                            .foregroundStyle(Theme.mutedForeground)
+                    } header: {
+                        Text("Cloud models")
+                    }
+                }
+            }
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search models")
+            .navigationTitle("Models")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .refreshable { await refresh() }
+            .task { await refresh() }
+            .confirmationDialog(
+                "Choose a quantization",
+                isPresented: variantPresented,
+                titleVisibility: .visible,
+                presenting: variantChoice
+            ) { choice in
+                ForEach(choice.variants) { variant in
+                    Button("\(variant.quant) · \(ByteCountFormatter.string(fromByteCount: variant.sizeBytes, countStyle: .file))") {
+                        start(choice.model, variant: variant.quant)
+                    }
+                }
+            } message: { choice in
+                Text(choice.model.displayName)
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+
+    /// What is answering now, and what is in memory on the server.
+    @ViewBuilder
+    private var currentSection: some View {
+        if let cloud = chat.cloudModel {
+            Section("In use") {
+                HStack(spacing: 12) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(Theme.primary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(cloud.title)
+                            .font(.body.weight(.medium))
+                        Text(cloud.providerName)
+                            .font(.caption)
+                            .foregroundStyle(Theme.mutedForeground)
+                    }
+                }
+            }
+        }
+        if let status = chat.status, status.hasModel {
+            Section(chat.cloudModel == nil ? "Loaded" : "Loaded on the server") {
+                HStack(spacing: 12) {
+                    if chat.cloudModel == nil {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(Theme.primary)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(serverModelTitle(status))
+                            .font(.body.weight(.medium))
+                        Text(loadedSubtitle(status))
+                            .font(.caption)
+                            .foregroundStyle(Theme.mutedForeground)
+                    }
+                    Spacer()
+                    if chat.cloudModel != nil {
+                        Button("Use") {
+                            chat.useServerModel()
+                            Haptics.tap()
+                            dismiss()
+                        }
+                        .font(.subheadline.weight(.medium))
+                        .buttonStyle(.bordered)
+                        .tint(Theme.primary)
+                    }
+                    Button("Unload") {
+                        failure = nil
+                        Task { failure = await chat.unloadActiveModel() }
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .buttonStyle(.bordered)
+                    .tint(Theme.mutedForeground)
+                }
+            }
+        }
+    }
+
+    private func serverModelTitle(_ status: InferenceStatus) -> String {
+        chat.models.first(where: { status.isServing($0) })?.displayName ?? status.title
+    }
+
+    private func modelRow(_ model: LocalModel) -> some View {
+        let isServing = chat.status?.isServing(model) ?? false
+        let isActive = isServing && chat.cloudModel == nil
+        let isLoading = chat.loadProgress?.loadID == model.loadID || resolvingVariants == model.loadID
+        return Button {
+            if isServing {
+                // Already in memory: just switch back to it.
+                chat.useServerModel()
+                Haptics.tap()
+                dismiss()
+            } else {
+                choose(model)
+            }
+        } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(model.displayName)
+                        .font(.body)
+                        .foregroundStyle(Theme.foreground)
+                        .lineLimit(2)
+                    if !model.subtitle.isEmpty {
+                        Text(model.subtitle)
+                            .font(.caption)
+                            .foregroundStyle(Theme.mutedForeground)
+                    }
+                }
+                Spacer(minLength: 8)
+                if isLoading {
+                    ProgressView()
+                } else if isActive {
+                    Image(systemName: "checkmark")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Theme.primary)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(chat.loadProgress != nil || resolvingVariants != nil || isActive)
+    }
+
+    private func cloudRow(_ model: String, in connection: ProviderConnection) -> some View {
+        let isActive = chat.isSelected(model, in: connection)
+        return Button {
+            failure = nil
+            chat.select(model, in: connection)
+            dismiss()
+        } label: {
+            HStack(spacing: 12) {
+                Text(model)
+                    .font(.body)
+                    .foregroundStyle(Theme.foreground)
+                    .lineLimit(2)
+                Spacer(minLength: 8)
+                if isActive {
+                    Image(systemName: "checkmark")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Theme.primary)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(chat.loadProgress != nil || isActive)
+    }
+
+    private func loadedSubtitle(_ status: InferenceStatus) -> String {
+        var pieces: [String] = []
+        if let context = status.contextLength, context > 0 {
+            pieces.append("\(context.formatted(.number.notation(.compactName))) context")
+        }
+        if status.isVision { pieces.append("Vision") }
+        if status.supportsReasoning { pieces.append("Reasoning") }
+        return pieces.isEmpty ? "Ready" : pieces.joined(separator: " · ")
+    }
+
+    private func refresh() async {
+        isRefreshing = true
+        async let status: Void = chat.refreshStatus()
+        async let models = chat.refreshModels()
+        async let connections: Void = chat.refreshConnections()
+        let (_, listError, _) = await (status, models, connections)
+        if let listError, chat.loadProgress == nil { failure = listError }
+        isRefreshing = false
+    }
+
+    private func choose(_ model: LocalModel) {
+        guard model.requiresVariant else {
+            start(model, variant: nil)
+            return
+        }
+        resolvingVariants = model.loadID
+        Task {
+            let variants = await chat.downloadedVariants(of: model)
+            resolvingVariants = nil
+            switch variants.count {
+            case 0: start(model, variant: nil)
+            case 1: start(model, variant: variants[0].quant)
+            default: variantChoice = VariantChoice(model: model, variants: variants)
+            }
+        }
+    }
+
+    private func start(_ model: LocalModel, variant: String?) {
+        Haptics.tap()
+        failure = nil
+        Task {
+            failure = await chat.load(model, variant: variant)
+            if failure == nil, chat.status?.isServing(model) == true { dismiss() }
+        }
+    }
+
+    private var variantPresented: Binding<Bool> {
+        Binding(get: { variantChoice != nil }, set: { if !$0 { variantChoice = nil } })
+    }
+}
+
+private struct LoadProgressRow: View {
+    let progress: ModelLoadProgress
+
+    private var caption: String {
+        switch progress.phase {
+        case "downloading": return "Downloading"
+        case "fit": return "Fitting to memory"
+        case "mmap": return "Loading into memory"
+        case "ready": return "Finishing up"
+        default: return "Loading"
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(progress.displayName)
+                    .font(.body.weight(.medium))
+                Spacer()
+                if let fraction = progress.fraction {
+                    Text(fraction.formatted(.percent.precision(.fractionLength(0))))
+                        .font(.subheadline.monospacedDigit())
+                        .foregroundStyle(Theme.mutedForeground)
+                }
+            }
+            if let fraction = progress.fraction {
+                ProgressView(value: fraction)
+            } else {
+                ProgressView()
+                    .progressViewStyle(.linear)
+            }
+            Text(caption)
+                .font(.caption)
+                .foregroundStyle(Theme.mutedForeground)
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+// MARK: - Settings
+
+struct SettingsSheet: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var confirmSignOut = false
+
+    var body: some View {
+        @Bindable var settings = app.chat.settings
+
+        NavigationStack {
+            Form {
+                Section("Appearance") {
+                    Picker("Appearance", selection: $settings.appearance) {
+                        ForEach(Appearance.allCases) { option in
+                            Text(option.title).tag(option)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                }
+
+                Section {
+                    TextField(
+                        "You are a helpful assistant.",
+                        text: $settings.systemPrompt,
+                        axis: .vertical
+                    )
+                    .lineLimit(3...8)
+                } header: {
+                    Text("System prompt")
+                } footer: {
+                    Text("Sent at the start of every chat from this device.")
+                }
+
+                Section {
+                    Toggle("Use the model's default", isOn: temperatureIsDefault)
+                    if let temperature = settings.temperature {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("Temperature")
+                                Spacer()
+                                Text(temperature.formatted(.number.precision(.fractionLength(2))))
+                                    .monospacedDigit()
+                                    .foregroundStyle(Theme.mutedForeground)
+                            }
+                            Slider(value: temperatureValue, in: 0...2, step: 0.05)
+                        }
+                    }
+                } header: {
+                    Text("Temperature")
+                }
+
+                Section {
+                    Toggle("No limit", isOn: maxTokensIsDefault)
+                    if settings.maxTokens != nil {
+                        Stepper(value: maxTokensValue, in: 256...32768, step: 256) {
+                            HStack {
+                                Text("Max tokens")
+                                Spacer()
+                                Text("\(settings.maxTokens ?? 0)")
+                                    .monospacedDigit()
+                                    .foregroundStyle(Theme.mutedForeground)
+                            }
+                        }
+                    }
+                } header: {
+                    Text("Response length")
+                }
+
+                Section {
+                    NavigationLink("Archived chats") {
+                        ArchivedChatsView()
+                    }
+                }
+
+                Section("Server") {
+                    LabeledContent("Address", value: app.serverURL?.absoluteString ?? "—")
+                    if let version = app.serverVersion {
+                        LabeledContent("Studio version", value: version)
+                    }
+                    Button("Change server") {
+                        dismiss()
+                        Task { await app.changeServer() }
+                    }
+                    Button("Sign out", role: .destructive) {
+                        confirmSignOut = true
+                    }
+                }
+
+                Section {
+                    LabeledContent("App version", value: Self.appVersion)
+                } footer: {
+                    Text("Chats are stored on your Studio server, so they stay in sync with the web app.")
+                }
+            }
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .confirmationDialog("Sign out of \(app.serverHost)?", isPresented: $confirmSignOut, titleVisibility: .visible) {
+                Button("Sign out", role: .destructive) {
+                    dismiss()
+                    Task { await app.signOut() }
+                }
+            }
+        }
+    }
+
+    private var temperatureIsDefault: Binding<Bool> {
+        Binding(
+            get: { app.chat.settings.temperature == nil },
+            set: { app.chat.settings.temperature = $0 ? nil : 0.7 }
+        )
+    }
+
+    private var temperatureValue: Binding<Double> {
+        Binding(
+            get: { app.chat.settings.temperature ?? 0.7 },
+            set: { app.chat.settings.temperature = $0 }
+        )
+    }
+
+    private var maxTokensIsDefault: Binding<Bool> {
+        Binding(
+            get: { app.chat.settings.maxTokens == nil },
+            set: { app.chat.settings.maxTokens = $0 ? nil : 4096 }
+        )
+    }
+
+    private var maxTokensValue: Binding<Int> {
+        Binding(
+            get: { app.chat.settings.maxTokens ?? 4096 },
+            set: { app.chat.settings.maxTokens = $0 }
+        )
+    }
+
+    private static var appVersion: String {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "1.0"
+        let build = info?["CFBundleVersion"] as? String ?? "1"
+        return "\(version) (\(build))"
+    }
+}
+
+/// Chats hidden with Archive: restore them to the list or delete them.
+struct ArchivedChatsView: View {
+    @Environment(AppModel.self) private var app
+
+    @State private var threads: [ChatThread] = []
+    @State private var isLoading = true
+    @State private var deleting: ChatThread?
+    /// Shown here: the chat screen's banner is hidden behind this sheet.
+    @State private var failure: String?
+
+    var body: some View {
+        List {
+            if let failure {
+                Section {
+                    Label {
+                        Text(failure)
+                            .font(.subheadline)
+                    } icon: {
+                        Image(systemName: "exclamationmark.circle.fill")
+                            .foregroundStyle(Theme.destructive)
+                    }
+                }
+            }
+            ForEach(threads) { thread in
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(thread.title.isEmpty ? "New chat" : thread.title)
+                        .lineLimit(1)
+                    Text(thread.updatedAt.formatted(date: .abbreviated, time: .shortened))
+                        .font(.footnote)
+                        .foregroundStyle(Theme.mutedForeground)
+                }
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    Button {
+                        deleting = thread
+                    } label: {
+                        Label("Delete", systemImage: "trash")
+                    }
+                    .tint(Theme.destructive)
+                    Button {
+                        restore(thread)
+                    } label: {
+                        Label("Restore", systemImage: "tray.and.arrow.up")
+                    }
+                    .tint(Theme.primary)
+                }
+                .contextMenu {
+                    Button {
+                        restore(thread)
+                    } label: {
+                        Label("Restore", systemImage: "tray.and.arrow.up")
+                    }
+                    Button(role: .destructive) {
+                        deleting = thread
+                    } label: {
+                        Label("Delete", systemImage: "trash")
+                    }
+                }
+            }
+        }
+        .overlay {
+            if isLoading {
+                ProgressView()
+            } else if threads.isEmpty {
+                ContentUnavailableView(
+                    "No archived chats",
+                    systemImage: "archivebox",
+                    description: Text("Chats you archive are kept here.")
+                )
+            }
+        }
+        .navigationTitle("Archived chats")
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            threads = await app.chat.archivedThreads()
+            isLoading = false
+        }
+        .confirmationDialog(
+            "Delete this chat?",
+            isPresented: deletePresented,
+            titleVisibility: .visible,
+            presenting: deleting
+        ) { thread in
+            Button("Delete", role: .destructive) { delete(thread) }
+        } message: { thread in
+            Text("“\(thread.title)” will be removed from the server for every device.")
+        }
+    }
+
+    private var deletePresented: Binding<Bool> {
+        Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })
+    }
+
+    private func remove(_ thread: ChatThread) {
+        threads.removeAll { $0.id == thread.id }
+    }
+
+    private func delete(_ thread: ChatThread) {
+        failure = nil
+        Task {
+            if await app.chat.delete(thread) {
+                remove(thread)
+            } else {
+                failure = "Couldn't delete “\(thread.title)”. Check the connection and try again."
+            }
+        }
+    }
+
+    private func restore(_ thread: ChatThread) {
+        failure = nil
+        Task {
+            if await app.chat.unarchive(thread) {
+                remove(thread)
+            } else {
+                failure = "Couldn't restore “\(thread.title)”. Check the connection and try again."
+            }
+        }
+    }
+}

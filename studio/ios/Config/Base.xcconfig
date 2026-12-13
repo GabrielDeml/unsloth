@@ -1,0 +1,15 @@
+// Shared build settings for the Unsloth iOS client.
+//
+// To sign for your own device without touching tracked files, create
+// Config/Local.xcconfig (gitignored) with:
+//
+//   DEVELOPMENT_TEAM = ABCDE12345
+//   UNSLOTH_BUNDLE_ID = com.yourname.unsloth
+//   // Prefills the server field. Write "//" as "/$()/": xcconfig treats // as a comment.
+//   UNSLOTH_DEFAULT_SERVER_URL = https:/$()/studio.example.com
+//
+UNSLOTH_BUNDLE_ID = ai.unsloth.studio.ios
+UNSLOTH_DEFAULT_SERVER_URL =
+DEVELOPMENT_TEAM =
+
+#include? "Local.xcconfig"

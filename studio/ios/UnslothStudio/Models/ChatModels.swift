@@ -1,0 +1,611 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026-present the Unsloth AI Inc. team. All rights reserved. See /studio/LICENSE.AGPL-3.0
+
+import Foundation
+import UIKit
+
+// MARK: - Threads
+
+struct ChatThread: Identifiable, Equatable {
+    var id: String
+    var title: String
+    var modelID: String
+    var archived: Bool
+    var createdAt: Date
+    var updatedAt: Date
+    /// Compare-mode and project chats come from the web UI; they are listed
+    /// read-write but new chats from the phone are plain ones.
+    var pairID: String?
+    var projectID: String?
+
+    static let untitled = "New Chat"
+
+    init(id: String = UUID().uuidString.lowercased(), title: String = ChatThread.untitled, modelID: String) {
+        self.id = id
+        self.title = title
+        self.modelID = modelID
+        self.archived = false
+        self.createdAt = Date()
+        self.updatedAt = Date()
+    }
+
+    init?(json: JSONValue) {
+        guard let id = json["id"].string else { return nil }
+        self.id = id
+        let rawTitle = json["title"].string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        title = rawTitle.isEmpty ? ChatThread.untitled : rawTitle
+        modelID = json["modelId"].string ?? ""
+        archived = json["archived"].bool ?? false
+        createdAt = Date(milliseconds: json["createdAt"].double) ?? Date()
+        let touched = [json["updatedAt"].double, json["modifiedAt"].double, json["createdAt"].double]
+            .compactMap { $0 }.max()
+        updatedAt = Date(milliseconds: touched) ?? createdAt
+        pairID = json["pairId"].string
+        projectID = json["projectId"].string
+    }
+
+    /// Body for `POST /api/chat/threads` (upsert).
+    var creationPayload: [String: Any] {
+        [
+            "id": id,
+            "title": title,
+            "modelType": "base",
+            "modelId": modelID,
+            "archived": archived,
+            "createdAt": createdAt.milliseconds,
+            "updatedAt": updatedAt.milliseconds,
+        ]
+    }
+}
+
+// MARK: - Messages
+
+enum MessageRole: String {
+    case user, assistant, system
+}
+
+struct ToolCall: Equatable, Identifiable {
+    var id: String
+    var name: String
+    var arguments: String
+    var result: String?
+    /// Set while the server holds the call until the user allows or denies
+    /// it. Transient: never saved with the message.
+    var approvalID: String?
+}
+
+enum MessagePart: Equatable {
+    case text(String)
+    case reasoning(String)
+    case toolCall(ToolCall)
+    /// A data URL or remote URL.
+    case image(String)
+    case file(name: String)
+}
+
+struct MessageAttachment: Equatable, Identifiable {
+    var id: String
+    var name: String
+    var contentType: String
+    /// `data:` URL for images.
+    var dataURL: String?
+    /// Extracted text of a document or pasted-text attachment made in the web app.
+    var text: String?
+    /// The record as the server returned it. Written back unchanged, so an
+    /// attachment kind the phone does not model survives an edit made here.
+    var raw: JSONValue?
+
+    var isImage: Bool { contentType.hasPrefix("image/") }
+}
+
+struct GenerationStats: Equatable {
+    var tokensPerSecond: Double?
+    var completionTokens: Int?
+    var promptTokens: Int?
+    var durationSeconds: Double?
+    var reasoningSeconds: Double?
+    var finishReason: String?
+}
+
+struct ChatMessage: Identifiable, Equatable {
+    var id: String
+    var threadID: String
+    var parentID: String?
+    var role: MessageRole
+    var parts: [MessagePart]
+    var attachments: [MessageAttachment] = []
+    var createdAt: Date
+    var stats: GenerationStats?
+    /// Raw llama.cpp timings, saved back in the shape the web UI reads.
+    var serverTimings: JSONValue?
+
+    // Transient, never persisted.
+    var isStreaming = false
+    var errorText: String?
+    /// What the server is doing right now ("Searching the web…").
+    var activity: String?
+
+    init(
+        id: String = UUID().uuidString.lowercased(),
+        threadID: String,
+        parentID: String?,
+        role: MessageRole,
+        parts: [MessagePart],
+        attachments: [MessageAttachment] = [],
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.threadID = threadID
+        self.parentID = parentID
+        self.role = role
+        self.parts = parts
+        self.attachments = attachments
+        self.createdAt = createdAt
+    }
+
+    /// Visible answer text (text parts joined).
+    var text: String {
+        parts.compactMap { part -> String? in
+            if case .text(let value) = part { return value }
+            return nil
+        }.joined(separator: "\n\n")
+    }
+
+    var reasoning: String {
+        parts.compactMap { part -> String? in
+            if case .reasoning(let value) = part { return value }
+            return nil
+        }.joined(separator: "\n\n")
+    }
+
+    var imageSources: [String] {
+        let inline = parts.compactMap { part -> String? in
+            if case .image(let value) = part { return value }
+            return nil
+        }
+        return attachments.compactMap { $0.isImage ? $0.dataURL : nil } + inline
+    }
+
+    var isEmpty: Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && reasoning.isEmpty && imageSources.isEmpty
+            && !parts.contains { if case .toolCall = $0 { return true } else { return false } }
+    }
+
+    // MARK: Decoding (assistant-ui message format, as stored by the web UI)
+
+    init?(json: JSONValue) {
+        guard let id = json["id"].string,
+              let threadID = json["threadId"].string,
+              let role = MessageRole(rawValue: json["role"].string ?? "") else { return nil }
+        self.id = id
+        self.threadID = threadID
+        self.role = role
+        parentID = json["parentId"].string
+        createdAt = Date(milliseconds: json["createdAt"].double) ?? Date()
+
+        var parts: [MessagePart] = []
+        if let text = json["content"].string {
+            parts.append(.text(text))
+        }
+        for part in json["content"].array {
+            switch part["type"].string {
+            case "text":
+                if let text = part["text"].string, !text.isEmpty { parts.append(.text(text)) }
+            case "reasoning":
+                if let text = part["text"].string, !text.isEmpty { parts.append(.reasoning(text)) }
+            case "tool-call":
+                let arguments = part["argsText"].string
+                    ?? Self.compactJSON(part["args"])
+                    ?? ""
+                parts.append(.toolCall(ToolCall(
+                    id: part["toolCallId"].string ?? UUID().uuidString,
+                    name: part["toolName"].string ?? "tool",
+                    arguments: arguments,
+                    result: part["result"].string ?? Self.compactJSON(part["result"])
+                )))
+            case "image":
+                if let source = part["image"].string { parts.append(.image(source)) }
+            case "file":
+                parts.append(.file(name: part["filename"].string ?? part["name"].string ?? "File"))
+            default:
+                break
+            }
+        }
+        self.parts = parts
+
+        attachments = json["attachments"].array.compactMap { item in
+            guard let id = item["id"].string else { return nil }
+            let image = item["content"].array.first { $0["type"].string == "image" }?["image"].string
+            let text = item["content"].array
+                .compactMap { $0["type"].string == "text" ? $0["text"].string : nil }
+                .joined(separator: "\n\n")
+            return MessageAttachment(
+                id: id,
+                name: item["name"].string ?? "Attachment",
+                contentType: item["contentType"].string ?? (image != nil ? "image/jpeg" : "application/octet-stream"),
+                dataURL: image,
+                text: text.isEmpty ? nil : text,
+                raw: item
+            )
+        }
+
+        let metadata = json["metadata"]
+        let timings = metadata["serverTimings"]
+        if !timings.isNull {
+            serverTimings = timings
+            stats = GenerationStats(
+                tokensPerSecond: timings["predicted_per_second"].double,
+                completionTokens: timings["predicted_n"].int,
+                promptTokens: timings["prompt_n"].int,
+                durationSeconds: timings["predicted_ms"].double.map { $0 / 1000 },
+                reasoningSeconds: Self.reasoningSeconds(in: metadata),
+                finishReason: metadata["incomplete"]["reason"].string ?? metadata["stopReason"].string
+            )
+        } else if let seconds = Self.reasoningSeconds(in: metadata) {
+            stats = GenerationStats(
+                reasoningSeconds: seconds,
+                finishReason: metadata["incomplete"]["reason"].string ?? metadata["stopReason"].string
+            )
+        }
+    }
+
+    /// The web app stores thinking time in seconds, one entry per reasoning
+    /// block; earlier builds of this app stored milliseconds.
+    private static func reasoningSeconds(in metadata: JSONValue) -> Double? {
+        let perBlock = metadata["reasoningDurations"].array.compactMap(\.double)
+        if !perBlock.isEmpty { return perBlock.reduce(0, +) }
+        if let seconds = metadata["reasoningDuration"].double { return seconds }
+        return metadata["reasoningDurationMs"].double.map { $0 / 1000 }
+    }
+
+    private static func compactJSON(_ value: JSONValue) -> String? {
+        switch value {
+        case .null: return nil
+        case .string(let string): return string
+        default:
+            guard let data = try? JSONSerialization.data(
+                withJSONObject: value.any, options: [.fragmentsAllowed, .sortedKeys]
+            ) else { return nil }
+            return String(decoding: data, as: UTF8.self)
+        }
+    }
+
+    // MARK: Encoding
+
+    /// Body for `PUT /api/chat/threads/{id}/messages/{id}`.
+    var storagePayload: [String: Any] {
+        var content: [[String: Any]] = []
+        for part in parts {
+            switch part {
+            case .reasoning(let text):
+                content.append(["type": "reasoning", "text": text])
+            case .text(let text):
+                content.append(["type": "text", "text": text])
+            case .image(let source):
+                content.append(["type": "image", "image": source])
+            case .toolCall(let call):
+                var item: [String: Any] = [
+                    "type": "tool-call",
+                    "toolCallId": call.id,
+                    "toolName": call.name,
+                    "argsText": call.arguments,
+                ]
+                if let data = call.arguments.data(using: .utf8),
+                   let args = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    item["args"] = args
+                } else {
+                    item["args"] = [String: Any]()
+                }
+                if let result = call.result { item["result"] = result }
+                content.append(item)
+            case .file:
+                break
+            }
+        }
+
+        var payload: [String: Any] = [
+            "id": id,
+            "threadId": threadID,
+            "parentId": parentID ?? NSNull(),
+            "role": role.rawValue,
+            "content": content,
+            "createdAt": createdAt.milliseconds,
+        ]
+        if !attachments.isEmpty {
+            payload["attachments"] = attachments.map { attachment -> [String: Any] in
+                if let raw = attachment.raw, let stored = raw.any as? [String: Any] { return stored }
+                var item: [String: Any] = [
+                    "id": attachment.id,
+                    "type": attachment.isImage ? "image" : "file",
+                    "name": attachment.name,
+                    "contentType": attachment.contentType,
+                    "status": ["type": "complete"],
+                ]
+                if let dataURL = attachment.dataURL {
+                    item["content"] = [["type": "image", "image": dataURL]]
+                } else {
+                    item["content"] = [[String: Any]]()
+                }
+                return item
+            }
+        }
+
+        var metadata: [String: Any] = ["client": "ios"]
+        if let serverTimings { metadata["serverTimings"] = serverTimings.any }
+        if let stats {
+            // The web app's keys: a stopped or truncated reply is `incomplete`,
+            // and thinking time is in seconds, one entry per reasoning block.
+            switch stats.finishReason {
+            case "cancelled", "length":
+                metadata["incomplete"] = ["reason": stats.finishReason ?? ""]
+            case let reason?:
+                metadata["stopReason"] = reason
+            case nil:
+                break
+            }
+            if let seconds = stats.reasoningSeconds, role == .assistant, !reasoning.isEmpty {
+                let rounded = (seconds * 10).rounded() / 10
+                metadata["reasoningDuration"] = rounded
+                metadata["reasoningDurations"] = [rounded]
+            }
+        }
+        payload["metadata"] = metadata
+        return payload
+    }
+}
+
+// MARK: - Branch selection
+
+enum MessageTree {
+    /// The web UI stores every branch of a conversation (edits, regenerations)
+    /// as a tree linked by `parentId`. The phone shows one path: the branch
+    /// that ends at the newest message, following the same rules as the web
+    /// app so both open a thread on the same branch.
+    static func activeBranch(_ all: [ChatMessage]) -> [ChatMessage] {
+        // Stored order: time, then role (a reply stamped in the same
+        // millisecond as its question still follows it), then id.
+        var unique: [ChatMessage] = []
+        var byID: [String: ChatMessage] = [:]
+        for message in all.sorted(by: storedOrder) where byID[message.id] == nil {
+            byID[message.id] = message
+            unique.append(message)
+        }
+        guard let newest = unique.last else { return [] }
+
+        // Resolve each row's parent. Rows written before parent links existed
+        // chain to the row before them, until the first recorded parent. A
+        // recorded parent that no longer exists also chains to the row before
+        // it, so one lost link cannot hide the rest of the conversation.
+        var parentOf: [String: String] = [:]
+        var children: [String: [String]] = [:]
+        var order: [String: Int] = [:]
+        var previousID: String?
+        var sawRecordedParent = false
+        for (index, message) in unique.enumerated() {
+            order[message.id] = index
+            var parent: String?
+            if let recorded = message.parentID {
+                sawRecordedParent = true
+                parent = byID[recorded] != nil ? recorded : previousID
+            } else if !sawRecordedParent {
+                parent = previousID
+            }
+            previousID = message.id
+            if let parent, parent != message.id {
+                parentOf[message.id] = parent
+                children[parent, default: []].append(message.id)
+            }
+        }
+
+        // The newest row can have later-saved descendants: end at its newest leaf.
+        var headID = newest.id
+        var headOrder = -1
+        var visited = Set<String>()
+        var pending = [newest.id]
+        while let id = pending.popLast() {
+            guard visited.insert(id).inserted else { continue }
+            if let below = children[id], !below.isEmpty {
+                pending.append(contentsOf: below)
+            } else if let position = order[id], position > headOrder {
+                headID = id
+                headOrder = position
+            }
+        }
+
+        var branch: [ChatMessage] = []
+        var seen = Set<String>()
+        var cursor: String? = headID
+        while let id = cursor, seen.insert(id).inserted, let message = byID[id] {
+            branch.append(message)
+            cursor = parentOf[id]
+        }
+        return branch.reversed().filter { $0.role != .system }
+    }
+
+    private static func storedOrder(_ lhs: ChatMessage, _ rhs: ChatMessage) -> Bool {
+        if lhs.createdAt != rhs.createdAt { return lhs.createdAt < rhs.createdAt }
+        let left = roleOrder(lhs.role), right = roleOrder(rhs.role)
+        if left != right { return left < right }
+        return lhs.id < rhs.id
+    }
+
+    private static func roleOrder(_ role: MessageRole) -> Int {
+        switch role {
+        case .system: return 0
+        case .user: return 1
+        case .assistant: return 2
+        }
+    }
+}
+
+// MARK: - Models & runtime status
+
+/// A model available on the server, from `GET /api/hub/local`.
+struct LocalModel: Identifiable, Equatable {
+    /// Value for `model_path` in `POST /api/inference/load`.
+    var loadID: String
+    var displayName: String
+    var format: String
+    var source: String
+    var sizeBytes: Int64
+    var requiresVariant: Bool
+    var supportsVision: Bool
+
+    var id: String { loadID }
+
+    init?(json: JSONValue) {
+        guard let loadID = json["load_id"].string ?? json["id"].string else { return nil }
+        let capabilities = json["capabilities"]
+        guard capabilities["can_chat"].bool ?? false, !(json["partial"].bool ?? false) else { return nil }
+        // Image, speech and embedding models are listed too; the phone app only chats.
+        if let task = json["task"].string, !task.isEmpty,
+           !["text-generation", "image-text-to-text", "any-to-any"].contains(task) {
+            return nil
+        }
+        self.loadID = loadID
+        displayName = json["display_name"].string ?? LocalModel.shortName(loadID)
+        format = json["model_format"].string ?? ""
+        source = json["source"].string ?? ""
+        sizeBytes = Int64(json["size_bytes"].double ?? 0)
+        requiresVariant = capabilities["requires_variant"].bool ?? false
+        supportsVision = capabilities["supports_vision"].bool ?? false
+    }
+
+    static func shortName(_ id: String) -> String {
+        let decoded = id.removingPercentEncoding ?? id
+        return decoded.split(separator: "/").last.map(String.init) ?? decoded
+    }
+
+    var subtitle: String {
+        var pieces: [String] = []
+        switch format {
+        case "gguf": pieces.append("GGUF")
+        case "safetensors": pieces.append("Safetensors")
+        default: break
+        }
+        switch source {
+        case "ollama": pieces.append("Ollama")
+        case "lmstudio": pieces.append("LM Studio")
+        case "hf_cache": pieces.append("Hugging Face")
+        default: break
+        }
+        if sizeBytes > 50_000_000 {
+            pieces.append(ByteCountFormatter.string(fromByteCount: sizeBytes, countStyle: .file))
+        }
+        if supportsVision { pieces.append("Vision") }
+        return pieces.joined(separator: " · ")
+    }
+}
+
+struct GGUFVariant: Identifiable, Equatable {
+    var quant: String
+    var sizeBytes: Int64
+    var id: String { quant }
+}
+
+struct InferenceStatus: Equatable {
+    var activeModel: String?
+    /// The load id the active model was loaded from.
+    var modelIdentifier: String?
+    var servingCheckpoints: [String]
+    var displayName: String?
+    var ggufVariant: String?
+    var loading: [String]
+    var loaded: [String]
+    var isVision: Bool
+    var contextLength: Int?
+    var supportsReasoning: Bool
+    var reasoningStyle: String
+    var reasoningEffortLevels: [String]
+    var reasoningEffortDefault: String?
+    var reasoningAlwaysOn: Bool
+    var supportsTools: Bool
+
+    init(json: JSONValue) {
+        activeModel = json["active_model"].string
+        modelIdentifier = json["model_identifier"].string
+        servingCheckpoints = json["serving_checkpoints"].stringArray
+        displayName = json["display_name"].string
+        ggufVariant = json["gguf_variant"].string
+        loading = json["loading"].stringArray
+        loaded = json["loaded"].stringArray
+        isVision = json["is_vision"].bool ?? false
+        contextLength = json["context_length"].int
+        supportsReasoning = json["supports_reasoning"].bool ?? false
+        reasoningStyle = json["reasoning_style"].string ?? "enable_thinking"
+        reasoningEffortLevels = json["reasoning_effort_levels"].stringArray
+        reasoningEffortDefault = json["reasoning_effort_default"].string
+        reasoningAlwaysOn = json["reasoning_always_on"].bool ?? false
+        supportsTools = json["supports_tools"].bool ?? false
+    }
+
+    /// Model name without the size/quant suffix some sources append.
+    var shortTitle: String { Self.trimSuffix(title) }
+
+    static func trimSuffix(_ name: String) -> String {
+        guard name.hasSuffix(")"), let open = name.lastIndex(of: "("), open > name.startIndex else {
+            return name
+        }
+        let trimmed = name[..<open].trimmingCharacters(in: .whitespaces)
+        return trimmed.isEmpty ? name : trimmed
+    }
+
+    var hasModel: Bool { !(activeModel ?? "").isEmpty }
+
+    func isServing(_ model: LocalModel) -> Bool {
+        hasModel && (modelIdentifier == model.loadID || servingCheckpoints.contains(model.loadID))
+    }
+
+    var title: String {
+        if let displayName, !displayName.isEmpty { return displayName }
+        if let activeModel, !activeModel.isEmpty { return LocalModel.shortName(activeModel) }
+        return "Select model"
+    }
+}
+
+struct ModelLoadProgress: Equatable {
+    var loadID: String
+    var displayName: String
+    var phase: String?
+    var fraction: Double?
+}
+
+// MARK: - Pending attachments (composer)
+
+struct PendingImage: Identifiable, Equatable {
+    let id = UUID().uuidString.lowercased()
+    var image: UIImage
+    var dataURL: String
+
+    /// Downscales and JPEG-encodes a picked photo so the request body stays small.
+    init?(image: UIImage, maxDimension: CGFloat = 1568) {
+        let largest = max(image.size.width, image.size.height)
+        let scale = largest > maxDimension ? maxDimension / largest : 1
+        let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        format.opaque = true
+        let resized = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            UIColor.white.setFill()
+            UIRectFill(CGRect(origin: .zero, size: size))
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
+        guard let data = resized.jpegData(compressionQuality: 0.82) else { return nil }
+        self.image = resized
+        self.dataURL = "data:image/jpeg;base64," + data.base64EncodedString()
+    }
+}
+
+// MARK: - Helpers
+
+extension Date {
+    init?(milliseconds: Double?) {
+        guard let milliseconds, milliseconds > 0 else { return nil }
+        // Tolerate second-resolution timestamps.
+        let seconds = milliseconds > 100_000_000_000 ? milliseconds / 1000 : milliseconds
+        self.init(timeIntervalSince1970: seconds)
+    }
+
+    var milliseconds: Int64 { Int64((timeIntervalSince1970 * 1000).rounded()) }
+}

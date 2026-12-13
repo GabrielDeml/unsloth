@@ -1,0 +1,475 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026-present the Unsloth AI Inc. team. All rights reserved. See /studio/LICENSE.AGPL-3.0
+
+import Foundation
+
+/// A small block-level Markdown parser tuned for LLM chat output.
+///
+/// Inline styling (bold, italic, code spans, links) is left to
+/// `AttributedString(markdown:)`; this parser only splits text into blocks so
+/// code fences, tables and lists can get native layouts. It tolerates the
+/// unterminated constructs that show up while a reply is still streaming.
+enum MarkdownBlock: Equatable {
+    case paragraph(String)
+    case heading(level: Int, text: String)
+    case code(language: String, text: String)
+    case math(String)
+    case quote([MarkdownBlock])
+    case list([MarkdownListItem])
+    case table(header: [String], rows: [[String]])
+    case rule
+}
+
+struct MarkdownListItem: Equatable {
+    var depth: Int
+    var marker: String
+    var text: String
+    /// Blocks nested under the item (code fences, quotes, …).
+    var children: [MarkdownBlock]
+}
+
+enum MarkdownParser {
+    /// Quotes and list children recurse, in the parser and again as nested
+    /// views, and a model stuck repeating ">" would otherwise nest without
+    /// limit. Past this depth quote and list markers are left as plain text.
+    private static let maxNestingDepth = 8
+
+    static func parse(_ source: String) -> [MarkdownBlock] {
+        let lines = source.replacingOccurrences(of: "\r\n", with: "\n")
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map(String.init)
+        return parse(lines: lines, depth: 0)
+    }
+
+    private static func parse(lines: [String], depth: Int) -> [MarkdownBlock] {
+        var blocks: [MarkdownBlock] = []
+        var paragraph: [String] = []
+        var index = 0
+
+        func flushParagraph() {
+            let text = paragraph.joined(separator: "\n")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty { blocks.append(.paragraph(text)) }
+            paragraph.removeAll()
+        }
+
+        while index < lines.count {
+            let line = lines[index]
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+
+            if trimmed.isEmpty {
+                flushParagraph()
+                index += 1
+                continue
+            }
+
+            if let fence = fenceOpening(trimmed) {
+                flushParagraph()
+                let indent = leadingSpaces(line)
+                var body: [String] = []
+                index += 1
+                while index < lines.count {
+                    let candidate = lines[index].trimmingCharacters(in: .whitespaces)
+                    if isFenceClosing(candidate, marker: fence.marker) {
+                        index += 1
+                        break
+                    }
+                    body.append(dropIndent(lines[index], upTo: indent))
+                    index += 1
+                }
+                blocks.append(.code(language: fence.language, text: body.joined(separator: "\n")))
+                continue
+            }
+
+            if let closer = mathOpening(trimmed) {
+                flushParagraph()
+                let opener = closer == "$$" ? "$$" : "\\["
+                var body: [String] = []
+                // Prose after the closing delimiter carries on as a paragraph.
+                var tail = ""
+                var candidate = String(trimmed.dropFirst(opener.count))
+                while true {
+                    index += 1
+                    if let range = candidate.range(of: closer) {
+                        body.append(String(candidate[..<range.lowerBound]))
+                        tail = candidate[range.upperBound...].trimmingCharacters(in: .whitespaces)
+                        break
+                    }
+                    body.append(candidate)
+                    guard index < lines.count else { break }
+                    candidate = lines[index]
+                }
+                let text = body.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty { blocks.append(.math(text)) }
+                if !tail.isEmpty { paragraph.append(tail) }
+                continue
+            }
+
+            if let heading = heading(trimmed) {
+                flushParagraph()
+                blocks.append(.heading(level: heading.level, text: heading.text))
+                index += 1
+                continue
+            }
+
+            if isRule(trimmed) {
+                flushParagraph()
+                blocks.append(.rule)
+                index += 1
+                continue
+            }
+
+            if trimmed.hasPrefix(">"), depth < maxNestingDepth {
+                flushParagraph()
+                var inner: [String] = []
+                while index < lines.count {
+                    let candidate = lines[index].trimmingCharacters(in: .whitespaces)
+                    guard candidate.hasPrefix(">") else { break }
+                    var body = candidate.dropFirst()
+                    if body.hasPrefix(" ") { body = body.dropFirst() }
+                    inner.append(String(body))
+                    index += 1
+                }
+                blocks.append(.quote(parse(lines: inner, depth: depth + 1)))
+                continue
+            }
+
+            if isTableRow(trimmed), index + 1 < lines.count,
+               isTableSeparator(lines[index + 1].trimmingCharacters(in: .whitespaces)) {
+                flushParagraph()
+                let header = tableCells(trimmed)
+                index += 2
+                var rows: [[String]] = []
+                while index < lines.count {
+                    let candidate = lines[index].trimmingCharacters(in: .whitespaces)
+                    // A row that is still streaming has only its leading pipe.
+                    guard isTableRow(candidate) || candidate.hasPrefix("|") else { break }
+                    var cells = tableCells(candidate)
+                    if cells.count < header.count {
+                        cells += Array(repeating: "", count: header.count - cells.count)
+                    }
+                    rows.append(Array(cells.prefix(header.count)))
+                    index += 1
+                }
+                blocks.append(.table(header: header, rows: rows))
+                continue
+            }
+
+            if depth < maxNestingDepth, listMarker(line) != nil {
+                flushParagraph()
+                let (items, next) = parseList(lines: lines, from: index, depth: depth)
+                blocks.append(.list(items))
+                index = next
+                continue
+            }
+
+            paragraph.append(trimmed)
+            index += 1
+        }
+
+        flushParagraph()
+        return blocks
+    }
+
+    // MARK: Lists
+
+    private struct Marker {
+        var indent: Int
+        var marker: String
+        var contentOffset: Int
+    }
+
+    private static func listMarker(_ line: String) -> Marker? {
+        let indent = leadingSpaces(line)
+        let body = line.dropFirst(indentCharacterCount(line))
+        guard let first = body.first else { return nil }
+
+        if "-*+".contains(first) {
+            let rest = body.dropFirst()
+            guard rest.first == " " || rest.first == "\t" else { return nil }
+            // "- [ ] task" / "- [x] task"
+            let content = rest.dropFirst()
+            if content.hasPrefix("[ ] ") {
+                return Marker(indent: indent, marker: "☐", contentOffset: indentCharacterCount(line) + 6)
+            }
+            if content.lowercased().hasPrefix("[x] ") {
+                return Marker(indent: indent, marker: "☑", contentOffset: indentCharacterCount(line) + 6)
+            }
+            return Marker(indent: indent, marker: "•", contentOffset: indentCharacterCount(line) + 2)
+        }
+
+        var digits = ""
+        var cursor = body.startIndex
+        while cursor < body.endIndex, body[cursor].isASCII, body[cursor].isNumber, digits.count < 9 {
+            digits.append(body[cursor])
+            cursor = body.index(after: cursor)
+        }
+        guard !digits.isEmpty, cursor < body.endIndex,
+              body[cursor] == "." || body[cursor] == ")" else { return nil }
+        let afterDelimiter = body.index(after: cursor)
+        guard afterDelimiter < body.endIndex, body[afterDelimiter] == " " else { return nil }
+        return Marker(
+            indent: indent,
+            marker: digits + ".",
+            contentOffset: indentCharacterCount(line) + digits.count + 2
+        )
+    }
+
+    private static func parseList(
+        lines: [String], from start: Int, depth: Int
+    ) -> ([MarkdownListItem], Int) {
+        var items: [MarkdownListItem] = []
+        var indentStack: [Int] = []
+        var index = start
+        // Lines belonging to the current item beyond its first line.
+        var continuation: [String] = []
+        var continuationIndent = 0
+        // Marker of the fence `continuation` leaves open, updated per appended
+        // line so a long fenced block is not rescanned for each of its lines.
+        var openFence: String?
+
+        func appendContinuation(_ line: String, trimmed: String) {
+            if let marker = openFence {
+                if isFenceClosing(trimmed, marker: marker) { openFence = nil }
+            } else if let fence = fenceOpening(trimmed) {
+                openFence = fence.marker
+            }
+            continuation.append(line)
+        }
+
+        func closeItem() {
+            guard !items.isEmpty else { return }
+            var textLines: [String] = []
+            var childLines: [String] = []
+            var inChildren = false
+            for raw in continuation {
+                let trimmed = raw.trimmingCharacters(in: .whitespaces)
+                if !inChildren, !trimmed.isEmpty, fenceOpening(trimmed) == nil,
+                   !trimmed.hasPrefix(">"), mathOpening(trimmed) == nil, !isTableRow(trimmed) {
+                    textLines.append(trimmed)
+                } else {
+                    inChildren = true
+                    childLines.append(dropIndent(raw, upTo: continuationIndent))
+                }
+            }
+            if !textLines.isEmpty {
+                items[items.count - 1].text += "\n" + textLines.joined(separator: "\n")
+            }
+            while let last = childLines.last, last.trimmingCharacters(in: .whitespaces).isEmpty {
+                childLines.removeLast()
+            }
+            if !childLines.isEmpty {
+                items[items.count - 1].children = parse(lines: childLines, depth: depth + 1)
+            }
+            continuation.removeAll()
+            openFence = nil
+        }
+
+        while index < lines.count {
+            let line = lines[index]
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+
+            if let marker = listMarker(line), !isRule(trimmed) {
+                // A marker indented at least as far as the current item's content
+                // inside a fenced child block is content, not a new item.
+                if openFence != nil {
+                    appendContinuation(line, trimmed: trimmed)
+                    index += 1
+                    continue
+                }
+                closeItem()
+                while let last = indentStack.last, marker.indent < last { indentStack.removeLast() }
+                if indentStack.last.map({ marker.indent > $0 + 1 }) ?? true {
+                    indentStack.append(marker.indent)
+                }
+                let offset = min(marker.contentOffset, line.count)
+                let content = line.dropFirst(offset)
+                let text = content.trimmingCharacters(in: .whitespaces)
+                // A fence opened on the marker line ("1. ```bash") is the
+                // item's first child block, not its text.
+                let opensFence = fenceOpening(text) != nil
+                items.append(MarkdownListItem(
+                    depth: max(indentStack.count - 1, 0),
+                    marker: marker.marker,
+                    text: opensFence ? "" : text,
+                    children: []
+                ))
+                continuationIndent = marker.indent + 2
+                if opensFence {
+                    // Kept at its own column so the fence and its body lines
+                    // lose the same indent.
+                    let padding = content.prefix(while: { $0 == " " || $0 == "\t" }).count
+                    let column = marker.indent - indentCharacterCount(line) + offset + padding
+                    appendContinuation(String(repeating: " ", count: column) + text, trimmed: text)
+                }
+                index += 1
+                continue
+            }
+
+            if trimmed.isEmpty {
+                // A blank line ends the list unless the next non-blank line is
+                // indented (item continuation) or another list item.
+                var lookahead = index + 1
+                while lookahead < lines.count,
+                      lines[lookahead].trimmingCharacters(in: .whitespaces).isEmpty {
+                    lookahead += 1
+                }
+                guard lookahead < lines.count else { break }
+                let next = lines[lookahead]
+                let continues = openFence != nil
+                    || listMarker(next) != nil
+                    || leadingSpaces(next) >= max(continuationIndent, 2)
+                guard continues else { break }
+                appendContinuation("", trimmed: "")
+                index += 1
+                continue
+            }
+
+            if openFence != nil || leadingSpaces(line) >= 2 {
+                appendContinuation(line, trimmed: trimmed)
+                index += 1
+                continue
+            }
+
+            // Lazy continuation: an unindented line directly after an item,
+            // unless it starts a block of its own.
+            if continuation.isEmpty, heading(trimmed) == nil, fenceOpening(trimmed) == nil,
+               mathOpening(trimmed) == nil, !isRule(trimmed),
+               !trimmed.hasPrefix(">"), !isTableRow(trimmed) {
+                appendContinuation(line, trimmed: trimmed)
+                index += 1
+                continue
+            }
+            break
+        }
+
+        closeItem()
+        return (items, index)
+    }
+
+    // MARK: Line classifiers
+
+    private static func fenceOpening(_ trimmed: String) -> (marker: String, language: String)? {
+        for character in ["`", "~"] {
+            let run = trimmed.prefix(while: { String($0) == character })
+            guard run.count >= 3 else { continue }
+            let info = trimmed.dropFirst(run.count).trimmingCharacters(in: .whitespaces)
+            // Inline ```code``` on a single line is not a fence.
+            if character == "`", info.contains("`") { continue }
+            let language = info.split(separator: " ").first.map(String.init) ?? ""
+            return (String(run), language)
+        }
+        return nil
+    }
+
+    private static func isFenceClosing(_ trimmed: String, marker: String) -> Bool {
+        guard let character = marker.first else { return false }
+        let run = trimmed.prefix(while: { $0 == character })
+        return run.count >= marker.count && run.count == trimmed.count
+    }
+
+    /// Returns the closing delimiter when the line opens a display-math block:
+    /// the opener alone on its line, or with its closer on the same line. A
+    /// line that only starts with the opener is prose ("$$ is the shell's PID").
+    private static func mathOpening(_ trimmed: String) -> String? {
+        for (opener, closer) in [("$$", "$$"), ("\\[", "\\]")] where trimmed.hasPrefix(opener) {
+            let rest = trimmed.dropFirst(opener.count)
+            if rest.isEmpty || rest.contains(closer) { return closer }
+        }
+        return nil
+    }
+
+    private static func heading(_ trimmed: String) -> (level: Int, text: String)? {
+        let hashes = trimmed.prefix(while: { $0 == "#" })
+        guard (1...6).contains(hashes.count) else { return nil }
+        let rest = trimmed.dropFirst(hashes.count)
+        guard rest.isEmpty || rest.first == " " else { return nil }
+        var text = rest.trimmingCharacters(in: .whitespaces)
+        // A trailing "###" closer only counts when a space sets it off, so
+        // "C#" keeps its "#".
+        let closer = text.reversed().prefix(while: { $0 == "#" }).count
+        let head = text.dropLast(closer)
+        if closer > 0, head.isEmpty || head.last == " " || head.last == "\t" { text = String(head) }
+        return (hashes.count, text.trimmingCharacters(in: .whitespaces))
+    }
+
+    private static func isRule(_ trimmed: String) -> Bool {
+        let compact = trimmed.filter { $0 != " " }
+        guard compact.count >= 3, let first = compact.first, "-*_".contains(first) else { return false }
+        return compact.allSatisfy { $0 == first }
+    }
+
+    private static func isTableRow(_ trimmed: String) -> Bool {
+        trimmed.hasPrefix("|") && trimmed.dropFirst().contains("|")
+            || (trimmed.contains(" | ") && !trimmed.hasPrefix("`"))
+    }
+
+    private static func isTableSeparator(_ trimmed: String) -> Bool {
+        guard trimmed.contains("-"), trimmed.contains("|") || trimmed.contains(":") else { return false }
+        let cells = tableCells(trimmed)
+        guard !cells.isEmpty else { return false }
+        return cells.allSatisfy { cell in
+            let core = cell.trimmingCharacters(in: CharacterSet(charactersIn: ": "))
+            return !core.isEmpty && core.allSatisfy { $0 == "-" }
+        }
+    }
+
+    private static func tableCells(_ trimmed: String) -> [String] {
+        var body = Substring(trimmed)
+        if body.hasPrefix("|") { body = body.dropFirst() }
+        if body.hasSuffix("|"), !body.hasSuffix("\\|") { body = body.dropLast() }
+
+        var cells: [String] = []
+        var current = ""
+        var inCode = false
+        var escaped = false
+        for character in body {
+            if escaped {
+                current.append(character)
+                escaped = false
+            } else if character == "\\" {
+                escaped = true
+                current.append(character)
+            } else if character == "`" {
+                inCode.toggle()
+                current.append(character)
+            } else if character == "|", !inCode {
+                cells.append(current.trimmingCharacters(in: .whitespaces))
+                current = ""
+            } else {
+                current.append(character)
+            }
+        }
+        cells.append(current.trimmingCharacters(in: .whitespaces))
+        return cells.map { $0.replacingOccurrences(of: "\\|", with: "|") }
+    }
+
+    // MARK: Indentation helpers
+
+    /// Visual indent width, counting a tab as four columns.
+    private static func leadingSpaces(_ line: String) -> Int {
+        var width = 0
+        for character in line {
+            if character == " " { width += 1 }
+            else if character == "\t" { width += 4 }
+            else { break }
+        }
+        return width
+    }
+
+    private static func indentCharacterCount(_ line: String) -> Int {
+        line.prefix(while: { $0 == " " || $0 == "\t" }).count
+    }
+
+    private static func dropIndent(_ line: String, upTo width: Int) -> String {
+        var remaining = width
+        var result = Substring(line)
+        while remaining > 0, let first = result.first {
+            if first == " " { remaining -= 1 }
+            else if first == "\t" { remaining -= 4 }
+            else { break }
+            result = result.dropFirst()
+        }
+        return String(result)
+    }
+}

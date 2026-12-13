@@ -1,0 +1,353 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026-present the Unsloth AI Inc. team. All rights reserved. See /studio/LICENSE.AGPL-3.0
+
+import SwiftUI
+import UIKit
+
+/// Renders assistant Markdown with native layouts for code, tables and lists.
+struct MarkdownView: View {
+    let text: String
+    var isStreaming = false
+
+    var body: some View {
+        let blocks = MarkdownCache.blocks(for: text, cache: !isStreaming)
+        MarkdownBlocksView(blocks: blocks)
+            .environment(\.isStreamingTail, isStreaming)
+    }
+}
+
+private struct StreamingTailKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+private extension EnvironmentValues {
+    /// True for the last block of a reply that is still streaming, the only
+    /// one whose content grows from one snapshot to the next.
+    var isStreamingTail: Bool {
+        get { self[StreamingTailKey.self] }
+        set { self[StreamingTailKey.self] = newValue }
+    }
+}
+
+/// Parsed-block cache so scrolling long threads does not re-parse every row.
+private enum MarkdownCache {
+    private final class Box {
+        let blocks: [MarkdownBlock]
+        init(_ blocks: [MarkdownBlock]) { self.blocks = blocks }
+    }
+
+    private static let storage: NSCache<NSString, Box> = {
+        let cache = NSCache<NSString, Box>()
+        cache.countLimit = 400
+        return cache
+    }()
+
+    static func blocks(for text: String, cache: Bool) -> [MarkdownBlock] {
+        guard cache else { return MarkdownParser.parse(text) }
+        let key = text as NSString
+        if let hit = storage.object(forKey: key) { return hit.blocks }
+        let blocks = MarkdownParser.parse(text)
+        storage.setObject(Box(blocks), forKey: key)
+        return blocks
+    }
+}
+
+struct MarkdownBlocksView: View {
+    let blocks: [MarkdownBlock]
+
+    @Environment(\.isStreamingTail) private var isStreamingTail
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { offset, block in
+                MarkdownBlockView(block: block)
+                    .environment(\.isStreamingTail, isStreamingTail && offset == blocks.count - 1)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct MarkdownBlockView: View {
+    let block: MarkdownBlock
+
+    @Environment(\.isStreamingTail) private var isStreamingTail
+
+    var body: some View {
+        switch block {
+        case .paragraph(let text):
+            InlineText(text)
+        case .heading(let level, let text):
+            InlineText(text)
+                .font(headingFont(level))
+                .fontWeight(.semibold)
+                .padding(.top, level <= 2 ? 6 : 2)
+        case .code(let language, let text):
+            CodeBlockView(language: language, code: text)
+        case .math(let text):
+            ScrollView(.horizontal, showsIndicators: false) {
+                Text(text)
+                    .font(.system(.callout, design: .monospaced))
+                    .textSelection(.enabled)
+                    .padding(12)
+            }
+            .background(Theme.codeBackground, in: RoundedRectangle(cornerRadius: 12))
+        case .quote(let inner):
+            HStack(alignment: .top, spacing: 12) {
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(Theme.border)
+                    .frame(width: 3)
+                MarkdownBlocksView(blocks: inner)
+                    .foregroundStyle(Theme.mutedForeground)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        case .list(let items):
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(items.enumerated()), id: \.offset) { offset, item in
+                    ListItemView(item: item)
+                        .environment(\.isStreamingTail, isStreamingTail && offset == items.count - 1)
+                }
+            }
+        case .table(let header, let rows):
+            TableBlockView(header: header, rows: rows)
+        case .rule:
+            Rectangle()
+                .fill(Theme.border)
+                .frame(height: 1)
+                .padding(.vertical, 4)
+        }
+    }
+
+    private func headingFont(_ level: Int) -> Font {
+        switch level {
+        case 1: return .title2
+        case 2: return .title3
+        case 3: return .headline
+        default: return .subheadline
+        }
+    }
+}
+
+private struct ListItemView: View {
+    let item: MarkdownListItem
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(item.marker)
+                .font(item.marker == "•" ? .body.weight(.bold) : .body.monospacedDigit())
+                .foregroundStyle(Theme.mutedForeground)
+                .frame(minWidth: 18, alignment: .trailing)
+            VStack(alignment: .leading, spacing: 8) {
+                if !item.text.isEmpty { InlineText(item.text) }
+                if !item.children.isEmpty { MarkdownBlocksView(blocks: item.children) }
+            }
+        }
+        .padding(.leading, CGFloat(item.depth) * 18)
+    }
+}
+
+/// A run of inline Markdown rendered as a single selectable `Text`.
+struct InlineText: View {
+    private let attributed: AttributedString
+
+    init(_ source: String) {
+        attributed = InlineMarkdown.render(source)
+    }
+
+    var body: some View {
+        Text(attributed)
+            .textSelection(.enabled)
+            .lineSpacing(3)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .tint(Theme.link)
+    }
+}
+
+enum InlineMarkdown {
+    static func render(_ source: String) -> AttributedString {
+        let options = AttributedString.MarkdownParsingOptions(
+            allowsExtendedAttributes: false,
+            interpretedSyntax: .inlineOnlyPreservingWhitespace,
+            failurePolicy: .returnPartiallyParsedIfPossible
+        )
+        guard var result = try? AttributedString(markdown: source, options: options) else {
+            return AttributedString(source)
+        }
+        for run in result.runs {
+            guard let intent = run.inlinePresentationIntent, intent.contains(.code) else { continue }
+            result[run.range].font = .system(.callout, design: .monospaced)
+            result[run.range].backgroundColor = Theme.inlineCodeBackground
+        }
+        return result
+    }
+}
+
+// MARK: - Code
+
+struct CodeBlockView: View {
+    let language: String
+    let code: String
+
+    @Environment(\.isStreamingTail) private var isStreamingTail
+    @State private var copied = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text(language.isEmpty ? "code" : language)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(Theme.mutedForeground)
+                Spacer()
+                Button {
+                    UIPasteboard.general.string = code
+                    copied = true
+                    Haptics.tap()
+                    Task {
+                        try? await Task.sleep(for: .seconds(1.6))
+                        copied = false
+                    }
+                } label: {
+                    Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+                        .font(.caption.weight(.medium))
+                        .labelStyle(.titleAndIcon)
+                        .contentTransition(.symbolEffect(.replace))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.mutedForeground)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .background(Theme.codeHeaderBackground)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                Text(SyntaxHighlighter.highlight(code, language: language, isStreaming: isStreamingTail))
+                    .font(.system(size: 13.5, design: .monospaced))
+                    .lineSpacing(3)
+                    .textSelection(.enabled)
+                    .padding(14)
+            }
+        }
+        .background(Theme.codeBackground)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Theme.border.opacity(0.6), lineWidth: 0.5)
+        )
+    }
+}
+
+// MARK: - Tables
+
+private struct TableBlockView: View {
+    let header: [String]
+    let rows: [[String]]
+
+    private var columnCount: Int {
+        max(header.count, rows.map(\.count).max() ?? 0)
+    }
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            TableLayout(columns: columnCount) {
+                ForEach(0..<columnCount, id: \.self) { column in
+                    cellView(column < header.count ? header[column] : "", isHeader: true, isLastRow: rows.isEmpty)
+                }
+                ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                    ForEach(0..<columnCount, id: \.self) { column in
+                        cellView(
+                            column < row.count ? row[column] : "",
+                            isHeader: false,
+                            isLastRow: index == rows.count - 1
+                        )
+                    }
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Theme.border, lineWidth: 0.5)
+            )
+        }
+    }
+
+    /// A cell fills the slot the layout gives it, so the header tint and the
+    /// row rules span the full column width and row height.
+    private func cellView(_ text: String, isHeader: Bool, isLastRow: Bool) -> some View {
+        Text(InlineMarkdown.render(text))
+            .font(isHeader ? .subheadline.weight(.semibold) : .subheadline)
+            .textSelection(.enabled)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .background(isHeader ? Theme.codeHeaderBackground : Color.clear)
+            .overlay(alignment: .bottom) {
+                if !isLastRow {
+                    Rectangle().fill(Theme.border.opacity(0.7)).frame(height: 0.5)
+                }
+            }
+    }
+}
+
+/// Lays cells out row by row in `columns` columns. A column is as wide as its
+/// widest cell, up to a cap; a row is as tall as its tallest cell once the
+/// text has wrapped to that width. `Grid` sizes rows before it knows the
+/// wrapped height, which squeezes multi-line cells.
+private struct TableLayout: Layout {
+    let columns: Int
+
+    private static let minColumnWidth: CGFloat = 64
+    private static let maxColumnWidth: CGFloat = 284
+
+    struct Metrics {
+        var widths: [CGFloat] = []
+        var heights: [CGFloat] = []
+    }
+
+    func makeCache(subviews: Subviews) -> Metrics {
+        measure(subviews)
+    }
+
+    func updateCache(_ cache: inout Metrics, subviews: Subviews) {
+        cache = measure(subviews)
+    }
+
+    private func measure(_ subviews: Subviews) -> Metrics {
+        guard columns > 0, !subviews.isEmpty else { return Metrics() }
+        var widths = [CGFloat](repeating: Self.minColumnWidth, count: columns)
+        for (index, subview) in subviews.enumerated() {
+            let ideal = subview.sizeThatFits(.unspecified).width
+            let column = index % columns
+            widths[column] = max(widths[column], min(ideal.rounded(.up), Self.maxColumnWidth))
+        }
+        let rowCount = (subviews.count + columns - 1) / columns
+        var heights = [CGFloat](repeating: 0, count: rowCount)
+        for (index, subview) in subviews.enumerated() {
+            let size = subview.sizeThatFits(ProposedViewSize(width: widths[index % columns], height: nil))
+            heights[index / columns] = max(heights[index / columns], size.height.rounded(.up))
+        }
+        return Metrics(widths: widths, heights: heights)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Metrics) -> CGSize {
+        CGSize(width: cache.widths.reduce(0, +), height: cache.heights.reduce(0, +))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Metrics) {
+        guard columns > 0 else { return }
+        var y = bounds.minY
+        for row in cache.heights.indices {
+            var x = bounds.minX
+            for column in 0..<columns {
+                let index = row * columns + column
+                guard index < subviews.count else { break }
+                subviews[index].place(
+                    at: CGPoint(x: x, y: y),
+                    proposal: ProposedViewSize(width: cache.widths[column], height: cache.heights[row])
+                )
+                x += cache.widths[column]
+            }
+            y += cache.heights[row]
+        }
+    }
+}

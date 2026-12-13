@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!--
+	  Studio servers are self-hosted: people reach them over a LAN address,
+	  a Tailscale name, or a tunnel, and many of them only speak plain HTTP,
+	  under fully qualified names too. Arbitrary loads must be the only ATS
+	  key: next to NSAllowsLocalNetworking iOS ignores it and allows plain
+	  HTTP to nothing but unqualified names, .local names and IP literals.
+	-->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+	</dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Unsloth connects to the Studio server you run on your own network.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Attach images from your library to a chat message.</string>
+	<!-- The embedded Studio web app offers the camera for attachments and the microphone for dictation and voice. -->
+	<key>NSCameraUsageDescription</key>
+	<string>Take a photo or video to attach in Unsloth Studio.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Record audio for dictation and voice features in Unsloth Studio.</string>
+	<!-- Optional address prefilled on first launch; set in Config/Local.xcconfig. -->
+	<key>UnslothDefaultServerURL</key>
+	<string>$(UNSLOTH_DEFAULT_SERVER_URL)</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+</dict>
+</plist>
