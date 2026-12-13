@@ -1,0 +1,292 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026-present the Unsloth AI Inc. team. All rights reserved. See /studio/LICENSE.AGPL-3.0
+
+import SwiftUI
+import UIKit
+
+/// A picture a web search returned, as the reply's `web_search` result lists it.
+struct SearchImage: Equatable {
+    var id: String
+    var title: String
+    var domain: String
+}
+
+extension ChatMessage {
+    /// The pictures this reply's web searches returned, by id. Only these
+    /// tokens are drawn: one the model made up shows nothing, as on the web.
+    var searchImages: [String: SearchImage] {
+        var images: [String: SearchImage] = [:]
+        for case .toolCall(let call) in parts where call.name == "web_search" {
+            guard let stored = call.resultObject, ToolEnvelope.isSearchImagesResult(stored) else { continue }
+            for entry in stored["webImages"].array {
+                guard let id = entry["id"].string, images[id] == nil else { continue }
+                images[id] = SearchImage(id: id, title: entry["title"].string ?? "", domain: entry["domain"].string ?? "")
+            }
+        }
+        return images
+    }
+}
+
+/// What the pictures in a reply's text are resolved against.
+struct ReplyImageContext: Equatable {
+    var messageID: String
+    var threadID: String
+    var searchImages: [String: SearchImage]
+}
+
+private struct ReplyImageContextKey: EnvironmentKey {
+    static let defaultValue: ReplyImageContext? = nil
+}
+
+extension EnvironmentValues {
+    var replyImageContext: ReplyImageContext? {
+        get { self[ReplyImageContextKey.self] }
+        set { self[ReplyImageContextKey.self] = newValue }
+    }
+}
+
+extension View {
+    /// Lets the Markdown of `message` draw its search pictures and the
+    /// images it names in the chat's sandbox.
+    func replyImages(of message: ChatMessage) -> some View {
+        environment(\.replyImageContext, ReplyImageContext(
+            messageID: message.id, threadID: message.threadID, searchImages: message.searchImages
+        ))
+    }
+}
+
+// MARK: - Views
+
+/// A picture block in a reply.
+struct MarkdownImageView: View {
+    let image: MarkdownImage
+
+    @Environment(AppModel.self) private var app
+    @Environment(\.replyImageContext) private var context
+
+    var body: some View {
+        switch image {
+        case .search(let id):
+            if let context, let entry = context.searchImages[id] {
+                SearchImageCard(entry: entry, messageID: context.messageID)
+            }
+        case .link(let alt, let source):
+            if let context,
+               let resolved = MarkdownImageSource.resolve(source, session: app.chat.sandboxSessionID(for: context.threadID)) {
+                ReplyImage(
+                    source: .tool(resolved), cacheKey: context.messageID, label: alt.isEmpty ? "Image" : alt
+                ) { phase in
+                    switch phase {
+                    case .loaded(let picture):
+                        Image(uiImage: picture)
+                            .resizable()
+                            .scaledToFit()
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .frame(maxWidth: picture.size.width, maxHeight: 360, alignment: .leading)
+                    case .loading:
+                        Placeholder()
+                    case .failed:
+                        AltText(alt)
+                    }
+                }
+            } else {
+                AltText(alt)
+            }
+        }
+    }
+}
+
+/// A search picture as the web app shows it: the picture over its page's
+/// title and site.
+private struct SearchImageCard: View {
+    let entry: SearchImage
+    let messageID: String
+
+    var body: some View {
+        ReplyImage(source: .search(entry.id), cacheKey: messageID, label: entry.title.isEmpty ? (entry.domain.isEmpty ? "Image" : entry.domain) : entry.title) { phase in
+            switch phase {
+            case .loaded(let picture):
+                VStack(alignment: .leading, spacing: 0) {
+                    Color.clear
+                        .frame(height: 160)
+                        .frame(maxWidth: .infinity)
+                        .overlay {
+                            Image(uiImage: picture)
+                                .resizable()
+                                .scaledToFill()
+                        }
+                        .clipped()
+                    VStack(alignment: .leading, spacing: 2) {
+                        if !entry.title.isEmpty {
+                            Text(entry.title)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(Theme.foreground)
+                        }
+                        if !entry.domain.isEmpty {
+                            Text(entry.domain)
+                                .font(.caption2)
+                                .foregroundStyle(Theme.mutedForeground)
+                        }
+                    }
+                    .lineLimit(1)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                }
+                .frame(maxWidth: 320, alignment: .leading)
+                .background(Theme.secondary)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Theme.border, lineWidth: 0.5)
+                )
+            case .loading:
+                Placeholder()
+                    .frame(maxWidth: 320)
+            case .failed:
+                // A picture the server no longer has is left out, as on the web.
+                EmptyView()
+            }
+        }
+    }
+}
+
+private struct Placeholder: View {
+    var body: some View {
+        RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .fill(Theme.secondary)
+            .frame(height: 160)
+            .overlay { ProgressView() }
+            .accessibilityHidden(true)
+    }
+}
+
+/// What stands in for an image that is not drawn: its description, if any.
+private struct AltText: View {
+    let alt: String
+
+    init(_ alt: String) {
+        self.alt = alt
+    }
+
+    var body: some View {
+        if !alt.isEmpty {
+            Label(alt, systemImage: "photo")
+                .font(.footnote)
+                .foregroundStyle(Theme.mutedForeground)
+        }
+    }
+}
+
+private enum ReplyImageSource: Hashable {
+    case tool(ToolImage)
+    case search(String)
+}
+
+private enum ReplyImagePhase {
+    case loading
+    case loaded(UIImage)
+    case failed
+}
+
+/// Loads an image with the session's credentials and draws it through
+/// `content`; tapping a loaded image opens it full screen.
+private struct ReplyImage<Content: View>: View {
+    let source: ReplyImageSource
+    /// Tool images are kept per message, like per call under a tool card.
+    let cacheKey: String
+    let label: String
+    let content: (ReplyImagePhase) -> Content
+
+    @Environment(AppModel.self) private var app
+    @State private var phase: ReplyImagePhase
+    @State private var viewing = false
+
+    init(
+        source: ReplyImageSource, cacheKey: String, label: String,
+        @ViewBuilder content: @escaping (ReplyImagePhase) -> Content
+    ) {
+        self.source = source
+        self.cacheKey = cacheKey
+        self.label = label
+        self.content = content
+        // A picture already fetched is drawn at once, so a row scrolled back
+        // into view keeps its height.
+        _phase = State(initialValue: Self.cached(source, cacheKey: cacheKey).map(ReplyImagePhase.loaded) ?? .loading)
+    }
+
+    var body: some View {
+        Group {
+            if case .loaded(let picture) = phase {
+                Button {
+                    viewing = true
+                } label: {
+                    content(phase)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(label)
+                .accessibilityAddTraits(.isImage)
+                .fullScreenCover(isPresented: $viewing) {
+                    ToolImageViewer(image: picture, name: label)
+                }
+            } else {
+                content(phase)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .task(id: source) { await load() }
+        .presentsOverChat(viewing)
+    }
+
+    private func load() async {
+        if let cached = Self.cached(source, cacheKey: cacheKey) {
+            phase = .loaded(cached)
+            return
+        }
+        phase = .loading
+        do {
+            let picture: UIImage
+            switch source {
+            case .tool(let image):
+                picture = try await ToolImageLoader.load(image, call: cacheKey, api: app.chat.api)
+            case .search(let id):
+                picture = try await SearchImageLoader.load(id, api: app.chat.api)
+            }
+            guard !Task.isCancelled else { return }
+            phase = .loaded(picture)
+        } catch {
+            guard !Task.isCancelled, !(error is CancellationError) else { return }
+            phase = .failed
+        }
+    }
+
+    private static func cached(_ source: ReplyImageSource, cacheKey: String) -> UIImage? {
+        switch source {
+        case .tool(let image): return ToolImageLoader.cached(image, call: cacheKey)
+        case .search(let id): return SearchImageLoader.cached(id)
+        }
+    }
+}
+
+/// Fetches the server's copy of a search picture
+/// (`GET /api/inference/search-images/{id}`).
+private enum SearchImageLoader {
+    private static let cache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.totalCostLimit = 16 * 1024 * 1024
+        return cache
+    }()
+
+    private struct Unreadable: Error {}
+
+    static func cached(_ id: String) -> UIImage? {
+        cache.object(forKey: id as NSString)
+    }
+
+    static func load(_ id: String, api: APIClient) async throws -> UIImage {
+        let data = try await api.data("/api/inference/search-images/\(id)")
+        guard let decoded = UIImage(data: data) else { throw Unreadable() }
+        let prepared = await decoded.byPreparingForDisplay() ?? decoded
+        cache.setObject(prepared, forKey: id as NSString, cost: data.count)
+        return prepared
+    }
+}

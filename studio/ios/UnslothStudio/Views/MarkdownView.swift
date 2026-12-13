@@ -13,10 +13,15 @@ struct MarkdownView: View {
         let blocks = MarkdownCache.blocks(for: text, cache: !isStreaming)
         MarkdownBlocksView(blocks: blocks)
             .environment(\.isStreamingTail, isStreaming)
+            .environment(\.isReplyStreaming, isStreaming)
     }
 }
 
 private struct StreamingTailKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+private struct ReplyStreamingKey: EnvironmentKey {
     static let defaultValue = false
 }
 
@@ -26,6 +31,12 @@ private extension EnvironmentValues {
     var isStreamingTail: Bool {
         get { self[StreamingTailKey.self] }
         set { self[StreamingTailKey.self] = newValue }
+    }
+
+    /// True for every block of a reply that is still streaming.
+    var isReplyStreaming: Bool {
+        get { self[ReplyStreamingKey.self] }
+        set { self[ReplyStreamingKey.self] = newValue }
     }
 }
 
@@ -85,13 +96,7 @@ private struct MarkdownBlockView: View {
         case .code(let language, let text):
             CodeBlockView(language: language, code: text)
         case .math(let text):
-            ScrollView(.horizontal, showsIndicators: false) {
-                Text(text)
-                    .font(.system(.callout, design: .monospaced))
-                    .textSelection(.enabled)
-                    .padding(12)
-            }
-            .background(Theme.codeBackground, in: RoundedRectangle(cornerRadius: 12))
+            MathBlockView(tex: text)
         case .quote(let inner):
             HStack(alignment: .top, spacing: 12) {
                 RoundedRectangle(cornerRadius: 2)
@@ -115,6 +120,8 @@ private struct MarkdownBlockView: View {
                 .fill(Theme.border)
                 .frame(height: 1)
                 .padding(.vertical, 4)
+        case .image(let image):
+            MarkdownImageView(image: image)
         }
     }
 
@@ -171,7 +178,9 @@ enum InlineMarkdown {
             interpretedSyntax: .inlineOnlyPreservingWhitespace,
             failurePolicy: .returnPartiallyParsedIfPossible
         )
-        guard var result = try? AttributedString(markdown: source, options: options) else {
+        // Math is taken out first, so the Markdown parser cannot reach it.
+        let prepared = InlineMath.prepare(source)
+        guard var result = try? AttributedString(markdown: prepared.text, options: options) else {
             return AttributedString(source)
         }
         for run in result.runs {
@@ -179,6 +188,7 @@ enum InlineMarkdown {
             result[run.range].font = .system(.callout, design: .monospaced)
             result[run.range].backgroundColor = Theme.inlineCodeBackground
         }
+        if !prepared.math.isEmpty { MathText.restore(prepared.math, in: &result) }
         return result
     }
 }
@@ -190,7 +200,9 @@ struct CodeBlockView: View {
     let code: String
 
     @Environment(\.isStreamingTail) private var isStreamingTail
+    @Environment(\.isReplyStreaming) private var isReplyStreaming
     @State private var copied = false
+    @State private var previewing = false
     /// Follows the reader's text size, starting from the web app's code size.
     @ScaledMetric(relativeTo: .footnote) private var codeSize: CGFloat = 13.5
 
@@ -201,6 +213,18 @@ struct CodeBlockView: View {
                     .font(.caption.weight(.medium))
                     .foregroundStyle(Theme.mutedForeground)
                 Spacer()
+                if !isReplyStreaming, HTMLPreview.isPreviewable(language: language, code: code) {
+                    Button {
+                        previewing = true
+                    } label: {
+                        Label("Preview", systemImage: "play.rectangle")
+                            .font(.caption.weight(.medium))
+                            .labelStyle(.titleAndIcon)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Theme.mutedForeground)
+                    .padding(.trailing, 10)
+                }
                 Button {
                     UIPasteboard.general.string = code
                     copied = true
@@ -236,6 +260,10 @@ struct CodeBlockView: View {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(Theme.border.opacity(0.6), lineWidth: 0.5)
         )
+        .sheet(isPresented: $previewing) {
+            HTMLPreviewSheet(html: code)
+        }
+        .presentsOverChat(previewing)
     }
 }
 

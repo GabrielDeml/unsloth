@@ -32,7 +32,7 @@ enum ReplySpeech {
                         let cells = row.map(inline).filter { !$0.isEmpty }
                         if !cells.isEmpty { lines.append(sentence(cells.joined(separator: ", "))) }
                     }
-                case .code, .math, .rule:
+                case .code, .math, .rule, .image:
                     continue
                 }
             }
@@ -50,8 +50,10 @@ enum ReplySpeech {
             interpretedSyntax: .inlineOnlyPreservingWhitespace,
             failurePolicy: .returnPartiallyParsedIfPossible
         )
+        // Formulas are left out: their place-holders are private-use characters.
+        let source = InlineMath.prepare(source).text
         let shown = (try? AttributedString(markdown: source, options: options)).map { String($0.characters) } ?? source
-        let words = shown.filter { !isPictureEmoji($0) }
+        let words = shown.filter { !isPictureEmoji($0) && $0.unicodeScalars.first?.properties.generalCategory != .privateUse }
         return words.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 

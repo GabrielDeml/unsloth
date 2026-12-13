@@ -274,6 +274,7 @@ private struct AssistantMessageView: View {
                 case .text(let text):
                     MarkdownView(text: text, isStreaming: message.isStreaming)
                         .foregroundStyle(Theme.foreground)
+                        .replyImages(of: message)
                 case .toolCall(let call):
                     ToolCallCard(call: call, isStreaming: message.isStreaming)
                 case .image(let source):
@@ -353,7 +354,7 @@ private struct AssistantMessageView: View {
             VersionPicker(messageID: message.id)
             if hasAnswer {
                 ActionButton(systemImage: copied ? "checkmark" : "doc.on.doc", label: "Copy") {
-                    UIPasteboard.general.string = message.text
+                    UIPasteboard.general.string = ToolEnvelope.removingImageTokens(from: message.text)
                     Haptics.tap()
                     copied = true
                     Task {
@@ -361,7 +362,7 @@ private struct AssistantMessageView: View {
                         copied = false
                     }
                 }
-                ShareLink(item: message.text) {
+                ShareLink(item: ToolEnvelope.removingImageTokens(from: message.text)) {
                     Image(systemName: "square.and.arrow.up")
                         .font(.system(size: 14, weight: .medium))
                         .frame(width: 34, height: 34)

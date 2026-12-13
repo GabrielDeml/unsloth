@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026-present the Unsloth AI Inc. team. All rights reserved. See /studio/LICENSE.AGPL-3.0
+
+import SwiftUI
+import WebKit
+
+/// Which code blocks in a finished reply get a Preview button, as the web
+/// app gives them a preview card: an `html` block that is not an SVG, and a
+/// complete HTML document in a block with no language.
+enum HTMLPreview {
+    static func isPreviewable(language: String, code: String) -> Bool {
+        let start = code.drop(while: \.isWhitespace).prefix(256).lowercased()
+        switch language.lowercased() {
+        case "html":
+            return !(start.hasPrefix("<svg") || (start.hasPrefix("<?xml") && code.contains("<svg")))
+        case "":
+            return isDocumentStart(start)
+        default:
+            return false
+        }
+    }
+
+    /// `<!doctype html…` or `<html…`.
+    private static func isDocumentStart(_ start: String) -> Bool {
+        if start.hasPrefix("<!doctype") {
+            let rest = start.dropFirst("<!doctype".count)
+            guard rest.first?.isWhitespace == true else { return false }
+            let name = rest.drop(while: \.isWhitespace)
+            return name.hasPrefix("html") && !(name.dropFirst(4).first.map { $0.isLetter || $0.isNumber || $0 == "_" } ?? false)
+        }
+        guard start.hasPrefix("<html"), let next = start.dropFirst(5).first else { return false }
+        return next == ">" || next.isWhitespace
+    }
+
+    /// Blocks every load from the network, as the web app's preview frame
+    /// does by default; the page's own inline scripts, styles and `data:`
+    /// images still work.
+    private static let offlineRules = """
+    [
+      {"trigger": {"url-filter": ".*"}, "action": {"type": "block"}},
+      {"trigger": {"url-filter": "^about:"}, "action": {"type": "ignore-previous-rules"}},
+      {"trigger": {"url-filter": "^data:"}, "action": {"type": "ignore-previous-rules"}},
+      {"trigger": {"url-filter": "^blob:"}, "action": {"type": "ignore-previous-rules"}}
+    ]
+    """
+
+    @MainActor private static var compiledRules: WKContentRuleList?
+
+    @MainActor
+    static func ruleList() async throws -> WKContentRuleList {
+        if let compiledRules { return compiledRules }
+        let compiled: WKContentRuleList? = try await WKContentRuleListStore.default()
+            .compileContentRuleList(forIdentifier: "html-preview-offline", encodedContentRuleList: offlineRules)
+        guard let compiled else { throw CocoaError(.featureUnsupported) }
+        compiledRules = compiled
+        return compiled
+    }
+
+    /// The page runs with no origin to store under, so storage the page
+    /// expects is kept in memory instead of throwing, as in the web app.
+    static let memoryStorage = """
+    (() => {
+      for (const name of ["localStorage", "sessionStorage"]) {
+        try { window[name].getItem("_"); continue; } catch (error) {}
+        const data = new Map();
+        const storage = {
+          getItem: (key) => data.has(String(key)) ? data.get(String(key)) : null,
+          setItem: (key, value) => { data.set(String(key), String(value)); },
+          removeItem: (key) => { data.delete(String(key)); },
+          clear: () => { data.clear(); },
+          key: (index) => Array.from(data.keys())[index] ?? null,
+          get length() { return data.size; },
+        };
+        try { Object.defineProperty(window, name, { configurable: true, value: storage }); } catch (error) {}
+      }
+    })();
+    """
+}
+
+/// An HTML block from a reply, running in a sandboxed web view: scripts
+/// on, nothing loaded from the network, no cookies or storage shared with
+/// the app or kept afterwards, and links opened in the browser.
+struct HTMLPreviewSheet: View {
+    let html: String
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var rules: WKContentRuleList?
+    @State private var failed = false
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let rules {
+                    SandboxedHTMLView(html: html, rules: rules)
+                        .ignoresSafeArea(edges: .bottom)
+                } else if failed {
+                    ContentUnavailableView("Preview unavailable", systemImage: "exclamationmark.triangle")
+                } else {
+                    ProgressView()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Theme.background)
+            .navigationTitle("HTML preview")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        .task {
+            do {
+                rules = try await HTMLPreview.ruleList()
+            } catch {
+                failed = true
+            }
+        }
+    }
+}
+
+private struct SandboxedHTMLView: UIViewRepresentable {
+    let html: String
+    let rules: WKContentRuleList
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.defaultWebpagePreferences.allowsContentJavaScript = true
+        configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+        configuration.allowsInlineMediaPlayback = true
+        configuration.userContentController.add(rules)
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: HTMLPreview.memoryStorage, injectionTime: .atDocumentStart, forMainFrameOnly: false
+        ))
+        let webView = WKWebView(frame: .zero, configuration: configuration)
+        webView.navigationDelegate = context.coordinator
+        webView.uiDelegate = context.coordinator
+        webView.allowsLinkPreview = false
+        webView.loadHTMLString(html, baseURL: nil)
+        return webView
+    }
+
+    func updateUIView(_ webView: WKWebView, context: Context) {}
+
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+        /// Only the page itself and the frames it builds from its own
+        /// content load inside the preview. A tapped web link opens in the
+        /// browser; any other navigation is refused.
+        func webView(
+            _ webView: WKWebView,
+            decidePolicyFor navigationAction: WKNavigationAction,
+            decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
+        ) {
+            let url = navigationAction.request.url
+            let scheme = url?.scheme?.lowercased() ?? ""
+            if ["about", "data", "blob"].contains(scheme) {
+                decisionHandler(.allow)
+                return
+            }
+            if navigationAction.navigationType == .linkActivated, let url { openInBrowser(url) }
+            decisionHandler(.cancel)
+        }
+
+        /// `target="_blank"` links open in the browser; pages the script
+        /// opens on its own are refused.
+        func webView(
+            _ webView: WKWebView,
+            createWebViewWith configuration: WKWebViewConfiguration,
+            for navigationAction: WKNavigationAction,
+            windowFeatures: WKWindowFeatures
+        ) -> WKWebView? {
+            if navigationAction.navigationType == .linkActivated, let url = navigationAction.request.url {
+                openInBrowser(url)
+            }
+            return nil
+        }
+
+        private func openInBrowser(_ url: URL) {
+            guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return }
+            UIApplication.shared.open(url)
+        }
+    }
+}

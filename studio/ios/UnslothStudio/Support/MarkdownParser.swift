@@ -18,6 +18,14 @@ enum MarkdownBlock: Equatable {
     case list([MarkdownListItem])
     case table(header: [String], rows: [[String]])
     case rule
+    case image(MarkdownImage)
+}
+
+/// A picture drawn as its own block: a web search result named by a
+/// `[[img:<id>]]` token, or a Markdown image (`![alt](source)`).
+enum MarkdownImage: Equatable {
+    case search(id: String)
+    case link(alt: String, source: String)
 }
 
 struct MarkdownListItem: Equatable {
@@ -44,6 +52,8 @@ enum MarkdownParser {
     private static func parse(lines: [String], depth: Int) -> [MarkdownBlock] {
         var blocks: [MarkdownBlock] = []
         var paragraph: [String] = []
+        // Picture tokens taken out of the paragraph, drawn after it.
+        var paragraphImages: [MarkdownImage] = []
         var index = 0
 
         func flushParagraph() {
@@ -51,6 +61,8 @@ enum MarkdownParser {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             if !text.isEmpty { blocks.append(.paragraph(text)) }
             paragraph.removeAll()
+            blocks += paragraphImages.map(MarkdownBlock.image)
+            paragraphImages.removeAll()
         }
 
         while index < lines.count {
@@ -163,7 +175,16 @@ enum MarkdownParser {
                 continue
             }
 
-            paragraph.append(trimmed)
+            if let images = imageLine(trimmed) {
+                flushParagraph()
+                blocks += images.map(MarkdownBlock.image)
+                index += 1
+                continue
+            }
+
+            let (text, images) = takingImageTokens(from: trimmed)
+            if !text.isEmpty { paragraph.append(text) }
+            paragraphImages += images
             index += 1
         }
 
@@ -244,8 +265,8 @@ enum MarkdownParser {
             var inChildren = false
             for raw in continuation {
                 let trimmed = raw.trimmingCharacters(in: .whitespaces)
-                if !inChildren, !trimmed.isEmpty, fenceOpening(trimmed) == nil,
-                   !trimmed.hasPrefix(">"), mathOpening(trimmed) == nil, !isTableRow(trimmed) {
+                if !inChildren, !trimmed.isEmpty, fenceOpening(trimmed) == nil, !trimmed.hasPrefix(">"),
+                   mathOpening(trimmed) == nil, !isTableRow(trimmed), imageLine(trimmed) == nil {
                     textLines.append(trimmed)
                 } else {
                     inChildren = true
@@ -442,6 +463,95 @@ enum MarkdownParser {
         }
         cells.append(current.trimmingCharacters(in: .whitespaces))
         return cells.map { $0.replacingOccurrences(of: "\\|", with: "|") }
+    }
+
+    // MARK: Images
+
+    /// The pictures on a line that holds nothing else: search tokens and
+    /// Markdown images, separated by spaces.
+    private static func imageLine(_ trimmed: String) -> [MarkdownImage]? {
+        guard trimmed.hasPrefix("[[img:") || trimmed.hasPrefix("![") else { return nil }
+        var images: [MarkdownImage] = []
+        var rest = Substring(trimmed)
+        while true {
+            rest = rest.drop(while: { $0 == " " || $0 == "\t" })
+            if rest.isEmpty { return images }
+            if let id = imageToken(at: rest) {
+                images.append(.search(id: id))
+                rest = rest.dropFirst(imageTokenLength)
+            } else if let (image, after) = markdownImage(at: rest) {
+                images.append(image)
+                rest = after
+            } else {
+                return nil
+            }
+        }
+    }
+
+    private static let imageTokenLength = 20
+
+    /// The id of a `[[img:<12 lower-case hex>]]` token starting `text`.
+    private static func imageToken(at text: Substring) -> String? {
+        guard text.hasPrefix("[[img:") else { return nil }
+        let id = text.dropFirst(6).prefix(12)
+        guard id.count == 12, id.allSatisfy({ $0.isASCII && $0.isHexDigit && !$0.isUppercase }),
+              text.dropFirst(18).hasPrefix("]]") else { return nil }
+        return String(id)
+    }
+
+    /// `![alt](source "title")` starting `text`, and what follows it.
+    private static func markdownImage(at text: Substring) -> (MarkdownImage, Substring)? {
+        guard text.hasPrefix("!["), let close = text.firstIndex(of: "]") else { return nil }
+        let alt = text[text.index(text.startIndex, offsetBy: 2)..<close]
+        var rest = text[text.index(after: close)...]
+        guard rest.hasPrefix("(") else { return nil }
+        rest = rest.dropFirst().drop(while: { $0 == " " })
+        var source = ""
+        if rest.hasPrefix("<") {
+            guard let end = rest.firstIndex(of: ">") else { return nil }
+            source = String(rest[rest.index(after: rest.startIndex)..<end])
+            rest = rest[rest.index(after: end)...]
+        } else {
+            var nesting = 0
+            while let character = rest.first, character != " " {
+                if character == "(" { nesting += 1 }
+                if character == ")" {
+                    if nesting == 0 { break }
+                    nesting -= 1
+                }
+                source.append(character)
+                rest = rest.dropFirst()
+            }
+        }
+        rest = rest.drop(while: { $0 == " " })
+        if let quote = rest.first, quote == "\"" || quote == "'" {
+            guard let end = rest.dropFirst().firstIndex(of: quote) else { return nil }
+            rest = rest[rest.index(after: end)...].drop(while: { $0 == " " })
+        }
+        guard rest.hasPrefix(")"), !source.isEmpty else { return nil }
+        return (.link(alt: String(alt), source: source), rest.dropFirst())
+    }
+
+    /// Takes the picture tokens out of a line of prose, leaving code spans
+    /// alone, so they can be drawn after the paragraph.
+    private static func takingImageTokens(from line: String) -> (String, [MarkdownImage]) {
+        guard line.contains("[[img:") else { return (line, []) }
+        var text = ""
+        var images: [MarkdownImage] = []
+        var rest = Substring(line)
+        var inCode = false
+        while let character = rest.first {
+            if character == "`" { inCode.toggle() }
+            if !inCode, let id = imageToken(at: rest) {
+                images.append(.search(id: id))
+                rest = rest.dropFirst(imageTokenLength)
+                if text.last == " " { rest = rest.drop(while: { $0 == " " }) }
+                continue
+            }
+            text.append(character)
+            rest = rest.dropFirst()
+        }
+        return (text.trimmingCharacters(in: .whitespaces), images)
     }
 
     // MARK: Indentation helpers

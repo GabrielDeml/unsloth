@@ -559,7 +559,7 @@ enum ToolImageLoader {
 }
 
 /// A tool's image on its own: pinch or double-tap to zoom, and share.
-private struct ToolImageViewer: View {
+struct ToolImageViewer: View {
     let image: UIImage
     let name: String
     @Environment(\.dismiss) private var dismiss
