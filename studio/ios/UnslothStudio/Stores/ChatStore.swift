@@ -313,7 +313,6 @@ final class ChatStore {
         messagesLoadFailed = false
         restoreModel(for: thread)
         messageLoadTask = Task { await reloadMessages(for: thread.id, showSpinner: true) }
-        Task { await refreshSettings(ofThread: thread.id) }
     }
 
     /// Fetches the open chat's history again after a failed load.
@@ -327,11 +326,15 @@ final class ChatStore {
         if showSpinner { isLoadingMessages = true }
         defer { if currentThreadID == threadID { isLoadingMessages = false } }
         let changes = replyChanges[threadID]
+        // Opening a chat also reads its own settings: sending waits for both,
+        // so a reply never goes out with this device's values in their place.
+        async let settingsRead: Void = showSpinner ? loadSettings(ofThread: threadID) : ()
         do {
             let json = try await api.send(
                 "GET", "/api/chat/threads/\(Self.pathComponent(threadID))/messages"
             )
             let all = json["messages"].array.compactMap(ChatMessage.init(json:))
+            try await settingsRead
             guard currentThreadID == threadID, !Task.isCancelled else { return }
             // A reply started or ended here while a background read was out:
             // the screen is newer than what was read.
@@ -499,12 +502,17 @@ final class ChatStore {
     func load(_ model: LocalModel, variant: String? = nil, stoppingReplies: Bool = false) async -> String? {
         guard loadProgress == nil else { return nil }
         let threadID = currentThreadID
-        stop()
+        let session = self.session
+        // The open chat's reply is one the server asks about, so it is
+        // stopped only once stopping replies was confirmed.
+        if stoppingReplies, cloudModel == nil { stop() }
         loadProgress = ModelLoadProgress(loadID: model.loadID, displayName: model.displayName)
         startLoadPolling()
         defer {
-            loadPollTask?.cancel()
-            loadProgress = nil
+            if session == self.session {
+                loadPollTask?.cancel()
+                loadProgress = nil
+            }
         }
 
         var failure: String?
@@ -516,6 +524,8 @@ final class ChatStore {
         do {
             // Loads can take minutes for large models on a cold disk.
             let json = try await api.send("POST", "/api/inference/load", body: body, timeout: 1800)
+            // Signed out or moved to another server meanwhile.
+            guard session == self.session else { return nil }
             // The server pads long loads and reports late failures inside a 200.
             let deferred = json["_deferred_error"]
             if !deferred.isNull {
@@ -526,6 +536,7 @@ final class ChatStore {
             selectCloudModel(nil)
             Haptics.success()
         } catch {
+            guard session == self.session else { return nil }
             Haptics.warning()
             if !stoppingReplies, let running = Self.repliesBlockingSwap(error) {
                 swapConfirmation = ModelSwapConfirmation(action: .load(model, variant: variant), running: running)
@@ -534,6 +545,7 @@ final class ChatStore {
             }
         }
         await refreshStatus()
+        guard session == self.session else { return nil }
         if failure == nil, let threadID, status?.isServing(model) == true { rememberModel(inThread: threadID) }
         return failure
     }
@@ -542,13 +554,15 @@ final class ChatStore {
     @discardableResult
     func unloadActiveModel(stoppingReplies: Bool = false) async -> String? {
         guard let status, let path = status.modelIdentifier ?? status.activeModel else { return nil }
-        if cloudModel == nil { stop() }
+        let session = self.session
+        if stoppingReplies, cloudModel == nil { stop() }
         var failure: String?
         var body: [String: Any] = ["model_path": path]
         if stoppingReplies { body["force_cancel_active"] = true }
         do {
             try await api.send("POST", "/api/inference/unload", body: body, timeout: 120)
         } catch {
+            guard session == self.session else { return nil }
             if !stoppingReplies, let running = Self.repliesBlockingSwap(error) {
                 swapConfirmation = ModelSwapConfirmation(action: .unload, running: running)
             } else {

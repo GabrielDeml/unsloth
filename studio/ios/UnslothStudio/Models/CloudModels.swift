@@ -45,18 +45,21 @@ struct ProviderConnection: Identifiable, Equatable {
 
     /// What a request through this connection sends so a long chat is
     /// shortened instead of failing, matching the web app. Without a known
-    /// window the server applies the percent to the window it reports.
-    func compactionFields(for model: String) -> [String: Any] {
-        var fields: [String: Any] = ["context_overflow": "truncate_oldest"]
+    /// window the server applies the percent to the window it reports. With
+    /// the account's Auto-compact off only the connection's mode is sent.
+    func compactionFields(for model: String, autoCompact: Bool) -> [String: Any] {
+        var fields: [String: Any] = [:]
+        if compactionMode == "rolling" || compactionMode == "checkpoint" {
+            fields["compaction_mode"] = compactionMode
+        }
+        guard autoCompact else { return fields }
+        fields["context_overflow"] = "truncate_oldest"
         let percent = (autoCompactPercentByModel[model] ?? autoCompactPercent).flatMap { (10...100).contains($0) ? $0 : nil }
         if let percent {
             fields["compaction_percent"] = percent
         } else if let tokens = autoCompactTokens, tokens >= 1_000 {
             fields["compaction_threshold"] = min(tokens, 1_200_000)
             fields["compaction_uncapped"] = true
-        }
-        if compactionMode == "rolling" || compactionMode == "checkpoint" {
-            fields["compaction_mode"] = compactionMode
         }
         return fields
     }

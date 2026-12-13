@@ -24,8 +24,6 @@ struct ThreadSettings: Equatable {
 
     var isEmpty: Bool { values.isEmpty }
 
-    func has(_ key: String) -> Bool { values[key] != nil }
-
     var systemPrompt: String? { values["systemPrompt"]?.string }
     var systemVariables: String? { values["systemVariables"]?.string }
     var reasoningEnabled: Bool? { values["reasoningEnabled"]?.bool }
@@ -126,10 +124,13 @@ struct AccountChatDefaults: Equatable {
     var sampling: [SamplingKey: Double] = [:]
     var maxTokens: Int?
     var seed: Int?
+    /// The web app's "Auto-compact" switch; on unless turned off.
+    var autoCompactEnabled = true
 
     init() {}
 
     init(json settings: JSONValue) {
+        autoCompactEnabled = settings["autoCompactEnabled"].bool ?? true
         reasoningEnabled = settings["reasoningEnabled"].bool
         reasoningEffort = settings["reasoningEffort"].string
         let params = settings["inferenceParams"]
