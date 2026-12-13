@@ -227,7 +227,12 @@ extension ChatMessage {
         var results: [[String: Any]] = []
         var openRound: Int?
         func flush(force: Bool = false) {
-            let text = texts.joined(separator: "\n")
+            // Image tokens and audio data are markup for showing that reply,
+            // not prose for the model to read again.
+            let text = ToolEnvelope.removingImageTokens(from: texts.joined(separator: "\n"))
+                .replacingOccurrences(
+                    of: #"data:audio/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+"#, with: "[audio]", options: .regularExpression
+                )
             guard force || !text.isEmpty || !calls.isEmpty else { return }
             var turn: [String: Any] = ["role": "assistant", "content": text]
             if !calls.isEmpty {

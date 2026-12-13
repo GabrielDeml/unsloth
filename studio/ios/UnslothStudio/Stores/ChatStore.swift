@@ -494,6 +494,15 @@ final class ChatStore {
         }
     }
 
+    /// The open chat's reply is being written by the server's own model,
+    /// whatever model is selected for the next message.
+    private var openReplyIsLocal: Bool {
+        guard let currentThreadID,
+              let reply = replies.values.first(where: { $0.threadID == currentThreadID }) else { return false }
+        guard let provider = reply.message.modelStamp?.providerType else { return cloudModel == nil }
+        return provider == "local"
+    }
+
     /// Returns an error message when the model did not load. The server
     /// refuses while other chats are writing replies on the current model;
     /// that is offered as a confirmation, and `stoppingReplies` retries
@@ -505,7 +514,7 @@ final class ChatStore {
         let session = self.session
         // The open chat's reply is one the server asks about, so it is
         // stopped only once stopping replies was confirmed.
-        if stoppingReplies, cloudModel == nil { stop() }
+        if stoppingReplies, openReplyIsLocal { stop() }
         loadProgress = ModelLoadProgress(loadID: model.loadID, displayName: model.displayName)
         startLoadPolling()
         defer {
@@ -555,7 +564,7 @@ final class ChatStore {
     func unloadActiveModel(stoppingReplies: Bool = false) async -> String? {
         guard let status, let path = status.modelIdentifier ?? status.activeModel else { return nil }
         let session = self.session
-        if stoppingReplies, cloudModel == nil { stop() }
+        if stoppingReplies, openReplyIsLocal { stop() }
         var failure: String?
         var body: [String: Any] = ["model_path": path]
         if stoppingReplies { body["force_cancel_active"] = true }
@@ -1512,6 +1521,24 @@ struct StreamAccumulator {
             segments[index] = .tool(call)
             activity = nil
             activityIsProgress = false
+        case "tool_model_note":
+            // Feedback the server added to a finished call's result for the
+            // model only; kept with the call so it is sent back next turn.
+            guard let serverID = frame["tool_call_id"].string, !serverID.isEmpty,
+                  let suffix = frame["suffix"].string, !suffix.isEmpty else { return }
+            // The last match: generated ids restart every round.
+            let match = segments.indices.last {
+                guard case .tool(let call) = segments[$0] else { return false }
+                return call.id == serverID || call.id.hasPrefix(serverID + ":")
+            }
+            guard let index = match, case .tool(var call) = segments[index] else { return }
+            var provenance = call.provenance?.object ?? [:]
+            let previous = provenance["model_suffix"]?.string ?? ""
+            // A note delivered twice (a replay after a reconnect) is kept once.
+            guard !previous.hasSuffix(suffix) else { return }
+            provenance["model_suffix"] = .string(previous + suffix)
+            call.provenance = .object(provenance)
+            segments[index] = .tool(call)
         default:
             break
         }
