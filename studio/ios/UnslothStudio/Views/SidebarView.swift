@@ -6,6 +6,7 @@ import SwiftUI
 /// The chat list drawer: brand lockup, new chat, search, threads by recency.
 struct SidebarView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     /// Whether the drawer is on screen.
     var isOpen: Bool
@@ -83,7 +84,7 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
+            if !isShort { header }
             newChatButton
             searchField
             threadList
@@ -484,7 +485,38 @@ struct SidebarView: View {
         }
     }
 
+    /// A phone on its side: the logo goes and the footer becomes one row,
+    /// which leaves the height to the chats.
+    private var isShort: Bool { verticalSizeClass == .compact }
+
+    @ViewBuilder
     private var footer: some View {
+        if isShort {
+            HStack(spacing: 0) {
+                shortFooterButton("Full Studio", icon: "macwindow", action: onOpenStudio)
+                shortFooterButton("Settings", icon: "gearshape", action: onSettings)
+            }
+            .overlay(alignment: .top) {
+                Rectangle().fill(Theme.border.opacity(0.6)).frame(height: 0.5)
+            }
+        } else {
+            fullFooter
+        }
+    }
+
+    private func shortFooterButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(Theme.foreground)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var fullFooter: some View {
         VStack(spacing: 0) {
             Button(action: onOpenStudio) {
                 HStack(spacing: 10) {
