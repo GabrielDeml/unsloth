@@ -86,11 +86,25 @@ final class ReplySpeaker {
 
     private func ended(_ utterance: AVSpeechUtterance) {
         if utterance === self.utterance { finish() }
-        guard messageID == nil else { return }
-        // Other audio comes back up, and the app's audio is as before.
+        releaseAudio(generation)
+    }
+
+    /// Other audio comes back up, and the app's audio is as before. The
+    /// synthesizer can hold the output for a moment after it reports the
+    /// end, so a refused release is tried again.
+    private func releaseAudio(_ generation: Int, attempt: Int = 0) {
+        guard generation == self.generation, messageID == nil else { return }
         let audio = AVAudioSession.sharedInstance()
-        try? audio.setActive(false, options: .notifyOthersOnDeactivation)
-        try? audio.setCategory(.soloAmbient)
+        do {
+            try audio.setActive(false, options: .notifyOthersOnDeactivation)
+            try? audio.setCategory(.soloAmbient)
+        } catch {
+            guard attempt < 4 else { return }
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(300))
+                self?.releaseAudio(generation, attempt: attempt + 1)
+            }
+        }
     }
 
     /// Checks the chat now and again after each change that matters.

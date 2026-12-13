@@ -202,6 +202,7 @@ final class ChatStore {
 
     func reset() {
         abandonAllReplies()
+        SandboxFileDownloads.discardAll()
         messageLoadTask?.cancel()
         loadPollTask?.cancel()
         threads = []
@@ -307,6 +308,7 @@ final class ChatStore {
         }
         // A reply still coming in for the chat being left keeps going.
         messageLoadTask?.cancel()
+        SandboxFileDownloads.discardAll()
         currentThreadID = thread.id
         messages = []
         clearVersions()

@@ -81,6 +81,11 @@ private struct SandboxFileChip: View {
     private func open() {
         guard download == nil else { return }
         let chat = app.chat
+        // The file is held in memory on its way to disk.
+        if let size = file.size, size > SandboxFileDownloads.sizeLimit {
+            chat.banner = "\(file.fileName) is too large to open here. Download it from Full Studio."
+            return
+        }
         let session = chat.session
         download = Task {
             defer { download = nil }
@@ -109,6 +114,7 @@ enum SandboxFileDownloads {
     private static let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("SandboxFiles", isDirectory: true)
     private static var clearedLeftovers = false
+    static let sizeLimit: Int64 = 200 * 1024 * 1024
 
     /// Fetches `file` into a folder of its own, under its own name, so
     /// Quick Look and the share sheet show that name.
@@ -134,5 +140,11 @@ enum SandboxFileDownloads {
 
     static func discard(_ file: URL) {
         try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+    }
+
+    /// Removes every downloaded file, including one whose preview was
+    /// closed for it when the chat went away.
+    static func discardAll() {
+        try? FileManager.default.removeItem(at: folder)
     }
 }
