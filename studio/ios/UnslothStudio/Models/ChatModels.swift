@@ -285,7 +285,8 @@ struct ChatMessage: Identifiable, Equatable {
             case "reasoning":
                 if let text = part["text"].string, !text.isEmpty { parts.append(.reasoning(text)) }
             case "tool-call":
-                let arguments = part["argsText"].string
+                // As the web app: an empty argsText means "use args".
+                let arguments = part["argsText"].string.flatMap { $0.isEmpty ? nil : $0 }
                     ?? Self.compactJSON(part["args"])
                     ?? ""
                 let result = part["result"]
