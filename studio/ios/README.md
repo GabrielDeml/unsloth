@@ -58,6 +58,13 @@ Native:
   Projects header makes a project; a long press on a project renames it or
   deletes it with all of its chats, as in the web app, optionally with its
   workspace folder
+- Project details, also on a project's long press: its instructions, edited
+  and saved as in the web app's Edit project dialog, and its Sources, the
+  files every chat in the project searches. Add sources opens the document
+  picker (several files at once, the server's document types plus common
+  image and video types, up to 200 MB each) and swiping a file removes it.
+  A file shows a spinner while it is indexed, and one that fails to upload
+  or index says why. A source folder linked in the web app is one row
 - A chat whose reply finished while another chat was open is marked with a
   dot until you open it; its menu also offers Mark as unread / Mark as
   read. Marks are kept on this device and cleared on sign-out
@@ -401,9 +408,11 @@ server, is listed with a note and will not answer from the phone.
 - A sleeping chat wakes on its own only while the app is open (the server
   keeps it hidden until a device shows it as woken, as with the web app).
   Sleep is not offered on a server that cannot put chats to sleep.
-- Projects are given files and instructions in the web app (Full Studio),
-  and the phone has no project page. The phone lists projects by recent
-  use; the web app's
+- Project details on the phone covers a project's instructions and
+  sources. Its MCP servers, working folder, folder sandbox and linked
+  source folders are set in the web app (Full Studio), the workspace Files
+  tab is not on the phone, and uploads use the server's default scan and
+  figure reading. The phone lists projects by recent use; the web app's
   manual order, and projects pinned or filed in a section there, are not
   followed. Unread marks are per device and are not set by scheduled
   tasks.

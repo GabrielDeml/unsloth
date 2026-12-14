@@ -22,6 +22,7 @@ struct SidebarView: View {
     @State private var deleting: ChatDeletion?
     @State private var namingProject: ProjectNaming?
     @State private var deletingProject: ChatProject?
+    @State private var projectDetails: ChatProject?
     /// The row whose custom sleep time is being picked.
     @State private var choosingSleepTime: SidebarRow?
     /// The Sleeping group starts folded, as in the web app.
@@ -162,6 +163,8 @@ struct SidebarView: View {
             // The new project leads the list; make sure it shows.
             collapsedSections.remove(Self.projectsGroupID)
         }
+        .sheet(item: $projectDetails) { ProjectDetailsSheet(project: $0) }
+        .presentsOverChat(projectDetails != nil)
     }
 
     private var header: some View {
@@ -540,6 +543,11 @@ struct SidebarView: View {
                     namingProject = ProjectNaming(project)
                 } label: {
                     Label("Rename", systemImage: "pencil")
+                }
+                Button {
+                    projectDetails = project
+                } label: {
+                    Label("Project details", systemImage: "info.circle")
                 }
                 Divider()
                 Button(role: .destructive) {

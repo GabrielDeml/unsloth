@@ -5,7 +5,8 @@ import Foundation
 
 /// A project. Its chats get its instructions, documents and files; the
 /// phone lists, makes, renames and deletes them, starts chats in them and
-/// moves chats in and out. Files and instructions stay in the web app.
+/// moves chats in and out. Its instructions and sources are edited in
+/// ChatStore+ProjectDetails.
 struct ChatProject: Identifiable, Equatable {
     /// The longest name the web app's project dialogs take.
     static let nameLimit = 120
