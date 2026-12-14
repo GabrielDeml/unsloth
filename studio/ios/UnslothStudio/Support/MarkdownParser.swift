@@ -116,14 +116,26 @@ enum MarkdownParser {
         return (id.lowercased(), rest.dropFirst().trimmingCharacters(in: .whitespaces))
     }
 
+    /// The scheme of the link a footnote number becomes; the view showing
+    /// the reply opens the note when it is tapped.
+    static let footnoteScheme = "unsloth-footnote"
+
+    /// The footnote number a tapped link stands for.
+    static func footnoteNumber(_ url: URL) -> Int? {
+        guard url.scheme == footnoteScheme else { return nil }
+        return Int(url.absoluteString.dropFirst(footnoteScheme.count + 1))
+    }
+
     /// The line with each defined `[^id]` outside code spans turned into a
-    /// superscript number.
+    /// superscript number, linked to its note unless it sits inside
+    /// brackets (a link's text, which cannot hold another link).
     private static func numberingFootnoteReferences(
         in line: String, definitions: [String: String], numbers: inout [String: Int]
     ) -> String {
         var result = ""
         var rest = Substring(line)
         var inCode = false
+        var openBrackets = 0
         while let character = rest.first {
             if character == "`" { inCode.toggle() }
             if !inCode, rest.hasPrefix("[^"), let close = rest.firstIndex(of: "]") {
@@ -131,11 +143,16 @@ enum MarkdownParser {
                 if !id.isEmpty, !id.contains(where: \.isWhitespace), definitions[id] != nil {
                     let number = numbers[id] ?? numbers.count + 1
                     numbers[id] = number
-                    result += "<sup>\(number)</sup>"
+                    // The link inside the tag: after a "!", "![" would start an image.
+                    result += openBrackets == 0
+                        ? "<sup>[\(number)](\(footnoteScheme):\(number))</sup>"
+                        : "<sup>\(number)</sup>"
                     rest = rest[rest.index(after: close)...]
                     continue
                 }
             }
+            if !inCode, character == "[" { openBrackets += 1 }
+            if !inCode, character == "]" { openBrackets = max(openBrackets - 1, 0) }
             result.append(character)
             rest = rest.dropFirst()
         }

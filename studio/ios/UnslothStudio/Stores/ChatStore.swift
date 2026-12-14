@@ -592,19 +592,24 @@ final class ChatStore {
 
     // MARK: Models
 
-    func refreshStatus() async {
+    /// `quietly` is the periodic read: it shows no error, and gives way to
+    /// any other read or load that changed the status meanwhile.
+    func refreshStatus(quietly: Bool = false) async {
         do {
             // With several models loaded, the status of the chosen one: its
             // context window, vision, thinking and tools.
             let choice = loadedChoice
+            let before = status
+            let session = self.session
             let query = choice.map { [URLQueryItem(name: "model", value: $0.checkpoint)] } ?? []
             let fresh = InferenceStatus(json: try await api.send("GET", "/api/inference/status", query: query))
             // Another model was chosen meanwhile; its own read follows.
             guard choice == loadedChoice else { return }
-            status = fresh
-            if settleLoadedChoice() { await refreshStatus() }
+            if quietly, session != self.session || status != before || loadProgress != nil { return }
+            if status != fresh { status = fresh }
+            if settleLoadedChoice() { await refreshStatus(quietly: quietly) }
         } catch {
-            report(error)
+            if !quietly { report(error) }
         }
     }
 

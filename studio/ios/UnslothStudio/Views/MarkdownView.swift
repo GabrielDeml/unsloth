@@ -10,12 +10,66 @@ struct MarkdownView: View {
     var isStreaming = false
 
     @Environment(\.replyImageContext) private var imageContext
+    @Environment(\.openURL) private var openURL
+    @State private var footnote: Footnote?
 
     var body: some View {
         let blocks = MarkdownCache.blocks(for: imageContext?.placedTexts[text] ?? text, cache: !isStreaming)
         MarkdownBlocksView(blocks: blocks)
             .environment(\.isStreamingTail, isStreaming)
             .environment(\.isReplyStreaming, isStreaming)
+            .sheet(item: $footnote) { FootnoteSheet(footnote: $0) }
+            .presentsOverChat(footnote != nil)
+            .environment(\.openURL, OpenURLAction { open($0, in: blocks) })
+    }
+
+    /// A footnote number shows its note; any other link opens as it would
+    /// without this view.
+    private func open(_ url: URL, in blocks: [MarkdownBlock]) -> OpenURLAction.Result {
+        guard let number = MarkdownParser.footnoteNumber(url) else {
+            footnote = nil
+            openURL(url)
+            return .handled
+        }
+        // The notes are the reply's last block, numbered in order. The text
+        // is kept as tapped: a reply still streaming can renumber its notes.
+        if case .list(let notes)? = blocks.last, let note = notes.first(where: { $0.marker == "\(number)." }) {
+            footnote = Footnote(number: number, text: note.text)
+        }
+        return .handled
+    }
+}
+
+private struct Footnote: Identifiable {
+    let number: Int
+    let text: String
+    var id: Int { number }
+}
+
+/// One footnote's text, opened from its number in a reply.
+private struct FootnoteSheet: View {
+    let footnote: Footnote
+
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                InlineText(footnote.text)
+                    .textDirection(TextDirection.of(footnote.text))
+                    .padding(16)
+            }
+            .background(Theme.background.ignoresSafeArea())
+            .navigationTitle("Footnote \(footnote.number)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
     }
 }
 
@@ -311,6 +365,7 @@ private struct TableBlockView: View {
     let rows: [[String]]
 
     @Environment(\.isReplyStreaming) private var isReplyStreaming
+    @Environment(\.openURL) private var openURL
     @State private var showsFullScreen = false
 
     private var columnCount: Int {
@@ -350,6 +405,13 @@ private struct TableBlockView: View {
         // would be narrower than the table in the reply.
         .fullScreenCover(isPresented: $showsFullScreen) {
             TableFullScreenSheet(header: header, rows: rows)
+                // A footnote's note opens from the reply, which cannot
+                // present it over this cover.
+                .environment(\.openURL, OpenURLAction { url in
+                    guard MarkdownParser.footnoteNumber(url) == nil else { return .discarded }
+                    openURL(url)
+                    return .handled
+                })
         }
         .presentsOverChat(showsFullScreen)
     }

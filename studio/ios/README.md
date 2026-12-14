@@ -39,6 +39,12 @@ Native:
 - HTML in replies: <br> breaks the line (also in table cells), and <b>, <i>,
   <u>, <sup>, <sub>, <kbd> and <mark> style their text. Footnotes become
   small numbers with their notes listed at the end of the reply
+- A footnote number in a reply can be tapped: a sheet shows that note with
+  its formatting and working links
+- While the app is open and signed in, the model status is read again every
+  few seconds (not while a load started from the phone is running), so a
+  model loaded, unloaded or swapped on another device shows without
+  reopening the app
 - Replies run on the server, as in the web app: a reply keeps going when you
   lock the phone, switch apps or open another chat, and is picked up again
   when you come back. Stop also stops a reply started on another device. The
@@ -182,7 +188,9 @@ Native:
   searches and reads, stop it at any time, and retry a stopped or failed
   run. The run continues on the server with the app closed and is picked up
   again when you reopen the chat. The finished report and its sources are
-  the reply, exactly as in the web app
+  the reply, exactly as in the web app. Turning Deep research on turns
+  web search, code, images, fetch pages and MCP off, and turning web
+  search, code, images or MCP on turns Deep research off, as in the web app
 - Attached documents reach the code sandbox: the original file of a PDF or
   Office document (and of any document while Code runs python in Studio)
   is stored on the server, the same record the web app keeps, so with Code
@@ -299,6 +307,10 @@ Native:
   variables), temperature and thinking setting, shared with the web app.
   Settings also holds this device's defaults, the response length and the
   advanced sampling values (top-p, top-k, min-p, penalties, seed)
+- Settings > This chat has "Sampling for this chat": the open chat's own
+  Top P, Top K, Min P, Repetition penalty and Presence penalty, and a fixed
+  seed. "Use default" on a value hands it back to this device's or the
+  model's value. They are saved with the chat and shared with the web app
 - Every reply also carries what the web app sends ahead of the chat's own
   prompt: Studio's AGENTS.md, a project's instructions for project chats, and
   the account's global system prompt
@@ -425,12 +437,11 @@ server, is listed with a note and will not answer from the phone.
 - Turning "Keep multiple models loaded" on or off is done in Full Studio.
   Loading a model from the phone still replaces the server's active model
   rather than adding one beside it.
-- Response length is per device, not per chat. The advanced sampling values
-  in Settings are edited for this device only; a chat's own sampling values
-  and seed saved in the web app are still used for its replies. A chat
-  started on the phone keeps no tool switches of its own until one is
-  flipped in it. Turning Deep research on does not turn the other tools off,
-  as it does in the web app.
+- Response length is per device, not per chat. A chat's seed cannot be
+  handed back to this device's seed: turning Fixed seed off in This chat
+  means a new seed for each reply, as a cleared seed does in the web app. A
+  chat started on the phone keeps no tool switches of its own until one is
+  flipped in it.
 - Drafts are kept on the device only and cleared on sign-out.
 - Documents are limited like the web app: 20 MB for text files, 200 MB for
   other documents.
@@ -510,16 +521,15 @@ server, is listed with a note and will not answer from the phone.
   signing out or switching servers before they are saved loses them.
   A crash during a live-stream reply (tools, photos) loses up to its last
   8 seconds; leaving the app saves what has been written so far.
-- The model status is not polled while the app is open: a model swapped on
-  another device keeps its old name here until a reply fails, the app
-  returns to the foreground or the model list is opened.
 - The picture under an SVG code block sits in a card of fixed height rather
   than at its own size. As in the web app, an SVG with scripts, event
   handlers, foreignObject, iframe, embed or object gets no picture there,
   only the Preview button; so does one over 100 KB. A picture that fails to
   draw is not tried again until the app restarts.
-- Footnote numbers cannot be tapped. In a list that mixes
-  directions every item follows the list's direction. HTML tags with
+- A footnote number inside a link's text, or in the full-screen table
+  view, cannot be tapped, and a tapped number shows its note in a sheet
+  rather than scrolling to the list at the end of the reply. In a list that
+  mixes directions every item follows the list's direction. HTML tags with
   attributes are shown as written. Copy as Markdown puts a space where a
   cell had a line break.
 - Settings > Memory shows and deletes personal memories only: adding or

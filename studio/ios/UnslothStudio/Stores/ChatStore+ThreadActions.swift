@@ -242,14 +242,19 @@ extension ChatStore {
     /// Polls the server's change counters while the app is in front, as the
     /// web app does, so chats changed on another device show up here: the
     /// list is read again when anything changed, and the open chat when it
-    /// changed and nothing is running here. Returns when cancelled, or at
-    /// once on a server without the counters.
+    /// changed and nothing is running here. The model status is read again
+    /// too, as the web app's loaded-models card does, so a model loaded or
+    /// unloaded on another device shows here. Returns when cancelled.
     func followRemoteChanges() async {
         var historyRevision: Int?
         var openRevision: (threadID: String, revision: Int, replyChanges: Int)?
+        var hasCounters = true
         while !Task.isCancelled {
             try? await Task.sleep(for: .seconds(4))
             guard !Task.isCancelled else { return }
+            // A load started here reads the status itself when it ends.
+            if loadProgress == nil { await refreshStatus(quietly: true) }
+            guard hasCounters, !Task.isCancelled else { continue }
             // A reply here writes to the chat while it runs; what it wrote is
             // already on screen, so it is not read back.
             if isWritingOpenChat { continue }
@@ -262,7 +267,8 @@ extension ChatStore {
                     timeout: 15
                 )
             } catch APIError.server(let status, _) where status == 404 || status == 405 {
-                return
+                hasCounters = false
+                continue
             } catch {
                 continue
             }
