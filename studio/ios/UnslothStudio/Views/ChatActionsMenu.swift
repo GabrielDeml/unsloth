@@ -10,6 +10,7 @@ import SwiftUI
 /// Keeps its place while no saved chat is open, so the bar does not shift.
 struct ChatActionsMenu: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.openChatSettings) private var openChatSettings
     /// Scrolls the transcript to the message with this ID.
     let onJump: (String) -> Void
     /// Opens "Find in chat".
@@ -141,6 +142,13 @@ struct ChatActionsMenu: View {
                     showFiles = true
                 } label: {
                     Label("Files in this chat", systemImage: "folder")
+                }
+                if let openChatSettings, !archived {
+                    Button {
+                        openChatSettings()
+                    } label: {
+                        Label("Chat settings", systemImage: "gearshape")
+                    }
                 }
                 if let memoryOn, !temporary, !archived {
                     Toggle(isOn: Binding(get: { memoryOn }, set: { setMemory($0, for: thread) })) {

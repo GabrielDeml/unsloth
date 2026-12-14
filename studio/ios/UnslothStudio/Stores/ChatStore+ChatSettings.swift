@@ -131,6 +131,13 @@ extension ChatStore {
         return now
     }
 
+    /// Whether the model in use reads a seed, as in the web app: GGUF, MLX
+    /// and the vLLM engine. Others would keep a stale one around.
+    var modelTakesSeed: Bool {
+        guard cloudModel == nil, let status else { return false }
+        return status.isGGUF || status.isMLX || status.engine == "vllm"
+    }
+
     /// Sampling, length and context fields under the web app's names, sent
     /// only when set so the server applies the model's recommended values
     /// otherwise. A cloud model gets only the values its provider takes, as
@@ -154,8 +161,7 @@ extension ChatStore {
             return
         }
         guard let status else { return }
-        // Engines that do not read a seed would keep a stale one around.
-        if let seed = resolved.seed, status.isGGUF || status.isMLX || status.engine == "vllm" {
+        if let seed = resolved.seed, modelTakesSeed {
             payload["seed"] = seed
         }
         // Older turns are dropped from the model's view rather than the reply

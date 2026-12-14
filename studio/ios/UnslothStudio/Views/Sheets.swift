@@ -11,6 +11,7 @@ struct ModelPickerSheet: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.openChatSettings) private var openChatSettings
 
     @State private var query = ""
     @State private var isRefreshing = false
@@ -261,6 +262,7 @@ struct ModelPickerSheet: View {
                         }
                     }
                 }
+                settingsRow
             }
             .task(id: cloud.id) { await chat.loadCloudContextWindow() }
         }
@@ -308,6 +310,19 @@ struct ModelPickerSheet: View {
                     .tint(Theme.mutedForeground)
                     .accessibilityLabel("Unload \(serverModelTitle(status))")
                 }
+                if chat.cloudModel == nil { settingsRow }
+            }
+        }
+    }
+
+    /// Under the model in use: Settings, where its sampling and the chat's are.
+    @ViewBuilder
+    private var settingsRow: some View {
+        if let openChatSettings {
+            Button {
+                openChatSettings()
+            } label: {
+                Label("Chat settings", systemImage: "gearshape")
             }
         }
     }
@@ -359,6 +374,7 @@ struct ModelPickerSheet: View {
                     }
                 )
             }
+            if chat.cloudModel == nil { settingsRow }
         } header: {
             Text(chat.cloudModel == nil ? "Loaded" : "Loaded on the server")
         } footer: {
@@ -723,6 +739,27 @@ private struct LoadProgressRow: View {
 
 // MARK: - Settings
 
+/// Opens Settings over the chat, closing the model list first when it is
+/// open; set by the chat screen. Always equal, like `OpenChatInStudioAction`.
+struct OpenChatSettingsAction: Equatable {
+    let handler: () -> Void
+
+    func callAsFunction() { handler() }
+
+    static func == (lhs: Self, rhs: Self) -> Bool { true }
+}
+
+private struct OpenChatSettingsKey: EnvironmentKey {
+    static let defaultValue: OpenChatSettingsAction? = nil
+}
+
+extension EnvironmentValues {
+    var openChatSettings: OpenChatSettingsAction? {
+        get { self[OpenChatSettingsKey.self] }
+        set { self[OpenChatSettingsKey.self] = newValue }
+    }
+}
+
 struct SettingsSheet: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
@@ -735,6 +772,24 @@ struct SettingsSheet: View {
 
         NavigationStack {
             Form {
+                // What belongs to the chat and model on screen comes first. A
+                // new chat has no settings of its own yet, and an archived
+                // one keeps its own until restored: first come those a new
+                // chat starts with.
+                if hasChatSettings {
+                    ThisChatSettingsSection()
+                } else {
+                    newChatSections
+                }
+
+                ModelSamplingSection()
+
+                PresetSection()
+
+                FastModeSection()
+
+                responseLengthSection
+
                 Section("Appearance") {
                     Picker("Appearance", selection: $settings.appearance) {
                         ForEach(Appearance.allCases) { option in
@@ -745,67 +800,13 @@ struct SettingsSheet: View {
                     .labelsHidden()
                 }
 
-                PresetSection()
-
-                FastModeSection()
-
-                ThisChatSettingsSection()
-
                 GlobalSystemPromptSection()
 
                 CustomInstructionsSection()
 
-                Section {
-                    TextField(
-                        "You are a helpful assistant.",
-                        text: $settings.systemPrompt,
-                        axis: .vertical
-                    )
-                    .lineLimit(3...8)
-                } header: {
-                    Text("System prompt")
-                } footer: {
-                    Text("For new chats from this device, and chats that don't have their own.")
+                if hasChatSettings {
+                    newChatSections
                 }
-
-                Section {
-                    Toggle("Use the model's default", isOn: temperatureIsDefault)
-                    if let temperature = settings.temperature {
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text("Temperature")
-                                Spacer()
-                                Text(temperature.formatted(.number.precision(.fractionLength(2))))
-                                    .monospacedDigit()
-                                    .foregroundStyle(Theme.mutedForeground)
-                            }
-                            Slider(value: temperatureValue, in: 0...2, step: 0.05)
-                        }
-                    }
-                } header: {
-                    Text("Temperature")
-                }
-
-                Section {
-                    Toggle("No limit", isOn: maxTokensIsDefault)
-                    if settings.maxTokens != nil {
-                        Stepper(value: maxTokensValue, in: 256...32768, step: 256) {
-                            HStack {
-                                Text("Max tokens")
-                                Spacer()
-                                Text("\(settings.maxTokens ?? 0)")
-                                    .monospacedDigit()
-                                    .foregroundStyle(Theme.mutedForeground)
-                            }
-                        }
-                    }
-                } header: {
-                    Text("Response length")
-                }
-
-                AdvancedSamplingSection()
-
-                ModelSamplingSection()
 
                 DefaultPermissionSection()
 
@@ -886,6 +887,74 @@ struct SettingsSheet: View {
         // On the stack, not the form, so coming back from a page here does
         // not read again and drop what is being typed.
         .task { await app.chat.refreshChatMemory() }
+    }
+
+    /// Whether "This chat" shows, for a saved chat that is not archived.
+    private var hasChatSettings: Bool {
+        app.chat.currentThread != nil && !app.chat.openChatIsArchived
+    }
+
+    /// This device's system prompt, temperature and sampling: what a new
+    /// chat starts with, and what chats without their own use.
+    @ViewBuilder
+    private var newChatSections: some View {
+        @Bindable var settings = app.chat.settings
+
+        Section {
+            TextField(
+                "You are a helpful assistant.",
+                text: $settings.systemPrompt,
+                axis: .vertical
+            )
+            .lineLimit(3...8)
+        } header: {
+            Text("System prompt")
+        } footer: {
+            Text("For new chats from this device, and chats that don't have their own.")
+        }
+
+        Section {
+            Toggle("Use the model's default", isOn: temperatureIsDefault)
+            if let temperature = settings.temperature {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Temperature")
+                        Spacer()
+                        Text(temperature.formatted(.number.precision(.fractionLength(2))))
+                            .monospacedDigit()
+                            .foregroundStyle(Theme.mutedForeground)
+                    }
+                    Slider(value: temperatureValue, in: 0...2, step: 0.05)
+                }
+            }
+        } header: {
+            Text("Temperature")
+        } footer: {
+            Text("For new chats from this device, and chats that don't set their own.")
+        }
+
+        AdvancedSamplingSection()
+    }
+
+    private var responseLengthSection: some View {
+        Section {
+            Toggle("No limit", isOn: maxTokensIsDefault)
+            if let maxTokens = app.chat.settings.maxTokens {
+                Stepper(value: maxTokensValue, in: 256...32768, step: 256) {
+                    HStack {
+                        Text("Max tokens")
+                        Spacer()
+                        Text("\(maxTokens)")
+                            .monospacedDigit()
+                            .foregroundStyle(Theme.mutedForeground)
+                    }
+                }
+            }
+        } header: {
+            Text("Response length")
+        } footer: {
+            Text("For every chat on this device.")
+        }
     }
 
     private var notifications: ReplyNotifications { app.chat.notifications }

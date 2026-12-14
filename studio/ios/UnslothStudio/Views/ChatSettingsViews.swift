@@ -54,26 +54,32 @@ struct ThisChatSettingsSection: View {
                     ))
                 }
 
-                DisclosureGroup("Sampling for this chat", isExpanded: $samplingExpanded) {
-                    ForEach(AdvancedSamplingSection.rows.filter { takes($0.key) }) { row in
-                        samplingRow(row, threadID: thread.id)
-                    }
-                    Toggle("Fixed seed", isOn: Binding(
-                        get: { chat.resolvedSettings(for: chat.currentThread).seed != nil },
-                        set: { on in
-                            let seed = chat.resolvedSettings(for: chat.currentThread).seed ?? 42
-                            chat.setSeed(on ? seed : nil, ofThread: thread.id)
+                // Some cloud models take none of these and no seed.
+                let samplingRows = AdvancedSamplingSection.rows.filter { takes($0.key) }
+                if !samplingRows.isEmpty || chat.modelTakesSeed {
+                    DisclosureGroup("Sampling for this chat", isExpanded: $samplingExpanded) {
+                        ForEach(samplingRows) { row in
+                            samplingRow(row, threadID: thread.id)
                         }
-                    ))
-                    if let seed = resolved.seed {
-                        LabeledContent("Seed") {
-                            TextField("Seed", value: Binding(
-                                get: { seed },
-                                set: { chat.setSeed(min(max($0, 0), SamplingKey.seedRange.upperBound), ofThread: thread.id) }
-                            ), format: .number.grouping(.never))
-                            .keyboardType(.numberPad)
-                            .multilineTextAlignment(.trailing)
-                            .monospacedDigit()
+                        if chat.modelTakesSeed {
+                            Toggle("Fixed seed", isOn: Binding(
+                                get: { chat.resolvedSettings(for: chat.currentThread).seed != nil },
+                                set: { on in
+                                    let seed = chat.resolvedSettings(for: chat.currentThread).seed ?? 42
+                                    chat.setSeed(on ? seed : nil, ofThread: thread.id)
+                                }
+                            ))
+                            if let seed = resolved.seed {
+                                LabeledContent("Seed") {
+                                    TextField("Seed", value: Binding(
+                                        get: { seed },
+                                        set: { chat.setSeed(min(max($0, 0), SamplingKey.seedRange.upperBound), ofThread: thread.id) }
+                                    ), format: .number.grouping(.never))
+                                    .keyboardType(.numberPad)
+                                    .multilineTextAlignment(.trailing)
+                                    .monospacedDigit()
+                                }
+                            }
                         }
                     }
                 }
@@ -179,21 +185,23 @@ struct AdvancedSamplingSection: View {
                         )
                     }
                 }
-                Toggle("Fixed seed", isOn: Binding(
-                    get: { settings.seed != nil },
-                    set: { settings.seed = $0 ? 42 : nil }
-                ))
-                if settings.seed != nil {
-                    LabeledContent("Seed") {
-                        TextField("Seed", value: seedBinding, format: .number.grouping(.never))
-                            .keyboardType(.numberPad)
-                            .multilineTextAlignment(.trailing)
-                            .monospacedDigit()
+                if app.chat.modelTakesSeed {
+                    Toggle("Fixed seed", isOn: Binding(
+                        get: { settings.seed != nil },
+                        set: { settings.seed = $0 ? 42 : nil }
+                    ))
+                    if settings.seed != nil {
+                        LabeledContent("Seed") {
+                            TextField("Seed", value: seedBinding, format: .number.grouping(.never))
+                                .keyboardType(.numberPad)
+                                .multilineTextAlignment(.trailing)
+                                .monospacedDigit()
+                        }
                     }
                 }
             }
         } footer: {
-            Text("A cloud model gets only the values its provider takes, and no seed. Settings that are off keep each model's recommended values.")
+            Text("For new chats from this device, and chats that don't set their own. A cloud model gets only the values its provider takes, and no seed. Settings that are off keep each model's recommended values.")
         }
     }
 

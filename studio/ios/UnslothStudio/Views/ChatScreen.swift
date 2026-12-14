@@ -21,6 +21,8 @@ struct ChatScreen: View {
     @State private var searchRequest = 0
     @State private var showModels = false
     @State private var showSettings = false
+    /// Settings opens once the model list has closed.
+    @State private var settingsAfterModels = false
     @State private var showStudio = false
     /// The chat Full Studio opens on, when it is opened for one.
     @State private var studioThreadID: String?
@@ -108,7 +110,12 @@ struct ChatScreen: View {
             showStudio = true
         })
         .background(Theme.background.ignoresSafeArea())
-        .sheet(isPresented: $showModels) {
+        .sheet(isPresented: $showModels, onDismiss: {
+            if settingsAfterModels {
+                settingsAfterModels = false
+                showSettings = true
+            }
+        }) {
             ModelPickerSheet()
         }
         // The model list asks for itself while it is open.
@@ -116,6 +123,8 @@ struct ChatScreen: View {
         .sheet(isPresented: $showSettings) {
             SettingsSheet()
         }
+        // Outside the sheets above, so the model list can open Settings too.
+        .environment(\.openChatSettings, OpenChatSettingsAction(handler: openSettings))
         .fullScreenCover(isPresented: $showStudio, onDismiss: {
             // Chats, models and connections may have changed in the web app.
             Task { await chat.refreshOnForeground() }
@@ -359,6 +368,18 @@ struct ChatScreen: View {
         .padding(.horizontal, 8)
         .frame(minHeight: 48)
         .clearingWindowControls()
+    }
+
+    /// Opens Settings, after closing the model list when it is open: one
+    /// sheet cannot open while the other is still on screen.
+    private func openSettings() {
+        composerFocused = false
+        if showModels {
+            settingsAfterModels = true
+            showModels = false
+        } else {
+            showSettings = true
+        }
     }
 
     private func closeFind() {

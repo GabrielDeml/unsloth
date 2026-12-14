@@ -339,6 +339,15 @@ Native:
 - unsloth://chat?model=<id> opens a new chat with a model (the id a chat
   stores for its model, percent-encoded), and a plain unsloth://chat opens a
   new chat
+- "Chat settings" is one tap from the chat: in the Chat actions menu of a
+  saved chat, and under the model in use in the model list, which also works
+  in a new chat. Settings in the chat list and Cmd-, still open the same sheet
+- Settings starts with what applies to the chat on screen: This chat, This
+  model, Preset, Fast mode and Response length. In a new chat, this device's
+  System prompt, Temperature and Advanced sampling come first, with footers
+  saying they are for new chats and chats that don't set their own
+- Fixed seed shows only when the model in use reads a seed (a loaded GGUF, MLX
+  or vLLM-engine model), as in the web app
 - Deleting a chat offers the web app's "Delete files and sandbox folder"
   switch, which starts from the account's "always delete chat files"
   setting
@@ -882,6 +891,15 @@ service.
 - The widget and the app share the model list through an App Group
   (group.<bundle id>), which the signing team must be able to register;
   Xcode's automatic signing does this.
+- The tool-loop settings (auto-heal, nudge, deduplicate, max tool calls per
+  message, max tool call duration) are set in Full Studio; the phone has no
+  controls for them and sends the account's values.
+- Retrieval tuning (search mode, number of passages, auto-retrieve and its
+  threshold) is set in Full Studio; the phone uses the chat's or the account's
+  stored values and only picks the retrieval source.
+- With no model loaded, or a cloud model in use, the Fixed seed rows are
+  hidden, so the device's seed can be set only while a GGUF, MLX or vLLM model
+  is in use.
 - Response length is per device, not per chat. A chat's seed cannot be
   handed back to this device's seed: turning Fixed seed off in This chat
   means a new seed for each reply, as a cleared seed does in the web app. A
