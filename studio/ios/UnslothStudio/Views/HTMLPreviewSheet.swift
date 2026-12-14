@@ -68,6 +68,26 @@ enum HTMLPreview {
         return "data:image/svg+xml;base64," + Data(svg.utf8).base64EncodedString()
     }
 
+    /// The web app's download name for a page: its `<title>`, else the
+    /// preview's title, as a short slug.
+    static func fileName(for html: String, title: String) -> String {
+        var text = title
+        if let match = html.firstMatch(of: /(?i)<title[^>]*>([\s\S]*?)<\/title>/) {
+            let inner = String(match.1).replacing(/<[^>]*>|&[#\w]+;/, with: " ")
+            if !inner.allSatisfy(\.isWhitespace) { text = inner }
+        }
+        var slug = ""
+        for scalar in text.lowercased().unicodeScalars {
+            if ("a"..."z").contains(scalar) || ("0"..."9").contains(scalar) {
+                slug.unicodeScalars.append(scalar)
+            } else if !slug.isEmpty, slug.last != "-" {
+                slug.append("-")
+            }
+        }
+        if slug.last == "-" { slug.removeLast() }
+        return "\(slug.isEmpty ? "page" : String(slug.prefix(48))).html"
+    }
+
     /// `<!doctype html…` or `<html…`.
     private static func isDocumentStart(_ start: String) -> Bool {
         if start.hasPrefix("<!doctype") {
@@ -147,6 +167,10 @@ enum HTMLPreview {
 struct HTMLPreviewSheet: View {
     let html: String
     var title = "HTML preview"
+    /// Offers Copy HTML and Share as file; off for a page built around a picture.
+    var exportsHTML = true
+    /// The shared file's name, else one made as the web app names a download.
+    var fileName: String?
 
     @Environment(\.dismiss) private var dismiss
     @State private var rules: WKContentRuleList?
@@ -176,6 +200,23 @@ struct HTMLPreviewSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Done") { dismiss() }
+                }
+                if exportsHTML {
+                    ToolbarItem(placement: .primaryAction) {
+                        Menu {
+                            Button("Copy HTML", systemImage: "doc.on.doc") {
+                                UIPasteboard.general.string = html
+                                Haptics.tap()
+                            }
+                            // The share sheet's Save to Files keeps it as a page.
+                            Button("Share as file", systemImage: "square.and.arrow.up") {
+                                TableShare.present(html, named: fileName ?? HTMLPreview.fileName(for: html, title: title))
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                        }
+                        .accessibilityLabel("Page options")
+                    }
                 }
             }
             // A page's script can click a link by itself, so leaving the app

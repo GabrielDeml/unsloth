@@ -225,6 +225,13 @@ Native:
 - Tools menu: MCP servers lists the web app's presets and the account's
   servers with a switch each, Skills has the offer-skills switch and a switch
   per skill, and Images from web search sits under Web search
+- All pictures of a reply open in one viewer: swipe between them, each with
+  zoom, Share and Save
+- Videos the tools write (.mp4, .m4v, .mov) play inside their card once Play
+  video is tapped
+- HTML previews have Copy HTML and Share as file, and an .html file the code
+  tools write gets a Preview button that opens it in the same sandboxed
+  preview
 - Deleting a chat offers the web app's "Delete files and sandbox folder"
   switch, which starts from the account's "always delete chat files"
   setting
@@ -661,6 +668,8 @@ service.
 - Saved prompts: prompt lists, import and export and pins stay in Full Studio.
   A prompt saved from a message keeps its text only, and when the phone and
   the web app edit one prompt at once the last save wins.
+- A video in a reply downloads whole when Play is tapped (no streaming, up to
+  200 MB). WebM and videos linked in a reply's text open in Quick Look.
 - Response length is per device, not per chat. A chat's seed cannot be
   handed back to this device's seed: turning Fixed seed off in This chat
   means a new seed for each reply, as a cleared seed does in the web app. A

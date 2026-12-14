@@ -74,6 +74,9 @@ struct ToolCallCard: View {
                 ToolImagesView(images: images, callID: call.id)
             }
             let files = call.createdFiles
+            ForEach(files.filter(SandboxVideoView.plays)) { file in
+                SandboxVideoView(file: file, callID: call.id)
+            }
             if !files.isEmpty {
                 SandboxFilesRow(files: files)
             }
@@ -767,6 +770,7 @@ private struct ToolImagesView: View {
 
 private struct ToolImageThumbnail: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.replyPictureGallery) private var gallery
     let image: ToolImage
     let callID: String
     let large: Bool
@@ -781,7 +785,7 @@ private struct ToolImageThumbnail: View {
     var body: some View {
         Button {
             if loaded != nil {
-                viewing = true
+                if let gallery { gallery(picture) } else { viewing = true }
             } else if failed {
                 failed = false
                 attempt += 1
@@ -819,6 +823,11 @@ private struct ToolImageThumbnail: View {
             }
         }
         .presentsOverChat(viewing)
+        .inReplyGallery(loaded == nil ? nil : picture)
+    }
+
+    private var picture: ReplyPicture {
+        ReplyPicture(source: .tool(image, cacheKey: callID), name: image.name)
     }
 
     private func load() async {
@@ -921,7 +930,7 @@ struct ToolImageViewer: View {
 
 /// UIKit's zooming scroll view, which pans and zooms an image the way
 /// Photos does.
-private struct ZoomableImage: UIViewRepresentable {
+struct ZoomableImage: UIViewRepresentable {
     let image: UIImage
 
     func makeUIView(context: Context) -> UIScrollView {

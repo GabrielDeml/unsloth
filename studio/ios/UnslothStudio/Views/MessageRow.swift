@@ -205,6 +205,7 @@ struct MessageImage: View {
     let side: CGFloat
 
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.replyPictureGallery) private var gallery
     @State private var decoded: (key: String, image: UIImage?)?
     @State private var viewing = false
 
@@ -214,7 +215,14 @@ struct MessageImage: View {
         }
         .clipped()
         .contentShape(Rectangle())
-        .onTapGesture { viewing = true }
+        .onTapGesture {
+            if let gallery {
+                gallery(ReplyPicture(source: .address(source), name: "Image"))
+            } else {
+                viewing = true
+            }
+        }
+        .inReplyGallery(gallery == nil ? nil : ReplyPicture(source: .address(source), name: "Image"))
         .accessibilityAddTraits(.isButton)
         .accessibilityHint("Opens the image full screen")
         .fullScreenCover(isPresented: $viewing) {
@@ -366,8 +374,14 @@ struct MessageImageViewer: View {
     }
 
     private func load() async {
-        let source = source
-        let loaded = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+        let loaded = await Self.fullImage(source)
+        image = loaded
+        failed = loaded == nil
+    }
+
+    /// The image `source` names at full size, decoded off the main thread.
+    static func fullImage(_ source: String) async -> UIImage? {
+        await Task.detached(priority: .userInitiated) { () -> UIImage? in
             let data: Data?
             if source.hasPrefix("data:") {
                 data = source.firstIndex(of: ",").flatMap {
@@ -381,8 +395,6 @@ struct MessageImageViewer: View {
             guard let data, let image = UIImage(data: data) else { return nil }
             return image.preparingForDisplay() ?? image
         }.value
-        image = loaded
-        failed = loaded == nil
     }
 }
 
@@ -526,6 +538,7 @@ private struct AssistantMessageView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .replyPictureGallery()
         // Names the speaker when VoiceOver moves into the reply; its text,
         // cards and buttons stay separate elements inside.
         .accessibilityElement(children: .contain)

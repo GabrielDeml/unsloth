@@ -312,7 +312,7 @@ struct CodeBlockView: View {
         }
         .sheet(isPresented: $previewing) {
             if HTMLPreview.isSVG(language: language, code: code) {
-                HTMLPreviewSheet(html: HTMLPreview.svgPage(code), title: "SVG preview")
+                HTMLPreviewSheet(html: HTMLPreview.svgPage(code), title: "SVG preview", exportsHTML: false)
             } else {
                 HTMLPreviewSheet(html: code)
             }

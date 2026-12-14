@@ -240,6 +240,7 @@ private struct ReplyImage<Content: View>: View {
     let content: (ReplyImagePhase) -> Content
 
     @Environment(AppModel.self) private var app
+    @Environment(\.replyPictureGallery) private var gallery
     @State private var phase: ReplyImagePhase
     @State private var viewing = false
 
@@ -261,7 +262,7 @@ private struct ReplyImage<Content: View>: View {
         Group {
             if case .loaded(let picture) = phase {
                 Button {
-                    viewing = true
+                    if let gallery { gallery(self.picture) } else { viewing = true }
                 } label: {
                     content(phase)
                 }
@@ -278,6 +279,19 @@ private struct ReplyImage<Content: View>: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .task(id: source) { await load() }
         .presentsOverChat(viewing)
+        .inReplyGallery(isLoaded ? picture : nil)
+    }
+
+    private var isLoaded: Bool {
+        if case .loaded = phase { return true }
+        return false
+    }
+
+    private var picture: ReplyPicture {
+        switch source {
+        case .tool(let image): return ReplyPicture(source: .tool(image, cacheKey: cacheKey), name: label)
+        case .search(let id): return ReplyPicture(source: .search(id), name: label, sourcePage: sourcePage)
+        }
     }
 
     private func load() async {
@@ -312,7 +326,7 @@ private struct ReplyImage<Content: View>: View {
 
 /// Fetches the server's copy of a search picture
 /// (`GET /api/inference/search-images/{id}`).
-private enum SearchImageLoader {
+enum SearchImageLoader {
     private static let cache: NSCache<NSString, UIImage> = {
         let cache = NSCache<NSString, UIImage>()
         cache.totalCostLimit = 16 * 1024 * 1024

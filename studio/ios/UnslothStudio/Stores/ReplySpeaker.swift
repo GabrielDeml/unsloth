@@ -154,10 +154,10 @@ final class ReplySpeaker {
     /// synthesizer can hold the output for a moment after it reports the
     /// end, so a refused release is tried again.
     private func releaseAudio(_ generation: Int, attempt: Int = 0) {
-        // A spoken reply's audio may have started meanwhile; releasing
-        // the session would stop it.
+        // A spoken reply's audio or a video may have started meanwhile;
+        // releasing the session would stop it.
         guard generation == self.generation, messageID == nil, !isPreviewing,
-              !ReplyAudioPlayer.shared.isPlaying else { return }
+              !ReplyAudioPlayer.shared.isPlaying, SandboxVideoFiles.playing == nil else { return }
         let audio = AVAudioSession.sharedInstance()
         // A recording has taken the session; releasing it would end that.
         guard audio.category != .playAndRecord else { return }

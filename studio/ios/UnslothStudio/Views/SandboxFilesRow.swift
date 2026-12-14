@@ -19,6 +19,9 @@ struct SandboxFilesRow: View {
                 HStack(spacing: 6) {
                     ForEach(files) { file in
                         SandboxFileChip(file: file)
+                        if SandboxPagePreviewButton.previews(file) {
+                            SandboxPagePreviewButton(file: file)
+                        }
                     }
                 }
             }
@@ -89,6 +92,83 @@ private struct SandboxFileChip: View {
         download = Task {
             defer { download = nil }
             preview = await SandboxFileDownloads.open(file, for: chat)
+        }
+    }
+}
+
+/// Opens a page a tool wrote in the sandboxed HTML preview, as the web
+/// app's preview card under the files does. The chip still opens it in
+/// Quick Look.
+private struct SandboxPagePreviewButton: View {
+    @Environment(AppModel.self) private var app
+    let file: SandboxFile
+
+    @State private var download: Task<Void, Never>?
+    @State private var page: String?
+
+    /// The web app's limit for a page it opens outside the chat.
+    private static let sizeLimit: Int64 = 8 * 1024 * 1024
+
+    static func previews(_ file: SandboxFile) -> Bool {
+        let name = file.fileName.lowercased()
+        return (name.hasSuffix(".html") && name.count > 5) || (name.hasSuffix(".htm") && name.count > 4)
+    }
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 6) {
+                if download != nil {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: "macwindow")
+                        .font(.caption.weight(.medium))
+                }
+                Text("Preview")
+                    .font(.footnote.weight(.medium))
+            }
+            .foregroundStyle(Theme.foreground)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .frame(minHeight: 34)
+            .background(Theme.secondary, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Preview \(file.fileName)")
+        .accessibilityHint("Shows the page in a sandboxed view")
+        .sheet(isPresented: Binding(get: { page != nil }, set: { if !$0 { page = nil } })) {
+            HTMLPreviewSheet(html: page ?? "", title: file.fileName, fileName: file.fileName)
+        }
+        .onDisappear { download?.cancel() }
+        .presentsOverChat(page != nil)
+    }
+
+    private func open() {
+        guard download == nil else { return }
+        let chat = app.chat
+        let session = chat.session
+        if let size = file.size, size > Self.sizeLimit {
+            chat.banner = "\(file.fileName) is too large to preview here. Open it from the file instead."
+            return
+        }
+        download = Task {
+            defer { download = nil }
+            let route = ToolEnvelope.sandboxRoute(session: file.session, file: file.path)
+            do {
+                let data = try await chat.api.data(route.path, query: route.query, timeout: 120)
+                guard !Task.isCancelled, chat.session == session else { return }
+                guard data.count <= Self.sizeLimit else {
+                    chat.banner = "\(file.fileName) is too large to preview here. Open it from the file instead."
+                    return
+                }
+                page = String(decoding: data, as: UTF8.self)
+            } catch APIError.server(404, _) {
+                guard chat.session == session else { return }
+                chat.banner = "Couldn't find \(file.fileName) on the server."
+            } catch {
+                guard !Task.isCancelled, chat.session == session else { return }
+                chat.report(error, prefix: "Couldn't open \(file.fileName). ")
+            }
         }
     }
 }
