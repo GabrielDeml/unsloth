@@ -167,6 +167,13 @@ Native:
 - The memory tool card links to Settings > Memory, a read page's URL in its
   card is a tappable link, and a web search picture opened full screen offers
   Open source page
+- Code blocks: a menu next to Copy has Wrap lines and Share as file
+  (snippet.py and so on). A finished block over 30 lines shows its first 20
+  with Show all N lines; Copy and Share always take the whole block
+- Thinking is rendered as Markdown, and a finished thinking block can be
+  copied
+- An interrupted reply that cannot be continued says to use Regenerate, in the
+  web app's words
 - Deleting a chat offers the web app's "Delete files and sandbox folder"
   switch, which starts from the account's "always delete chat files"
   setting
@@ -573,6 +580,8 @@ service.
   away.
 - Canvas previews block the network, as HTML previews do, and do not open on
   their own when a new canvas arrives.
+- A code block's wrap and fold choices are not remembered once its row is
+  rebuilt (after scrolling far away), and there is no wrap-by-default setting.
 - Response length is per device, not per chat. A chat's seed cannot be
   handed back to this device's seed: turning Fixed seed off in This chat
   means a new seed for each reply, as a cleared seed does in the web app. A

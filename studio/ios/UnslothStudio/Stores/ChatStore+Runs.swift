@@ -616,7 +616,7 @@ extension ChatStore {
         if let failure {
             var partial = finalized(reply)
             if case APIError.server(404, _) = failure {
-                partial.errorText = "The server no longer has this reply."
+                partial.errorText = "The server no longer has this reply. Use Regenerate to try again."
             } else {
                 partial.errorText = (failure as? LocalizedError)?.errorDescription ?? failure.localizedDescription
                 reportFailure(failure, of: partial)

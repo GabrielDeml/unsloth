@@ -480,7 +480,7 @@ private struct AssistantMessageView: View {
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Theme.destructive.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
-            } else if !message.isStreaming, let note = Self.endNote(message.incompleteReason) {
+            } else if !message.isStreaming, let note = endNote {
                 Label {
                     Text(note)
                 } icon: {
@@ -661,6 +661,15 @@ private struct AssistantMessageView: View {
         .accessibilityLabel("More")
     }
 
+    /// An interrupted reply that Continue cannot pick up (it used tools, say)
+    /// also says what to do, in the web app's words.
+    private var endNote: String? {
+        guard let note = Self.endNote(message.incompleteReason) else { return nil }
+        guard message.incompleteReason == "interrupted", message.researchRunID == nil,
+              !isLast || ChatStore.continuationText(of: message) == nil else { return note }
+        return note + ". The partial answer is kept. Use Regenerate to try again."
+    }
+
     /// How a reply that ended early ended, in the web app's words.
     private static func endNote(_ reason: String?) -> String? {
         switch reason {
@@ -714,6 +723,7 @@ private struct ReasoningView: View {
     let seconds: Double?
 
     @State private var expanded = false
+    @State private var copied = false
 
     private var title: String {
         if isThinking { return "Thinking" }
@@ -749,18 +759,23 @@ private struct ReasoningView: View {
             }
             .buttonStyle(.plain)
             .accessibilityHint(expanded ? "Hides the reasoning" : "Shows the reasoning")
+            // Room for Copy, so a large text size wraps the title instead of running under it.
+            .padding(.trailing, expanded && !isThinking ? 44 : 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            // Once the thinking is done, as on the web.
+            .overlay(alignment: .trailing) {
+                if expanded, !isThinking { copyButton }
+            }
 
             if expanded {
                 HStack(alignment: .top, spacing: 12) {
                     RoundedRectangle(cornerRadius: 1)
                         .fill(Theme.border)
                         .frame(width: 2)
-                    Text(text)
+                    // Parsed afresh while it streams and cached once done, as a reply's text is.
+                    MarkdownView(text: text, isStreaming: isThinking)
                         .font(.subheadline)
                         .foregroundStyle(Theme.mutedForeground)
-                        .lineSpacing(3)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 .transition(.opacity)
@@ -774,6 +789,27 @@ private struct ReasoningView: View {
                     .accessibilityHidden(true)
             }
         }
+    }
+
+    private var copyButton: some View {
+        Button {
+            UIPasteboard.general.string = text
+            Haptics.tap()
+            copied = true
+            Task {
+                try? await Task.sleep(for: .seconds(1.6))
+                copied = false
+            }
+        } label: {
+            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                .font(.footnote.weight(.medium))
+                .frame(minWidth: 44, minHeight: 28)
+                .contentShape(Rectangle())
+                .contentTransition(.symbolEffect(.replace))
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Theme.mutedForeground)
+        .accessibilityLabel(copied ? "Copied" : "Copy thinking")
     }
 
     /// The latest line of thinking, shown while collapsed so progress is visible.

@@ -291,8 +291,15 @@ struct CodeBlockView: View {
     @Environment(\.isReplyStreaming) private var isReplyStreaming
     @State private var copied = false
     @State private var previewing = false
+    @State private var wraps = false
+    @State private var expanded = false
     /// Follows the reader's text size, starting from the web app's code size.
     @ScaledMetric(relativeTo: .footnote) private var codeSize: CGFloat = 13.5
+
+    /// A finished block longer than this shows only its first lines, as the
+    /// web app caps a tall block, so one long file does not bury the reply.
+    private static let foldThreshold = 30
+    private static let foldedLines = 20
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -314,7 +321,11 @@ struct CodeBlockView: View {
     }
 
     private var block: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        // Counted only once the reply is done: a block never folds while it streams.
+        let lineCount = isReplyStreaming ? 0 : code.utf8.reduce(1) { $1 == 10 ? $0 + 1 : $0 }
+        let foldable = lineCount > Self.foldThreshold
+        let shown = foldable && !expanded ? Self.firstLines(of: code, Self.foldedLines) : code
+        return VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text(language.isEmpty ? "code" : language)
                     .font(.caption.weight(.medium))
@@ -348,17 +359,56 @@ struct CodeBlockView: View {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(Theme.mutedForeground)
+                Menu {
+                    Toggle(isOn: $wraps) {
+                        Label("Wrap lines", systemImage: "text.justify.left")
+                    }
+                    Button("Share as file", systemImage: "square.and.arrow.up") {
+                        TableShare.present(code, named: Self.fileName(language: language))
+                    }
+                    // A half-written block is not saved, as on the web.
+                    .disabled(isStreamingTail)
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.caption.weight(.semibold))
+                        .frame(minWidth: 32, minHeight: 28)
+                        .contentShape(Rectangle())
+                }
+                .foregroundStyle(Theme.mutedForeground)
+                .padding(.vertical, -6)
+                .padding(.trailing, -8)
+                .accessibilityLabel("Code options")
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
             .background(Theme.codeHeaderBackground)
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                Text(SyntaxHighlighter.highlight(code, language: language, isStreaming: isStreamingTail))
-                    .font(.system(size: codeSize, design: .monospaced))
-                    .lineSpacing(3)
-                    .textSelection(.enabled)
-                    .padding(14)
+            let text = Text(SyntaxHighlighter.highlight(shown, language: language, isStreaming: isStreamingTail))
+                .font(.system(size: codeSize, design: .monospaced))
+                .lineSpacing(3)
+                .textSelection(.enabled)
+                .padding(14)
+            if wraps {
+                text
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) { text }
+            }
+
+            if foldable {
+                Button {
+                    expanded.toggle()
+                } label: {
+                    Label(expanded ? "Show less" : "Show all \(lineCount) lines",
+                          systemImage: expanded ? "chevron.up" : "chevron.down")
+                        .font(.caption.weight(.medium))
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.mutedForeground)
+                .background(Theme.codeHeaderBackground)
             }
         }
         .background(Theme.codeBackground)
@@ -367,6 +417,31 @@ struct CodeBlockView: View {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(Theme.border.opacity(0.6), lineWidth: 0.5)
         )
+    }
+
+    private static func firstLines(of code: String, _ count: Int) -> String {
+        var seen = 0
+        for index in code.utf8.indices where code.utf8[index] == 10 {
+            seen += 1
+            if seen == count { return String(code[..<index]) }
+        }
+        return code
+    }
+
+    /// The web app's download name: `snippet.` and the language's usual extension.
+    static func fileName(language: String) -> String {
+        let extensions = [
+            "bash": "sh", "c++": "cpp", "c#": "cs", "csharp": "cs", "javascript": "js", "js": "js", "json": "json",
+            "jsx": "jsx", "markdown": "md", "md": "md", "python": "py", "py": "py", "ruby": "rb",
+            "rust": "rs", "shell": "sh", "sh": "sh", "sql": "sql", "ts": "ts", "tsx": "tsx",
+            "typescript": "ts", "svg": "svg", "yaml": "yml", "yml": "yml",
+        ]
+        let normalized = language.lowercased()
+        // Kept short: a file name over the system's limit could not be written.
+        let fallback = String(normalized.prefix(32)).replacingOccurrences(of: "[^a-z0-9]+", with: "-", options: .regularExpression)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        let ext = extensions[normalized] ?? (fallback.isEmpty ? "txt" : fallback)
+        return "snippet.\(ext)"
     }
 }
 

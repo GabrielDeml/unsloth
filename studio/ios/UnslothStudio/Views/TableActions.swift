@@ -84,9 +84,9 @@ struct TableFullScreenSheet: View {
     }
 }
 
-/// Shares a table as `table.csv`, the web app's download name. The file
-/// lives in a folder of its own under the temporary directory and is
-/// removed once the share sheet closes.
+/// Shares a table as `table.csv`, the web app's download name, or a code
+/// block as its file. The file lives in a folder of its own under the
+/// temporary directory and is removed once the share sheet closes.
 @MainActor
 enum TableShare {
     private static let folder = FileManager.default.temporaryDirectory
@@ -94,16 +94,20 @@ enum TableShare {
     private static var clearedLeftovers = false
 
     static func present(csv: String) {
+        present(csv, named: "table.csv")
+    }
+
+    static func present(_ text: String, named name: String) {
         // Files a previous run left when the app was closed mid-share.
         if !clearedLeftovers {
             clearedLeftovers = true
             try? FileManager.default.removeItem(at: folder)
         }
         let directory = folder.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        let file = directory.appendingPathComponent("table.csv")
+        let file = directory.appendingPathComponent(name)
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try Data(csv.utf8).write(to: file, options: .atomic)
+            try Data(text.utf8).write(to: file, options: .atomic)
         } catch {
             try? FileManager.default.removeItem(at: directory)
             return
