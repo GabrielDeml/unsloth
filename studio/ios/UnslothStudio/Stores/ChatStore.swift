@@ -155,6 +155,9 @@ final class ChatStore {
     @ObservationIgnored var sleepWatch = SleepWatch()
     /// The account's web setting for whether deleting a chat also deletes its files.
     var deletesChatFilesByDefault = false
+    /// Bumped when Settings › Memory turns memory on or off for the account,
+    /// so the open chat's Memory switch is read again.
+    var accountMemoryChanges = 0
     /// Character chats whose characters were all deleted, which go on as ordinary chats.
     var castlessChatIDs = Set<String>()
     var autoTitle = false

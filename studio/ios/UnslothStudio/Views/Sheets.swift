@@ -499,6 +499,7 @@ struct SettingsSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var confirmSignOut = false
+    @State private var hasMemory = false
 
     var body: some View {
         @Bindable var settings = app.chat.settings
@@ -587,6 +588,11 @@ struct SettingsSheet: View {
                     NavigationLink("Archived chats") {
                         ArchivedChatsView()
                     }
+                    if hasMemory {
+                        NavigationLink("Memory") {
+                            MemorySettingsView()
+                        }
+                    }
                 }
 
                 Section("Server") {
@@ -621,6 +627,7 @@ struct SettingsSheet: View {
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
+            .task { hasMemory = await app.chat.hasLearnedMemory() }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }

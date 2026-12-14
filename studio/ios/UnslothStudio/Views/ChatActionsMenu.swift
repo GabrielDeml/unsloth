@@ -31,7 +31,7 @@ struct ChatActionsMenu: View {
             }
         }
         .chatRowDialogs(chat: chat, renaming: $renaming, deleting: $deleting, choosingSleepTime: $choosingSleepTime)
-        .task(id: chat.currentThread?.id) {
+        .task(id: [chat.currentThread?.id, String(chat.accountMemoryChanges)]) {
             memoryOn = nil
             guard let id = chat.currentThread?.id else { return }
             let state = await chat.chatMemory(id)
