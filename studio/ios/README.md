@@ -208,7 +208,9 @@ Native:
   pages you give it
 - Document search cards show what the search found, as in the web app:
   "5 passages from 2 documents", each document with the pages it was cited
-  at, and the passages behind "Show passages"
+  at, and the passages behind "Show passages". Tapping a document
+  name, or "Open at p.N" on a passage, downloads the original file and
+  opens it in Quick Look, with the cited page in its title
 - A Python or terminal call that runs long and moves to the background on
   the server shows whether it is still running, for how long, and its
   latest output, with a Stop button that asks first. The card checks every
@@ -476,8 +478,9 @@ server, is listed with a note and will not answer from the phone.
   CSV or text file if python should open it.
 - The provider's code sandbox starts fresh for each message sent from the
   phone.
-- Document names in search cards cannot be opened on the phone (the web
-  app opens the document at the cited page).
+- A document opened from a search card starts at its first page: Quick
+  Look cannot jump to the cited page, which is shown in the title. The file
+  is held in memory while it downloads and its size is not checked first.
 - Table actions are offered once the reply has finished, and copied or
   shared tables are plain text (links, bold and code marks are dropped),
   both as in the web app.

@@ -270,6 +270,7 @@ final class ChatStore {
     func reset() {
         abandonAllReplies()
         SandboxFileDownloads.discardAll()
+        KnowledgeDocumentDownloads.discardAll()
         runFieldsRefused = []
         rewindUnsupported = false
         rewindUndo = nil
@@ -407,6 +408,7 @@ final class ChatStore {
         // A reply still coming in for the chat being left keeps going.
         messageLoadTask?.cancel()
         SandboxFileDownloads.discardAll()
+        KnowledgeDocumentDownloads.discardAll()
         currentThreadID = thread.id
         newChatProjectID = nil
         messages = []

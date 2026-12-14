@@ -1,14 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026-present the Unsloth AI Inc. team. All rights reserved. See /studio/LICENSE.AGPL-3.0
 
+import QuickLook
 import SwiftUI
 
 /// What a document search found, as the web card shows it: how many
 /// passages from how many documents, each document with the pages it was
-/// cited at, and the passages themselves behind a disclosure.
+/// cited at, and the passages themselves behind a disclosure. A document
+/// the server names by id opens in Quick Look.
 struct KnowledgeSourcesView: View {
+    @Environment(AppModel.self) private var app
     let results: KnowledgeResults
 
+    @State private var download: Task<Void, Never>?
+    /// Which row's document is downloading.
+    @State private var opening: String?
+    @State private var preview: URL?
     @State private var showAllDocuments = false
     @State private var showPassages = false
     @State private var showAllPassages = false
@@ -46,29 +53,64 @@ struct KnowledgeSourcesView: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.codeBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .quickLookPreview($preview)
+        .onChange(of: preview) { old, new in
+            if new == nil, let old { KnowledgeDocumentDownloads.discard(old) }
+        }
+        .onDisappear { download?.cancel() }
+        .presentsOverChat(preview != nil)
+    }
+
+    private func open(_ source: KnowledgeSource, page: Int?, row: String) {
+        guard download == nil else { return }
+        let chat = app.chat
+        opening = row
+        download = Task {
+            defer {
+                download = nil
+                opening = nil
+            }
+            preview = await KnowledgeDocumentDownloads.open(source, page: page, for: chat)
+        }
     }
 
     private func summary(passages: Int, documents: Int) -> String {
         "\(passages) passage\(passages == 1 ? "" : "s") from \(documents) document\(documents == 1 ? "" : "s")"
     }
 
+    @ViewBuilder
     private func documentRow(_ document: KnowledgeSource, number: Int) -> some View {
-        let label = KnowledgeResults.label(document, pages: results.pages(of: document))
-        return HStack(alignment: .firstTextBaseline, spacing: 6) {
+        let pages = results.pages(of: document)
+        let row = "document-\(document.documentKey)"
+        let content = HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text("\(number)")
                 .font(.footnote.monospacedDigit())
                 .foregroundStyle(Theme.mutedForeground)
-            Image(systemName: "doc.text")
+            if opening == row {
+                ProgressView().controlSize(.mini)
+            } else {
+                Image(systemName: "doc.text")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.mutedForeground)
+                    .accessibilityHidden(true)
+            }
+            Text(KnowledgeResults.label(document, pages: pages))
                 .font(.footnote)
-                .foregroundStyle(Theme.mutedForeground)
-                .accessibilityHidden(true)
-            Text(label)
-                .font(.footnote)
-                .foregroundStyle(Theme.foreground)
+                .foregroundStyle(document.documentID == nil ? Theme.foreground : Theme.link)
                 .lineLimit(2)
                 .truncationMode(.middle)
         }
-        .accessibilityElement(children: .combine)
+        if document.documentID == nil {
+            content.accessibilityElement(children: .combine)
+        } else {
+            // Opens at the first cited page, as the web card does.
+            Button { open(document, page: pages.first ?? document.page, row: row) } label: {
+                content.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(opening == row ? "Opening" : "")
+            .accessibilityHint("Opens the document")
+        }
     }
 
     @ViewBuilder
@@ -79,7 +121,12 @@ struct KnowledgeSourcesView: View {
         let showsFilename = Set(numbered.map { $0.source.documentKey }).count > 1
         VStack(alignment: .leading, spacing: 8) {
             ForEach(shown) { item in
-                PassageRow(number: item.number, source: item.source, showsFilename: showsFilename)
+                let row = "passage-\(item.number)"
+                PassageRow(
+                    number: item.number, source: item.source, showsFilename: showsFilename,
+                    isOpening: opening == row,
+                    open: item.source.documentID == nil ? nil : { open(item.source, page: item.source.page, row: row) }
+                )
             }
             if shown.count < numbered.count {
                 let rest = numbered.count - shown.count
@@ -102,6 +149,8 @@ private struct PassageRow: View {
     let number: Int
     let source: KnowledgeSource
     let showsFilename: Bool
+    let isOpening: Bool
+    let open: (() -> Void)?
 
     @State private var expanded = false
 
@@ -120,7 +169,17 @@ private struct PassageRow: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
-                if let page = source.page {
+                if let open {
+                    Button(source.page.map { "Open at p.\($0)" } ?? "Open document", action: open)
+                        .fontWeight(.medium)
+                        .foregroundStyle(Theme.link)
+                        .buttonStyle(.plain)
+                        .fixedSize()
+                        .accessibilityLabel(source.page.map { "Open at page \($0)" } ?? "Open document")
+                    if isOpening {
+                        ProgressView().controlSize(.mini)
+                    }
+                } else if let page = source.page {
                     Text("p.\(page)")
                         .accessibilityLabel("Page \(page)")
                 }
