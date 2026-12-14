@@ -237,6 +237,9 @@ final class ChatStore {
         // does; its own status is read for it.
         if settleLoadedChoice() || loadedChoice != nil { await refreshStatus() }
         cloudModel = CloudModel.restore()
+        // Not waited for: the server's first read of these imports the
+        // image and video stacks, which can take many seconds.
+        Task { await refreshMediaModels() }
         async let threads: Void = refreshThreads()
         async let models = refreshModels()
         async let connections: Void = refreshConnections()
@@ -304,6 +307,7 @@ final class ChatStore {
         await refreshConnections()
         await refreshChatSettings()
         await refreshMCPServers()
+        Task { await refreshMediaModels() }
         // A chat with a reply followed here is kept current by its follower;
         // any other open chat is read again, which also picks up a reply
         // started on another device.
@@ -651,6 +655,8 @@ final class ChatStore {
             }
         }
         await refreshStatus()
+        // Whether an image model can swap in depends on the chat model.
+        Task { await refreshMediaModels() }
         guard session == self.session else { return nil }
         if failure == nil { await answer(with: model, variant: variant) }
         if failure == nil, let threadID, status?.isServing(model) == true { rememberModel(inThread: threadID) }

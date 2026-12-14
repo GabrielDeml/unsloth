@@ -126,6 +126,11 @@ Native:
   questions can use them. Files the code tools create (CSV, PDF, documents
   and so on) are listed under the card and open in Quick Look, to share or
   save
+- Images in the Tools menu: shown when the selected cloud model makes
+  pictures itself (OpenAI on the Responses API, Gemini image models on
+  Google's own API), or when the chat model uses Studio's tools and an image
+  or video model is ready in Studio. Off by default; when on, the model can
+  answer with a picture, shown on a "Made an image" card
 - Deep research in the Tools menu (with a model that runs Studio's tools):
   when the model hands your question to Deep Research, the reply becomes a
   research card. Review the plan and start or cancel it, watch what it
@@ -377,6 +382,10 @@ server, is listed with a note and will not answer from the phone.
   of the app were not recorded and cannot be rewound.
 - Compare mode, temporary chats and audio input have no native screen; use
   Full Studio for those. The app is in English only.
+- Images: whether an image or video model is ready in Studio is read at
+  launch, on return to the app and after a model is loaded from the phone,
+  so a model loaded elsewhere shows up at the next of these. Editing an
+  earlier generated image is not available.
 - Skill suggestions follow the end of the message, not the cursor: an @ typed
   in the middle of the text gets none. Text or links dragged onto the
   composer are not attached, only images and files.

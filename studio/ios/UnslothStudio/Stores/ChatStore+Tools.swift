@@ -31,6 +31,7 @@ final class ChatTools {
         static let code = "chat.codeToolsEnabled"
         static let mcp = "chat.mcpEnabled"
         static let webFetch = "chat.webFetchEnabled"
+        static let images = "chat.imageToolsEnabled"
         static let permission = "chat.toolPermissionMode"
     }
 
@@ -42,6 +43,9 @@ final class ChatTools {
     var mcpEnabled: Bool { didSet { defaults.set(mcpEnabled, forKey: Keys.mcp) } }
     /// The provider reads web pages the model asks for (Anthropic only).
     var webFetchEnabled: Bool { didSet { defaults.set(webFetchEnabled, forKey: Keys.webFetch) } }
+    /// The model makes pictures: the provider's own image generation, or
+    /// the image or video model loaded in Studio.
+    var imagesEnabled: Bool { didSet { defaults.set(imagesEnabled, forKey: Keys.images) } }
     var permissionMode: ToolPermissionMode {
         didSet { defaults.set(permissionMode.rawValue, forKey: Keys.permission) }
     }
@@ -66,11 +70,16 @@ final class ChatTools {
     @ObservationIgnored var seenApprovals = Set<String>()
     /// The server holds every tool call back (Global HTTPS without "Allow tool calls").
     var toolCallsPaused = false
+    /// An image model this account can draw with is loaded in Studio (or
+    /// can swap in for the chat model), and a video model is loaded.
+    var localImageModelReady = false
+    var localVideoModelReady = false
 
     init() {
         codeEnabled = defaults.bool(forKey: Keys.code)
         mcpEnabled = defaults.bool(forKey: Keys.mcp)
         webFetchEnabled = defaults.bool(forKey: Keys.webFetch)
+        imagesEnabled = defaults.bool(forKey: Keys.images)
         permissionMode = defaults.string(forKey: Keys.permission).flatMap(ToolPermissionMode.init(rawValue:)) ?? .auto
     }
 }
@@ -115,8 +124,25 @@ extension ChatStore {
     /// The provider can read web pages for the selected model.
     var canFetchPages: Bool { cloudModel?.fetchesPages ?? false }
 
+    /// The provider makes pictures for the selected model. Asked only once
+    /// the connection was read, as for hosted code.
+    var makesImagesHosted: Bool {
+        guard let cloudModel, cloudModel.makesImages else { return false }
+        return connections.contains { $0.id == cloudModel.providerID }
+    }
+
+    /// Pictures come from the image or video model loaded in Studio, through
+    /// its generate_image / generate_video tools (`localImageTool`). A
+    /// provider's own image generation wins.
+    var makesImagesLocally: Bool {
+        !makesImagesHosted && canSearchWeb && (tools.localImageModelReady || tools.localVideoModelReady)
+    }
+
+    /// The Images toggle is shown (the web app's Images pill).
+    var canMakeImages: Bool { makesImagesHosted || makesImagesLocally }
+
     /// The Tools button has something to offer.
-    var showsToolsMenu: Bool { canSearchWeb || canRunCode || canFetchPages }
+    var showsToolsMenu: Bool { canSearchWeb || canRunCode || canFetchPages || canMakeImages }
 
     var canUseMCP: Bool { canSearchWeb && tools.enabledMCPServers > 0 }
 
@@ -130,6 +156,7 @@ extension ChatStore {
             + (tools.codeEnabled && canRunCode ? 1 : 0)
             + (tools.mcpEnabled && canUseMCP ? 1 : 0)
             + (tools.webFetchEnabled && canFetchPages ? 1 : 0)
+            + (tools.imagesEnabled && canMakeImages ? 1 : 0)
             + (canSearchWeb && openChatRetrieval != .off ? 1 : 0)
     }
 
@@ -163,8 +190,14 @@ extension ChatStore {
             names += UsableSkill.toolNames(tools.skills, codeOn: codeOn, userTexts: texts)
         }
         names += code.local
+        let images = tools.imagesEnabled && canMakeImages
+        if images, makesImagesLocally {
+            if tools.localImageModelReady { names.append("generate_image") }
+            if tools.localVideoModelReady { names.append("generate_video") }
+        }
         // Tools the provider runs itself ride along with Studio's.
         let hosted = (tools.webFetchEnabled && canFetchPages ? ["web_fetch"] : []) + code.hosted
+            + (images && makesImagesHosted ? ["image_generation"] : [])
         let mcp = tools.mcpEnabled && canUseMCP
         let mode = permissionMode(threadID: threadID)
         guard !names.isEmpty || mcp else {
@@ -215,6 +248,34 @@ extension ChatStore {
         if count != tools.enabledMCPServers { tools.enabledMCPServers = count }
     }
 
+    // MARK: Image and video models
+
+    /// Reads whether the image or video model loaded in Studio can draw for
+    /// this account (`localMediaReadyFromStatus`). Quiet on failure: a
+    /// server without them offers neither.
+    func refreshMediaModels() async {
+        let session = self.session
+        async let imageStatus = try? api.send("GET", "/api/inference/images/status", timeout: 20)
+        async let videoStatus = try? api.send("GET", "/api/inference/video/status", timeout: 20)
+        let (image, video) = await (imageStatus, videoStatus)
+        guard session == self.session else { return }
+        var imageReady = false
+        if let image, image["yours"].bool != false {
+            if image["loaded"].bool == true {
+                // An edit-only model cannot draw from a prompt.
+                imageReady = image["workflows"].isNull || image["workflows"].stringArray.contains("txt2img")
+            } else {
+                imageReady = image["chat_swap_available"].bool == true
+            }
+        }
+        // Ref2VA needs reference media the chat tool never sends.
+        let videoReady = video.map {
+            $0["loaded"].bool == true && $0["yours"].bool != false && $0["h3_task"].string != "ref2va"
+        } ?? false
+        if tools.localImageModelReady != imageReady { tools.localImageModelReady = imageReady }
+        if tools.localVideoModelReady != videoReady { tools.localVideoModelReady = videoReady }
+    }
+
     // MARK: Approvals
 
     /// Answers approvals for tools the user chose to always allow in this
@@ -242,6 +303,8 @@ extension ChatStore {
         tools.waitingApprovals = [:]
         tools.seenApprovals = []
         tools.toolCallsPaused = false
+        tools.localImageModelReady = false
+        tools.localVideoModelReady = false
         ToolImageLoader.clear()
     }
 }

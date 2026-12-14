@@ -235,6 +235,21 @@ extension CloudModel {
     /// Anthropic reads web pages itself (`providerSupportsBuiltinWebFetch`).
     var fetchesPages: Bool { providerType == "anthropic" }
 
+    /// This provider and model make pictures themselves
+    /// (`providerSupportsBuiltinImageGeneration`).
+    var makesImages: Bool {
+        let model = modelID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !model.isEmpty else { return false }
+        if usesOpenAIHostedResponses {
+            return Self.openAIImageGenerationPrefixes.contains { model.hasPrefix($0) }
+        }
+        if providerType == "gemini" || providerType == "vertex" {
+            let native = Self.isNativeVertex(baseURL) || (providerType == "gemini" && !Self.isGeminiCompatibleProxy(baseURL))
+            return native && (model.contains("-image") || model.contains("nano-banana"))
+        }
+        return false
+    }
+
     private static let anthropicCodeExecutionPrefixes = [
         "claude-opus-5", "claude-sonnet-5", "claude-fable-5", "claude-mythos-5",
         "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-sonnet-4-6",
@@ -243,6 +258,10 @@ extension CloudModel {
     ]
 
     private static let openAICodeExecutionPrefixes = ["gpt-5.6", "gpt-5.5-pro", "gpt-5.5"]
+
+    private static let openAIImageGenerationPrefixes = [
+        "gpt-5.5-pro", "gpt-5.5", "gpt-5.4-pro", "gpt-5.4", "gpt-5.3", "gpt-5.2", "gpt-5.1", "gpt-5", "o3",
+    ]
 
     /// OpenAI's own cloud (or Azure's) through the Responses API.
     private var usesOpenAIHostedResponses: Bool {
@@ -267,6 +286,13 @@ extension CloudModel {
     private static func isGeminiCompatibleProxy(_ baseURL: String?) -> Bool {
         guard let baseURL, !baseURL.isEmpty, let host = host(baseURL) else { return false }
         return host != "generativelanguage.googleapis.com"
+    }
+
+    /// Vertex AI's own API; its /endpoints/openapi path is OpenAI-compatible.
+    private static func isNativeVertex(_ baseURL: String?) -> Bool {
+        guard let baseURL, let host = host(baseURL),
+              host == "aiplatform.googleapis.com" || host.hasSuffix("-aiplatform.googleapis.com") else { return false }
+        return !(URLComponents(string: baseURL)?.path.lowercased().contains("/endpoints/openapi") ?? false)
     }
 }
 

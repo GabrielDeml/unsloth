@@ -28,6 +28,11 @@ struct ComposerToolsMenu: View {
                         Label("Code", systemImage: "chevron.left.forwardslash.chevron.right")
                     }
                 }
+                if chat.canMakeImages {
+                    Toggle(isOn: Binding(get: { tools.imagesEnabled }, set: { tools.imagesEnabled = $0 })) {
+                        Label("Images", systemImage: "photo")
+                    }
+                }
                 if chat.canFetchPages {
                     Toggle(isOn: Binding(get: { tools.webFetchEnabled }, set: { tools.webFetchEnabled = $0 })) {
                         Label("Fetch pages", systemImage: "arrow.down.doc")
