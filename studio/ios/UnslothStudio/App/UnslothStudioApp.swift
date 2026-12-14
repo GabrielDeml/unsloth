@@ -75,7 +75,7 @@ struct RootView: View {
             // A window opened later (iPad) picks up the chosen appearance too.
             app.chat.settings.appearance.apply()
             if app.phase == .unreachable { Task { await app.retryConnection() } }
-            if app.bootstrapDeadline != nil { Task { await app.refreshBootstrapDeadline() } }
+            if app.phase == .login || app.phase == .changePassword { Task { await app.refreshSignInStatus() } }
             guard app.phase == .ready else { return }
             Task { await app.chat.refreshOnForeground() }
             Task { await app.refreshGreetingName() }

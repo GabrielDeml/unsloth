@@ -203,13 +203,17 @@ final class AppModel {
         await establish()
     }
 
-    /// Back on a sign-in screen that warns of the default-password shutdown:
-    /// the password may have been changed elsewhere since it was read.
-    func refreshBootstrapDeadline() async {
+    /// The sign-in screen is showing again without the server having been
+    /// probed: after signing out, when the session ran out, or back from the
+    /// background. An account may have been added or the default password
+    /// changed since the status was read, which changes what the screen asks.
+    func refreshSignInStatus() async {
         let server = serverURL
-        guard phase == .login || phase == .changePassword, bootstrapDeadline != nil,
-              let status = try? await api.authStatus(),
+        guard phase == .login || phase == .changePassword,
+              let status = try? await api.authStatus(), status["initialized"].bool != nil,
               phase == .login || phase == .changePassword, server == serverURL else { return }
+        loginMode = status["login_mode"].string ?? "single"
+        defaultUsername = status["default_username"].string ?? "unsloth"
         bootstrapDeadline = status["bootstrap_deadline_seconds"].double.map { Date(timeIntervalSinceNow: $0) }
     }
 
@@ -287,6 +291,8 @@ final class AppModel {
     /// so coming back to the same one does not ask for the password again,
     /// and drafts and replies still coming in are kept.
     func changeServer() async {
+        // A message about the session being left says nothing about the form.
+        errorMessage = nil
         phase = .setup
     }
 

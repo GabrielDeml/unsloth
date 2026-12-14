@@ -326,6 +326,8 @@ struct LoginView: View {
                 .padding(.top, 10)
             }
         }
+        // Signing out or an expired session lands here without a fresh probe.
+        .task { await app.refreshSignInStatus() }
     }
 
     private func signIn() {
