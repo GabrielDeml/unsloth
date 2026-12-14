@@ -60,6 +60,7 @@ struct RootView: View {
         .onChange(of: QuickActionInbox.shared.pending) {
             app.runQuickAction()
         }
+        .onOpenURL { app.handleOpenURL($0) }
         .task(id: app.phase == .ready && scenePhase == .active) {
             // Other devices' changes are followed only while the app is in front.
             guard app.phase == .ready, scenePhase == .active else { return }
@@ -77,6 +78,7 @@ struct RootView: View {
             if app.bootstrapDeadline != nil { Task { await app.refreshBootstrapDeadline() } }
             guard app.phase == .ready else { return }
             Task { await app.chat.refreshOnForeground() }
+            Task { await app.refreshGreetingName() }
         }
     }
 

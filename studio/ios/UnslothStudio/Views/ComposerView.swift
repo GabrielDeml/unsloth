@@ -270,6 +270,13 @@ struct ComposerView: View {
         .onChange(of: chat.followUpStep, initial: true) { _, step in
             handleFollowUp(step)
         }
+        // Files opened in the app ("Open in Unsloth") are added as picked ones are.
+        .onChange(of: app.openedFiles, initial: true) { _, urls in
+            guard !urls.isEmpty else { return }
+            app.openedFiles = []
+            attachments.addFiles(urls, chat: chat)
+        }
+        .onChange(of: app.composerDraftReloads) { _, _ in showDraft() }
         .onChange(of: chat.studioToolsOn) { _, on in
             // Switching a tool on is when a pause on the server starts to matter.
             if on { Task { await chat.refreshToolCallsPaused() } }

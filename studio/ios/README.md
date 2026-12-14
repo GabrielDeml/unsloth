@@ -260,6 +260,16 @@ Native:
   without adding it to the conversation
 - In a project chat, a finished reply's More menu has Save to project sources,
   which stores the reply as a Markdown source like the web app's
+- Links: unsloth://chat?thread=<id> opens that chat, ?project=<id> starts a
+  chat in that project and ?q=<text> starts a new chat with the text in the
+  composer, never sent. They mirror the web app's /chat links and suit
+  Shortcuts; an id this account does not have is ignored
+- Open in Unsloth: text, PDF, image, audio and office files can be opened in
+  the app from the share sheet or Files (never as the default handler). The
+  file is attached to the composer with the usual checks and never sent
+  automatically
+- The empty chat greets by time of day, with the account's name when the web
+  profile has one
 - Deleting a chat offers the web app's "Delete files and sandbox folder"
   switch, which starts from the account's "always delete chat files"
   setting
@@ -714,6 +724,10 @@ service.
   document that failed to index. Files in this chat leaves out the web app's
   code snippets, pictures, edit history, sort and type filters. Uploads are
   read into memory and limited to 200 MB a file.
+- Links to compare chats and archived chats are not handled, and a link to a
+  chat the phone has not listed yet does nothing. There is no share extension:
+  text selected in another app cannot be shared into a chat, only files
+  opened.
 - Response length is per device, not per chat. A chat's seed cannot be
   handed back to this device's seed: turning Fixed seed off in This chat
   means a new seed for each reply, as a cleared seed does in the web app. A

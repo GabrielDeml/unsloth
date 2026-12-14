@@ -71,9 +71,13 @@ final class QuickActionSceneDelegate: NSObject, UIWindowSceneDelegate {
 
 extension AppModel {
     /// The chat screen is shown after a launch or a sign-in: a waiting quick
-    /// action decides what it opens on, otherwise the chat left open last.
+    /// action or link decides what it opens on, otherwise the chat left open
+    /// last. Opened files then join that chat's composer.
     func enteredChat() {
-        if !runQuickAction() { chat.reopenLastChat() }
+        let quickAction = runQuickAction()
+        if !runLink() && !quickAction { chat.reopenLastChat() }
+        showComposer()
+        Task { await refreshGreetingName() }
     }
 
     /// Runs a waiting quick action once the chat is on screen; until then it

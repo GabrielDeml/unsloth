@@ -30,6 +30,8 @@ final class AppModel {
             guard phase == .ready, oldValue != .ready else { return }
             // Signing in got past any change of the default password.
             bootstrapDeadline = nil
+            // The account may not be the one greeted before.
+            greetingName = nil
             enteredChat()
         }
     }
@@ -51,6 +53,17 @@ final class AppModel {
 
     var accessClientID: String
     var accessClientSecret: String
+
+    /// An unsloth:// link waiting for the chat, and files opened in the app
+    /// waiting for the composer; both are kept until someone is signed in.
+    var pendingLink: ChatLink?
+    var openedFiles: [URL] = []
+    /// Bumped when a link changes the draft of the chat on screen, so the
+    /// composer shows it.
+    var composerDraftReloads = 0
+    /// What the empty chat's greeting calls the account: the web profile's
+    /// nickname or first name, if it has one.
+    private(set) var greetingName: String?
 
     let api = APIClient()
     let chat: ChatStore
@@ -275,6 +288,22 @@ final class AppModel {
     /// and drafts and replies still coming in are kept.
     func changeServer() async {
         phase = .setup
+    }
+
+    /// Reads the name the web app greets the account by (`addressName`). A
+    /// server without personalization leaves the greeting without a name.
+    func refreshGreetingName() async {
+        let session = chat.session
+        guard phase == .ready,
+              let json = try? await api.send("GET", "/api/settings/personalization", timeout: 15),
+              session == chat.session, phase == .ready else { return }
+        let profile = json["profile"]
+        let nickname = (profile["nickname"].string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let firstName = (profile["displayName"].string ?? "")
+            .split(whereSeparator: \.isWhitespace).first.map(String.init) ?? ""
+        let raw = nickname.isEmpty ? firstName : nickname
+        let name = raw.count > 20 ? String(raw.prefix(20)) + "…" : raw
+        greetingName = name.isEmpty ? nil : name
     }
 
     // MARK: Gates
