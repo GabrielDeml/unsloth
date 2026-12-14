@@ -361,6 +361,13 @@ Native:
   setting. The request carries the field that provider reads
 - Local gpt-oss-style models whose server names no levels get Low, Medium and
   High, as in the web app
+- Settings has a collapsed Tools group with the web app's tool-loop settings:
+  Auto-healing tool calls, Nudge tool calls, Deduplicate tool calls, Max tool
+  calls per message (Off, 1 to 50, Max) and Max tool call duration (1 to 30
+  minutes, Max). They are saved with the account as the web app saves them, so
+  both show and send the same values. With a cloud model the group shows only
+  when its provider takes Unsloth's tools, and Auto-healing and Nudge are
+  hidden
 - Deleting a chat offers the web app's "Delete files and sandbox folder"
   switch, which starts from the account's "always delete chat files"
   setting
@@ -903,9 +910,6 @@ service.
 - The widget and the app share the model list through an App Group
   (group.<bundle id>), which the signing team must be able to register;
   Xcode's automatic signing does this.
-- The tool-loop settings (auto-heal, nudge, deduplicate, max tool calls per
-  message, max tool call duration) are set in Full Studio; the phone has no
-  controls for them and sends the account's values.
 - Retrieval tuning (search mode, number of passages, auto-retrieve and its
   threshold) is set in Full Studio; the phone uses the chat's or the account's
   stored values and only picks the retrieval source.
@@ -924,6 +928,11 @@ service.
 - Right after a cloud model is chosen, its thinking control appears once the
   server has answered what the model supports. Turning thinking on for a Kimi
   model does not switch web search off, as it does in the web app.
+- The tool-loop settings are read with the account's chat settings, not each
+  time Settings opens, so a change made in the web app shows on the phone at
+  the next refresh. While MCP is on in the open chat, Max tool calls per
+  message shows Max and cannot be changed, because the phone then sends no
+  cap; the web app's memory of the cap from before MCP is kept in its browser.
 - Response length is per device, not per chat. A chat's seed cannot be
   handed back to this device's seed: turning Fixed seed off in This chat
   means a new seed for each reply, as a cleared seed does in the web app. A

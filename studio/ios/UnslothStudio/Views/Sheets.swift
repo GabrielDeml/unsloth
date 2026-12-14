@@ -790,6 +790,8 @@ struct SettingsSheet: View {
 
                 responseLengthSection
 
+                ToolLoopSettingsSection()
+
                 Section("Appearance") {
                     Picker("Appearance", selection: $settings.appearance) {
                         ForEach(Appearance.allCases) { option in
