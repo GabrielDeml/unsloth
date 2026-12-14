@@ -52,10 +52,17 @@ extension ChatStore {
             try await api.send("PUT", "/api/chat/settings", body: patch.mapValues(\.any), timeout: 20)
         } catch {
             guard session == self.session else { return }
+            // A later change cancelled this write on its way: that change's write carries these too.
+            if error is CancellationError {
+                Self.pendingAccountTuning.merge(patch) { newer, _ in newer }
+                return
+            }
             report(error, prefix: "Couldn't save the retrieval settings. ")
             // Shows the saved values again.
             if let json = try? await api.send("GET", "/api/chat/settings", timeout: 20), session == self.session {
                 accountChatDefaults = AccountChatDefaults(json: json["settings"])
+                // Changes still waiting to be sent keep showing.
+                accountChatDefaults.retrieval.merge(Self.pendingAccountTuning) { _, waiting in waiting }
             }
         }
     }

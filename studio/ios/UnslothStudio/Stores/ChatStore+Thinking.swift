@@ -143,8 +143,8 @@ extension ChatStore {
 
     // MARK: A cloud model's controls
 
-    /// The server's model catalog, read once.
-    private static var cachedModelCatalog: JSONValue?
+    /// The server's model catalog, read once per sign-in: another server may have another.
+    private static var cachedModelCatalog: (session: UUID, catalog: JSONValue)?
 
     /// Works out the thinking controls the model takes, as the web app does,
     /// and reads how much it writes at most where its provider lists it.
@@ -176,9 +176,10 @@ extension ChatStore {
     }
 
     private func modelCatalog() async -> JSONValue? {
-        if let cached = Self.cachedModelCatalog { return cached }
+        let session = self.session
+        if let cached = Self.cachedModelCatalog, cached.session == session { return cached.catalog }
         let fetched = try? await api.send("GET", "/api/providers/model-catalog", timeout: 30)
-        if let fetched { Self.cachedModelCatalog = fetched }
+        if let fetched, session == self.session { Self.cachedModelCatalog = (session, fetched) }
         return fetched
     }
 }
