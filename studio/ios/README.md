@@ -849,10 +849,11 @@ server. These have not been run:
   recording from a microphone. An attached audio file was sent and stored
   correctly, but the test model's runtime refused audio, so no answer to a
   clip was seen.
-- The model list's "Also in memory" section (the test server had no image,
-  dictation or embedding model loaded), the card for a web search that
-  returns only pictures, a provider's own code-execution card, and the
-  thinking-dependent sampling defaults of Qwen models.
+- The thinking-dependent sampling defaults of Qwen models (no Qwen model
+  was loaded). The cards for a picture-only web search and for a
+  provider's own code execution were checked with stored replies, not a
+  live provider. "Also in memory" was checked with an embedding model
+  only.
 - VoiceOver itself. Labels, values and traits were read from the
   accessibility tree, which is what VoiceOver speaks, but no one listened
   to it.
