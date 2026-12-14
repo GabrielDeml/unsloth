@@ -16,6 +16,8 @@ struct ChatActionsMenu: View {
     @State private var renaming: ChatRename?
     @State private var deleting: ChatDeletion?
     @State private var choosingSleepTime: SidebarRow?
+    /// The open chat's memory switch; `nil` hides it.
+    @State private var memoryOn: Bool?
 
     private var chat: ChatStore { app.chat }
 
@@ -29,6 +31,20 @@ struct ChatActionsMenu: View {
             }
         }
         .chatRowDialogs(chat: chat, renaming: $renaming, deleting: $deleting, choosingSleepTime: $choosingSleepTime)
+        .task(id: chat.currentThread?.id) {
+            memoryOn = nil
+            guard let id = chat.currentThread?.id else { return }
+            let state = await chat.chatMemory(id)
+            if !Task.isCancelled { memoryOn = state }
+        }
+    }
+
+    private func setMemory(_ on: Bool, for thread: ChatThread) {
+        memoryOn = on
+        Task {
+            let state = await chat.setChatMemory(thread.id, on: on)
+            if chat.currentThread?.id == thread.id { memoryOn = state }
+        }
     }
 
     private func menu(for thread: ChatThread) -> some View {
@@ -79,6 +95,13 @@ struct ChatActionsMenu: View {
                 } label: {
                     Label("Jump to a message", systemImage: "list.bullet")
                 }
+            }
+            if let memoryOn {
+                Toggle(isOn: Binding(get: { memoryOn }, set: { setMemory($0, for: thread) })) {
+                    Label("Memory", systemImage: "brain")
+                }
+                // The server keeps the switch only for a saved chat.
+                .disabled(!onServer)
             }
             Divider()
             Button {

@@ -59,9 +59,12 @@ struct ComposerView: View {
                     Button(action: endEditing) {
                         Image(systemName: "xmark")
                             .font(.system(size: 12, weight: .bold))
-                            .frame(width: 28, height: 28)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    // Laid out as 28 by 28; taps land on all 44 points.
+                    .padding(-8)
                     .accessibilityLabel("Cancel editing")
                 }
                 .font(.footnote.weight(.medium))

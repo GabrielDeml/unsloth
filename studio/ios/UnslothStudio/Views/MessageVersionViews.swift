@@ -20,6 +20,8 @@ struct VersionPicker: View {
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(Theme.iconForeground)
                     .fixedSize()
+                    // The arrows' tap areas reach under it.
+                    .allowsHitTesting(false)
                 step(1, systemImage: "chevron.right", enabled: enabled && position.number < position.count)
             }
             .accessibilityElement(children: .ignore)
@@ -41,10 +43,13 @@ struct VersionPicker: View {
         } label: {
             Image(systemName: systemImage)
                 .font(.system(size: 12, weight: .semibold))
-                .frame(width: 28, height: 34)
+                .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        // Laid out as 28 by 34; taps land on all 44 points.
+        .padding(.horizontal, -8)
+        .padding(.vertical, -5)
         .foregroundStyle(Theme.iconForeground)
         .opacity(enabled ? 1 : 0.35)
         .disabled(!enabled)

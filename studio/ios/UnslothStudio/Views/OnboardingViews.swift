@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026-present the Unsloth AI Inc. team. All rights reserved. See /studio/LICENSE.AGPL-3.0
 
+import Network
 import SwiftUI
 
 // MARK: - Shared chrome
@@ -188,6 +189,45 @@ struct ServerSetupView: View {
             self.savedTokenOrigin = nil
         }
         Task { await app.connect(address: address, clientID: clientID, clientSecret: clientSecret) }
+    }
+}
+
+// MARK: - Server out of reach
+
+/// The saved server did not answer at launch. It stays saved, and is tried
+/// again when the app comes back to the front or the network changes.
+struct ServerUnreachableView: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        GateLayout(
+            title: "Can't reach \(app.serverHost)",
+            subtitle: "Check that this device is online and that the Studio server is running."
+        ) {
+            VStack(spacing: 14) {
+                ErrorText(message: app.errorMessage)
+
+                PrimaryButton(title: "Try again", isBusy: app.isBusy) {
+                    Task { await app.retryConnection() }
+                }
+                .padding(.top, 4)
+
+                Button("Use a different server") {
+                    Task { await app.changeServer() }
+                }
+                .font(.footnote)
+                .foregroundStyle(Theme.mutedForeground)
+                .padding(.top, 10)
+            }
+        }
+        .task {
+            // The first path is the network as it was when the try failed.
+            var sawFirst = false
+            for await path in NWPathMonitor() {
+                if sawFirst, path.status == .satisfied { await app.retryConnection() }
+                sawFirst = true
+            }
+        }
     }
 }
 

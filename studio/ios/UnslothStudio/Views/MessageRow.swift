@@ -574,9 +574,11 @@ private struct AssistantMessageView: View {
                 ShareLink(item: shownText) {
                     Image(systemName: "square.and.arrow.up")
                         .font(.system(size: 14, weight: .medium))
-                        .frame(width: 34, height: 34)
+                        .frame(width: 36, height: 44)
                         .contentShape(Rectangle())
                 }
+                .padding(.horizontal, -1)
+                .padding(.vertical, -5)
                 .foregroundStyle(Theme.iconForeground)
                 .accessibilityLabel("Share")
             }
@@ -594,10 +596,11 @@ private struct AssistantMessageView: View {
                     Text(badge)
                         .font(.caption.monospaced())
                         .padding(.leading, 6)
-                        .frame(minHeight: 34)
+                        .frame(minHeight: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .padding(.vertical, -5)
                 .foregroundStyle(Theme.iconForeground)
                 .accessibilityLabel("Response details")
                 .accessibilityValue(badge)
@@ -649,9 +652,11 @@ private struct AssistantMessageView: View {
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 14, weight: .medium))
-                .frame(width: 34, height: 34)
+                .frame(width: 36, height: 44)
                 .contentShape(Rectangle())
         }
+        .padding(.horizontal, -1)
+        .padding(.vertical, -5)
         .foregroundStyle(Theme.iconForeground)
         .accessibilityLabel("More")
     }
@@ -687,11 +692,15 @@ private struct ActionButton: View {
         Button(action: action) {
             Image(systemName: systemImage)
                 .font(.system(size: 14, weight: .medium))
-                .frame(width: 34, height: 34)
+                .frame(width: 36, height: 44)
                 .contentShape(Rectangle())
                 .contentTransition(.symbolEffect(.replace))
         }
         .buttonStyle(.plain)
+        // Laid out as 34 by 34; taps also land in the gaps
+        // between the buttons and 5 points above and below.
+        .padding(.horizontal, -1)
+        .padding(.vertical, -5)
         .foregroundStyle(Theme.iconForeground)
         .accessibilityLabel(label)
     }

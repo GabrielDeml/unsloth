@@ -47,7 +47,10 @@ struct ToolCallCard: View {
             } else if phase == .running, !expanded, !call.liveOutput.isEmpty {
                 ToolTextBox(title: "Output", text: call.liveOutput, followsTail: true)
             }
-            if expanded {
+            if expanded, call.name == "update_memory" {
+                memoryDetails
+                    .transition(.opacity)
+            } else if expanded {
                 details
                     .transition(.opacity)
             }
@@ -174,6 +177,29 @@ struct ToolCallCard: View {
 
     // MARK: Details
 
+    /// What was remembered or forgotten, in words, as the web app shows it.
+    @ViewBuilder
+    private var memoryDetails: some View {
+        let fact = ToolSummary.memoryFact(of: call)
+        let note = ToolSummary.memoryNote(of: call)
+        if let fact {
+            Text(fact)
+                .font(.subheadline)
+                .foregroundStyle(Theme.foreground)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        if let note {
+            Text(note)
+                .font(.footnote)
+                .foregroundStyle(Theme.mutedForeground)
+        } else if fact == nil {
+            Text(phase == .running ? "Nothing to show yet." : "This call returned nothing.")
+                .font(.footnote)
+                .foregroundStyle(Theme.mutedForeground)
+        }
+    }
+
     /// The task a finished Python or terminal call left running on the
     /// server, while the server can say how it is doing.
     private var backgroundLabel: String? {
@@ -268,6 +294,12 @@ struct ToolSummary {
             icon = "photo"
             title = tense("Making an image", "Made an image", "Image")
             detail = Self.firstLine(Self.imagePrompt(of: call))
+        case "update_memory":
+            let forgetting = Self.forgetsMemory(call)
+            icon = "brain"
+            title = inProgress ? (forgetting ? "Forgetting…" : "Remembering…")
+                : didRun ? Self.memoryLabel(of: call, forgetting: forgetting) : "Memory"
+            detail = Self.firstLine(Self.memoryFact(of: call))
         default:
             if let mcp = ToolEnvelope.mcpTitle(toolName: call.name, provenance: call.provenance) {
                 icon = "server.rack"
@@ -300,6 +332,44 @@ struct ToolSummary {
         return call.argument("prompt")
     }
 
+    /// The model forgets a memory by saving `null` under its key.
+    private static func forgetsMemory(_ call: ToolCall) -> Bool {
+        call.argumentValues.object?["value"] == JSONValue.null
+    }
+
+    /// The saved sentence, or for a memory being forgotten, its key.
+    static func memoryFact(of call: ToolCall) -> String? {
+        call.argument("value") ?? call.argument("key").map(readableName)
+    }
+
+    /// How a finished memory update went, in the web app's words.
+    private static func memoryLabel(of call: ToolCall, forgetting: Bool) -> String {
+        let result = call.result ?? ""
+        let project = call.argument("scope") == "project"
+        if result.hasPrefix("Memory updated:") {
+            if forgetting { return project ? "Forgotten for this project" : "Forgotten" }
+            return project ? "Saved for this project" : "Saved for future chats"
+        }
+        if result.hasPrefix("Memory unchanged: no ") { return "No matching memory" }
+        if result.hasPrefix("Memory unchanged:") { return forgetting ? "Already forgotten" : "Already remembered" }
+        return forgetting ? "Couldn't forget this memory" : "Couldn't save this memory"
+    }
+
+    /// Why a memory update changed nothing, in the web app's words.
+    static func memoryNote(of call: ToolCall) -> String? {
+        guard let result = call.result, call.outcome != .declined,
+              !result.hasPrefix("Memory updated:"), !result.hasPrefix("Memory unchanged:") else { return nil }
+        if result.hasPrefix("Error: Memory is full.") {
+            return "Your memory is full. Remove a saved memory in Full Studio to make room."
+        }
+        if result.hasPrefix("Error: Memory changed.") { return "Your saved memories changed. Try again." }
+        if result == "Error: Memory is unavailable for this chat." { return "Memory isn't available in this chat." }
+        if result == "Error: Choose personal or the current project memory." || result == "Error: Project is unavailable." {
+            return "Open a chat in the relevant project to remember this there."
+        }
+        return "Nothing was changed. Try again."
+    }
+
     /// What the call was given, in the most readable form for its tool.
     static func input(of call: ToolCall) -> String {
         switch call.name {
@@ -314,6 +384,7 @@ struct ToolSummary {
             return call.argument("url") ?? call.argument("query") ?? call.formattedArguments
         case "search_knowledge_base": return call.argument("query") ?? call.formattedArguments
         case "deep_research": return call.argument("question") ?? call.formattedArguments
+        case "update_memory": return memoryFact(of: call) ?? call.formattedArguments
         default: return call.formattedArguments
         }
     }
@@ -331,7 +402,8 @@ struct ToolSummary {
 
     /// Input that is prose rather than code, read in the body font.
     static func inputIsProse(_ call: ToolCall) -> Bool {
-        call.name == "deep_research" && call.argument("question") != nil
+        (call.name == "deep_research" && call.argument("question") != nil)
+            || (call.name == "update_memory" && memoryFact(of: call) != nil)
     }
 
     /// What the user is asked to allow.
@@ -346,6 +418,7 @@ struct ToolSummary {
         case "view_image": return call.argument("path").map { "Look at \($0)?" } ?? "Look at an image?"
         case "search_knowledge_base": return "Search your documents?"
         case "deep_research": return "Start deep research on this question?"
+        case "update_memory": return forgetsMemory(call) ? "Forget this memory?" : "Save this to memory?"
         case "studio_load_skill": return call.argument("name").map { "Load the skill @\($0)?" } ?? "Load a skill?"
         default:
             if let mcp = ToolEnvelope.mcpTitle(toolName: call.name, provenance: call.provenance) { return "Use \(mcp)?" }

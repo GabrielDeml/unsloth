@@ -27,6 +27,9 @@ struct RootView: View {
             switch app.phase {
             case .launching:
                 LaunchView()
+            case .unreachable:
+                ServerUnreachableView()
+                    .transition(.opacity)
             case .setup:
                 ServerSetupView()
                     .transition(.opacity)
@@ -64,6 +67,7 @@ struct RootView: View {
             app.chat.notifications.appBecameActive()
             // A window opened later (iPad) picks up the chosen appearance too.
             app.chat.settings.appearance.apply()
+            if app.phase == .unreachable { Task { await app.retryConnection() } }
             guard app.phase == .ready else { return }
             Task { await app.chat.refreshOnForeground() }
         }

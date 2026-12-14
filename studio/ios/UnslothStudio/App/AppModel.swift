@@ -11,6 +11,8 @@ import Observation
 final class AppModel {
     enum Phase: Equatable {
         case launching
+        /// The saved server did not answer at launch; it is kept and tried again.
+        case unreachable
         case setup
         case login
         case changePassword
@@ -155,13 +157,23 @@ final class AppModel {
             }
         } catch APIError.cloudflareAccessRequired {
             requestCloudflareSignIn { [weak self] in await self?.establish() }
-            if phase == .launching { phase = .setup }
+            if phase == .launching || phase == .unreachable { phase = .setup }
         } catch is CancellationError {
             // The server was changed while this one was answering.
+        } catch APIError.transport(let message) where phase == .launching || phase == .unreachable {
+            // Offline, or the server is asleep: not a reason to ask for its address again.
+            errorMessage = message
+            phase = .unreachable
         } catch {
             errorMessage = Self.describe(error)
-            if phase == .launching || phase == .ready { phase = .setup }
+            if phase == .launching || phase == .ready || phase == .unreachable { phase = .setup }
         }
+    }
+
+    /// Tries the saved server again after it could not be reached.
+    func retryConnection() async {
+        guard phase == .unreachable, !isBusy else { return }
+        await establish()
     }
 
     // MARK: Auth

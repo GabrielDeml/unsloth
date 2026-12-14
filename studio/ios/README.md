@@ -217,6 +217,14 @@ Native:
 - When a reply fails because no model is loaded on the server (for example
   it was unloaded from another device), the app says so in plain words, reads
   the model status again and offers to load the chat's last model
+- Memory: when learned memory is on for the account, the open chat's "…"
+  menu has a Memory switch that keeps this chat in or out of memory, and
+  memory saves and forgets in a reply show as a short card in the web app's
+  words instead of raw JSON
+- Opening the app when the saved server can't be reached (offline, server
+  asleep or down) shows "Can't reach" with Try again and Use a different
+  server, keeps the saved server and sign-in, and tries again by itself when
+  the app returns to the foreground or the network comes back
 - Improve writing: the + menu can have the selected model fix, rephrase or
   shorten the draft (or a sent message being edited), with the web app's
   built-in Improve, Rephrase and Shorten. It is one request outside the chat,
@@ -454,6 +462,9 @@ server, is listed with a note and will not answer from the phone.
   directions every item follows the list's direction. Copying or sharing a
   table keeps tags such as <br> in the cell text, and HTML tags with
   attributes are shown as written.
+- The Memory switch is per chat; turning memory on or off for the account,
+  and viewing or deleting what is remembered, are done in Full Studio. A
+  change made there shows in the phone's menu after opening another chat.
 - Improve writing has only the web app's three built-in choices, not its
   "Describe your change" field or the choices saved in a browser, and the new
   text appears when it is finished instead of streaming into the field.

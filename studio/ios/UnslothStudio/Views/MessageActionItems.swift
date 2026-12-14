@@ -15,10 +15,13 @@ struct StopReadingButton: View {
             Image(systemName: "speaker.wave.2.fill")
                 .font(.system(size: 14, weight: .medium))
                 .symbolEffect(.variableColor.iterative, options: .repeating, isActive: !reduceMotion)
-                .frame(width: 34, height: 34)
+                .frame(width: 36, height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        // Laid out as 34 by 34, like the reply's other actions.
+        .padding(.horizontal, -1)
+        .padding(.vertical, -5)
         .foregroundStyle(Theme.link)
         .accessibilityLabel("Stop reading")
     }
