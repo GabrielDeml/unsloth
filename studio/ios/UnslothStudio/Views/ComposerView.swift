@@ -20,7 +20,6 @@ struct ComposerView: View {
     @State private var showCamera = false
     @State private var showFiles = false
     @State private var showPrompts = false
-    @State private var clipboardHasImage = false
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -76,6 +75,15 @@ struct ComposerView: View {
             }
             if !attachments.isEmpty || attachments.imageImports > 0 {
                 ComposerAttachmentStrip(attachments: attachments)
+            }
+            let skills = skillSuggestions
+            if !skills.isEmpty {
+                SkillSuggestionRow(
+                    skills: skills,
+                    // Over the keyboard in landscape or at accessibility sizes, names only.
+                    showsDescriptions: verticalSizeClass != .compact && !dynamicTypeSize.isAccessibilitySize,
+                    onPick: mentionSkill
+                )
             }
 
             TextField("Ask anything", text: $text, axis: .vertical)
@@ -148,6 +156,7 @@ struct ComposerView: View {
         )
         .compositingGroup()
         .shadow(color: .black.opacity(0.10), radius: 8, x: 0, y: 2)
+        .onDrop(of: [.item], isTargeted: nil) { attachments.addDropped($0, chat: chat) }
         .photosPicker(
             isPresented: $showPhotos, selection: $pickerItems, maxSelectionCount: nil,
             matching: .images, preferredItemEncoding: .current
@@ -188,12 +197,10 @@ struct ComposerView: View {
             // Switching a tool on is when a pause on the server starts to matter.
             if on { Task { await chat.refreshToolCallsPaused() } }
         }
-        .onAppear(perform: refreshClipboard)
-        .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
-            refreshClipboard()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
-            refreshClipboard()
+        .onChange(of: UsableSkill.mentionQuery(in: text) == "") { _, fresh in
+            // A fresh "@" reads the list again, as the web app does, so a
+            // skill made since is offered.
+            if fresh, chat.canSearchWeb { Task { await chat.refreshSkills() } }
         }
     }
 
@@ -215,22 +222,19 @@ struct ComposerView: View {
             }
         }
         Button("Choose files", systemImage: "folder") { showFiles = true }
-        if chat.canAttachImages, clipboardHasImage {
+        // Always offered: nothing tells the app when another app beside it
+        // (Split View, Stage Manager) copies an image.
+        if chat.canAttachImages {
             Button("Paste image", systemImage: "doc.on.clipboard") { pasteImages() }
         }
         Divider()
         Button("Saved prompts", systemImage: "text.bubble") { showPrompts = true }
     }
 
-    /// Whether the clipboard holds an image. Checking does not read it, so
-    /// iOS asks for paste permission only when Paste image is chosen.
-    private func refreshClipboard() {
-        let hasImage = UIPasteboard.general.hasImages
-        if hasImage != clipboardHasImage { clipboardHasImage = hasImage }
-    }
-
+    /// Checking for an image does not read the clipboard, so iOS asks for
+    /// paste permission only when there is one to paste.
     private func pasteImages() {
-        let pasted = UIPasteboard.general.images ?? []
+        let pasted = UIPasteboard.general.hasImages ? UIPasteboard.general.images ?? [] : []
         if pasted.isEmpty {
             chat.banner = "There's no image on the clipboard to paste."
         } else {
@@ -246,6 +250,21 @@ struct ComposerView: View {
             let trailingBreaks = text.reversed().prefix { $0 == "\n" }.count
             text += String(repeating: "\n", count: max(0, 2 - trailingBreaks)) + prompt
         }
+        focused.wrappedValue = true
+    }
+
+    /// The skills the @mention being typed at the end of the draft could name.
+    private var skillSuggestions: [UsableSkill] {
+        guard let query = UsableSkill.mentionQuery(in: text) else { return [] }
+        let skills = chat.mentionableSkills
+        return skills.isEmpty ? [] : UsableSkill.suggestions(skills, query: query)
+    }
+
+    /// Completes the mention being typed with `skill`'s name.
+    private func mentionSkill(_ skill: UsableSkill) {
+        guard let query = UsableSkill.mentionQuery(in: text) else { return }
+        // The "@" is just before the query.
+        text = text[..<text.index(before: query.startIndex)] + "@\(skill.name) "
         focused.wrappedValue = true
     }
 
@@ -385,6 +404,46 @@ struct ComposerView: View {
         let focus = focused
         Task { @MainActor in focus.wrappedValue = true }
         return .handled
+    }
+}
+
+/// Skills matching the @mention being typed, above the field; tapping one
+/// completes the mention.
+private struct SkillSuggestionRow: View {
+    let skills: [UsableSkill]
+    let showsDescriptions: Bool
+    let onPick: (UsableSkill) -> Void
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(skills, id: \.name) { skill in
+                    Button {
+                        onPick(skill)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("@\(skill.name)")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(Theme.foreground)
+                            if showsDescriptions, !skill.description.isEmpty {
+                                Text(skill.description)
+                                    .font(.caption)
+                                    .foregroundStyle(Theme.mutedForeground)
+                            }
+                        }
+                        .lineLimit(1)
+                        .frame(maxWidth: 220, alignment: .leading)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .frame(minHeight: 36)
+                        .background(Theme.secondary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Mentions this skill")
+                }
+            }
+        }
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
     }
 }
 

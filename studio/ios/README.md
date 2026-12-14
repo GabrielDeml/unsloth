@@ -164,7 +164,9 @@ Native:
 - Retrieval in the Tools menu: search the chat's documents or one of the
   server's knowledge bases. A chat keeps the choice, shared with the web app
 - Skills installed on the server are offered to the model when Code is on, or
-  when a message mentions one with @
+  when a message mentions one with @. Typing @ at the end of a message lists
+  the skills that match, with a short description; tapping one completes
+  the mention
 - Tool approvals: "Approve for me" asks only about risky calls and pages the
   model chose itself; "Ask for approval" asks about every call. A call is
   allowed or denied by tapping its card, and "Always allow" lasts for that
@@ -176,7 +178,8 @@ Native:
 - Attach menu: photos from the library, the camera, Files or the clipboard for
   vision models; documents for any model (PDF, Word, Excel, PowerPoint,
   OpenDocument, RTF, HTML, text and source files). Documents are saved in the
-  format the web app uses, so they open in either app
+  format the web app uses, so they open in either app. Images and files
+  dragged from another app onto the composer are attached the same way
 - A YouTube link in a message offers to attach the video's transcript
 - Saved prompts from Studio can be added to a message
 - Stop, regenerate, edit and resend a message, copy and share replies
@@ -374,6 +377,9 @@ server, is listed with a note and will not answer from the phone.
   of the app were not recorded and cannot be rewound.
 - Compare mode, temporary chats and audio input have no native screen; use
   Full Studio for those. The app is in English only.
+- Skill suggestions follow the end of the message, not the cursor: an @ typed
+  in the middle of the text gets none. Text or links dragged onto the
+  composer are not attached, only images and files.
 
 ## Layout
 

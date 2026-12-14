@@ -120,6 +120,10 @@ extension ChatStore {
 
     var canUseMCP: Bool { canSearchWeb && tools.enabledMCPServers > 0 }
 
+    /// Skills an @mention reaches; none while the model can't use Studio's
+    /// tools, as messages then offer no skill tools.
+    var mentionableSkills: [UsableSkill] { canSearchWeb ? tools.skills.filter(\.mentionable) : [] }
+
     /// How many tools the next message can use.
     var activeToolCount: Int {
         (settings.webSearchEnabled && canSearchWeb ? 1 : 0)

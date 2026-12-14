@@ -56,7 +56,7 @@ extension ChatStore {
         settingsWrites.instructions.projects[projectID] = context
     }
 
-    private func refreshSkills() async {
+    func refreshSkills() async {
         let session = self.session
         guard let json = try? await api.send("GET", "/api/skills", timeout: 20), session == self.session else { return }
         let usable = json.array.compactMap(UsableSkill.init(json:))

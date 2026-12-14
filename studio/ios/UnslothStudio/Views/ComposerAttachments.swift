@@ -269,6 +269,68 @@ final class ComposerAttachments {
         importImages(pictures, chat: chat)
     }
 
+    /// Images and files dropped from another app, added as if chosen in the
+    /// Files app. Returns false when there is nothing to add.
+    func addDropped(_ providers: [NSItemProvider], chat: ChatStore) -> Bool {
+        let items = providers.compactMap { provider in
+            Self.droppedType(provider).map { (provider, $0, provider.suggestedName) }
+        }
+        guard !items.isEmpty else { return false }
+        // Counted as an import while copied, so the strip shows it and Send waits.
+        imageImports += 1
+        run("drop-" + UUID().uuidString) { [weak self] in
+            var urls: [URL] = []
+            for (provider, type, name) in items {
+                if let url = await Self.copyDropped(provider, type: type, name: name) { urls.append(url) }
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.imageImports = max(0, self.imageImports - 1)
+            let failed = items.count - urls.count
+            if failed > 0 {
+                chat.banner = failed == 1 ? "One dropped item couldn't be added." : "\(failed) dropped items couldn't be added."
+            }
+            self.addFiles(urls, chat: chat)
+        }
+        return true
+    }
+
+    /// What to read from a dropped item: an image, else a file's own type.
+    /// Text and links dragged out of a page are not files.
+    private static func droppedType(_ provider: NSItemProvider) -> UTType? {
+        let types = provider.registeredContentTypes
+        if let image = types.first(where: { $0.conforms(to: .image) }) { return image }
+        guard provider.suggestedName != nil,
+              !types.contains(where: { $0.conforms(to: .url) && !$0.conforms(to: .fileURL) }) else { return nil }
+        return types.first { $0.conforms(to: .data) }
+    }
+
+    /// Copies a dropped item to a file of its own, since the one the system
+    /// hands over is deleted once read.
+    private nonisolated static func copyDropped(_ provider: NSItemProvider, type: UTType, name: String?) async -> URL? {
+        await withCheckedContinuation { continuation in
+            _ = provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, _ in
+                guard let url else { return continuation.resume(returning: nil) }
+                var fileName = (name ?? url.deletingPathExtension().lastPathComponent)
+                    .replacingOccurrences(of: "/", with: "-")
+                let ext = url.pathExtension.isEmpty ? type.preferredFilenameExtension ?? "" : url.pathExtension
+                if !ext.isEmpty, (fileName as NSString).pathExtension.lowercased() != ext.lowercased() {
+                    fileName += "." + ext
+                }
+                let folder = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("Dropped", isDirectory: true)
+                    .appendingPathComponent(UUID().uuidString, isDirectory: true)
+                let copy = folder.appendingPathComponent(fileName)
+                do {
+                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    try FileManager.default.copyItem(at: url, to: copy)
+                    continuation.resume(returning: copy)
+                } catch {
+                    continuation.resume(returning: nil)
+                }
+            }
+        }
+    }
+
     private func addDocument(_ url: URL, chat: ChatStore) {
         let name = url.lastPathComponent
         let type = UTType(filenameExtension: url.pathExtension) ?? .data

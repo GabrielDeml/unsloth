@@ -146,6 +146,7 @@ struct RetrievalTuning: Equatable {
 /// by another of the same name.
 struct UsableSkill: Equatable {
     let name: String
+    let description: String
     /// False for skills only the model may pick, which an @mention does not reach.
     let mentionable: Bool
 
@@ -153,7 +154,38 @@ struct UsableSkill: Equatable {
         guard let name = json["name"].string, json["valid"].bool == true,
               json["shadowed"].bool != true, json["enabled"].bool == true else { return nil }
         self.name = name
+        description = json["description"].string ?? ""
         mentionable = json["user_invocable"].bool != false
+    }
+
+    /// What follows the "@" when the draft ends in a word starting with one,
+    /// as the web app finds the mention being typed.
+    static func mentionQuery(in text: String) -> Substring? {
+        let start = text.lastIndex(where: \.isWhitespace).map(text.index(after:)) ?? text.startIndex
+        let word = text[start...]
+        guard word.first == "@" else { return nil }
+        let query = word.dropFirst()
+        guard query.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }) else { return nil }
+        return query
+    }
+
+    /// The skills offered for a mention being typed, ranked as the web app
+    /// ranks them: names that start with `query`, then names that contain
+    /// it, then descriptions that do, each in the server's order.
+    static func suggestions(_ skills: [UsableSkill], query: Substring) -> [UsableSkill] {
+        let needle = query.lowercased()
+        var tiers: [[UsableSkill]] = [[], [], []]
+        for skill in skills {
+            let name = skill.name.lowercased()
+            if name.hasPrefix(needle) {
+                tiers[0].append(skill)
+            } else if name.contains(needle) {
+                tiers[1].append(skill)
+            } else if skill.description.lowercased().contains(needle) {
+                tiers[2].append(skill)
+            }
+        }
+        return Array(tiers.joined().prefix(50))
     }
 
     /// The skill tools a request offers: reading and creating skills with
