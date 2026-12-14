@@ -21,15 +21,20 @@ enum ToolPermissionMode: String, CaseIterable, Identifiable {
         }
     }
 
+    /// A mode as the web app saves it. Its "Run automatically" is not
+    /// offered here, so the phone approves for the user instead. A mode this
+    /// app does not know asks, as the server treats it.
+    init(webMode: String) {
+        self = webMode == "auto" || webMode == "off" ? .auto : .ask
+    }
+
     /// The account's mode as the web app saves it (`permissionMode`, or the
-    /// older `confirmToolCalls`). Its "Run automatically" is not offered
-    /// here, so the phone approves for the user instead. A mode this app
-    /// does not know asks, as the server treats it.
+    /// older `confirmToolCalls`).
     init(accountSettings settings: JSONValue) {
-        switch settings["permissionMode"].string {
-        case "auto", "off": self = .auto
-        case .some: self = .ask
-        case nil: self = settings["confirmToolCalls"].bool == true ? .ask : .auto
+        if let mode = settings["permissionMode"].string {
+            self.init(webMode: mode)
+        } else {
+            self = settings["confirmToolCalls"].bool == true ? .ask : .auto
         }
     }
 }
@@ -188,12 +193,28 @@ extension ChatStore {
         return threadID
     }
 
-    /// The approval mode for a chat: every call asks when either this device
-    /// (the account, until a mode is picked here) or the chat itself (as set
-    /// in the web app) says so.
-    func permissionMode(threadID: String) -> ToolPermissionMode {
-        let stored = threads.first { $0.id == threadID }?.settings?.values["permissionMode"]?.string
-        return stored == ToolPermissionMode.ask.rawValue ? .ask : tools.permissionMode
+    /// The approval mode a chat's requests are sent with and the Approvals
+    /// row shows, as the web app picks it: the chat's own mode when it has
+    /// one, else the mode picked on this device, else the account's.
+    func permissionMode(threadID: String?) -> ToolPermissionMode {
+        let thread = threadID.flatMap { id in threads.first { $0.id == id } }
+        return thread?.settings?.permissionMode ?? tools.permissionMode
+    }
+
+    var openChatPermissionMode: ToolPermissionMode { permissionMode(threadID: currentThreadID) }
+
+    /// Saved with the open chat, as the web app does, so the web app shows it
+    /// too; with no chat open it is this device's mode for new chats and for
+    /// chats that have none of their own.
+    func setPermissionMode(_ mode: ToolPermissionMode) {
+        if let thread = currentThread {
+            // Picking what the chat already runs with keeps a web app
+            // "Run automatically" as it is.
+            guard mode != openChatPermissionMode else { return }
+            updateSettings(["permissionMode": .string(mode.rawValue)], ofThread: thread.id)
+        } else {
+            tools.permissionMode = mode
+        }
     }
 
     /// The tool fields of a chat request, as the web app sends them.

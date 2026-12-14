@@ -203,10 +203,13 @@ Native:
   dragged from another app onto the composer are attached the same way
 - A YouTube link in a message offers to attach the video's transcript
 - Saved prompts from Studio can be added to a message
-- Tool approvals follow the mode saved with the account in the web app
-  ("Ask for approval", or "Approve for me" when the web app approves or runs
-  automatically) until a mode is picked on this device; until the account has
-  been read, every call asks
+- Tool approvals follow the open chat's own mode when it has one, as the web
+  app does, and the Approvals row shows the mode that is sent. Picking a mode
+  with a chat open saves it with that chat, so the web app shows it too. A
+  chat without its own mode follows the mode picked on this device, else the
+  one saved with the account ("Ask for approval", or "Approve for me" when
+  the web app approves or runs automatically); until the account has been
+  read, every call asks
 - Replies use the sampling values the web app remembers for the model in use
   ("Remember settings per model"), and the account's tool-call limit, tool
   timeout and tool-call recovery settings
@@ -447,10 +450,11 @@ server, is listed with a note and will not answer from the phone.
   in the web app there is none for cloud models, chats with documents,
   retrieval or pictures, Ask for approval, or a stopped or failed reply. A
   new chat's title can wait up to 15 seconds behind the lookup.
-- A chat the web app saved as "Ask for approval" always asks on the phone,
-  even if the Approvals row shows "Approve for me". A chat saved with a less
-  strict mode follows the phone's mode instead. While MCP is on, the phone
-  lifts the tool-call limit to its maximum.
+- A chat the web app saved as "Run automatically" runs as "Approve for me"
+  on the phone, which does not offer running without approval. A chat started
+  on the phone has no mode of its own until one is picked in it, and the
+  account's default mode cannot be changed from the phone. While MCP is on,
+  the phone lifts the tool-call limit to its maximum.
 - Messages whose save failed are kept in memory only: quitting the app,
   signing out or switching servers before they are saved loses them. A
   live-stream reply (tools, photos) is saved when it ends, not while it

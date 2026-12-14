@@ -28,6 +28,8 @@ struct ThreadSettings: Equatable {
     var systemVariables: String? { values["systemVariables"]?.string }
     var reasoningEnabled: Bool? { values["reasoningEnabled"]?.bool }
     var reasoningEffort: String? { values["reasoningEffort"]?.string }
+    /// How the chat's tool calls are approved, when the chat keeps its own mode.
+    var permissionMode: ToolPermissionMode? { values["permissionMode"]?.string.map(ToolPermissionMode.init(webMode:)) }
 
     mutating func merge(_ changes: [String: JSONValue]) {
         values.merge(changes) { _, new in new }

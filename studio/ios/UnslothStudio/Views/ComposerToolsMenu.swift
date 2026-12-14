@@ -61,7 +61,7 @@ struct ComposerToolsMenu: View {
                     .pickerStyle(.menu)
                 }
             }
-            Picker(selection: Binding(get: { tools.permissionMode }, set: { tools.permissionMode = $0 })) {
+            Picker(selection: Binding(get: { chat.openChatPermissionMode }, set: { chat.setPermissionMode($0) })) {
                 ForEach(ToolPermissionMode.allCases) { mode in
                     Text(mode.title).tag(mode)
                 }
