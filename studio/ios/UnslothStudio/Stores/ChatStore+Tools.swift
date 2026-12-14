@@ -63,6 +63,7 @@ final class ChatTools {
         static let images = "chat.imageToolsEnabled"
         static let permission = "chat.toolPermissionMode"
         static let skills = "chat.skillsOn"
+        static let computerUse = "chat.computerUseEnabled"
     }
 
     private let defaults = UserDefaults.standard
@@ -124,6 +125,13 @@ final class ChatTools {
     /// can swap in for the chat model), and a video model is loaded.
     var localImageModelReady = false
     var localVideoModelReady = false
+    /// The web app's Computer use switch, kept on this device as the web app
+    /// keeps it in the browser. Off for every new install and server.
+    var computerUseEnabled: Bool { didSet { defaults.set(computerUseEnabled, forKey: Keys.computerUse) } }
+    /// Studio can use the computer it runs on, and is switched on in its
+    /// settings (`GET /api/computer-use/status`).
+    var computerUseAvailable = false
+    var computerUseReady = false
 
     init() {
         codeEnabled = defaults.bool(forKey: Keys.code)
@@ -132,6 +140,8 @@ final class ChatTools {
         imagesEnabled = defaults.bool(forKey: Keys.images)
         chosenPermissionMode = defaults.string(forKey: Keys.permission).flatMap(ToolPermissionMode.init(rawValue:))
         skillsSwitch = defaults.object(forKey: Keys.skills) as? Bool
+        // Only a saved true reads as on.
+        computerUseEnabled = defaults.object(forKey: Keys.computerUse) as? Bool == true
     }
 }
 
@@ -213,6 +223,7 @@ extension ChatStore {
             + (isToolOnHere(.webFetch) && canFetchPages ? 1 : 0)
             + (isToolOnHere(.images) && canMakeImages ? 1 : 0)
             + (canSearchWeb && openChatRetrieval != .off ? 1 : 0)
+            + (sendsComputerUse && computerUseProblem == nil ? 1 : 0)
     }
 
     /// Whether a tool is switched on for a chat's requests and its Tools
@@ -315,6 +326,8 @@ extension ChatStore {
             names += UsableSkill.toolNames(tools.offeredSkills, codeOn: codeOn, userTexts: texts)
         }
         names += code.local
+        let computer = sendsComputerUse
+        if computer { names.append("computer") }
         let images = isToolOn(.images, threadID: threadID) && canMakeImages
         if images, makesImagesLocally {
             if tools.localImageModelReady { names.append("generate_image") }
@@ -354,7 +367,9 @@ extension ChatStore {
             "max_tool_calls_per_message": mcp ? 9999 : account.maxToolCalls ?? 50,
             "tool_call_timeout": account.toolCallTimeout.map { $0 >= 9999 ? 9999 : $0 * 60 } ?? 600,
             "background_tool_calls": true,
-            "nudge_tool_calls": cloudModel == nil && account.nudgeToolCalls != false,
+            // A computer-use step announced and not taken ends the task, so
+            // the web app nudges for it with a provider's model too.
+            "nudge_tool_calls": (cloudModel == nil || computer) && account.nudgeToolCalls != false,
         ]
         if let heal = account.autoHealToolCalls { fields["auto_heal_tool_calls"] = heal }
         if let dedupe = account.deduplicateToolCalls { fields["deduplicate_tool_calls"] = dedupe }
@@ -433,6 +448,9 @@ extension ChatStore {
         tools.toolCallsPaused = false
         tools.localImageModelReady = false
         tools.localVideoModelReady = false
+        tools.computerUseEnabled = false
+        tools.computerUseAvailable = false
+        tools.computerUseReady = false
         tools.accountPermissionMode = .ask
         ToolImageLoader.clear()
     }

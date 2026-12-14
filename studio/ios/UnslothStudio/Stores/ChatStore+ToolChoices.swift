@@ -54,6 +54,15 @@ extension ChatStore {
         if on { setTool(.mcp, on: true) }
     }
 
+    /// The Decisions MCP server's address while the server has Decisions
+    /// switched on (`GET /api/settings/systemone`), else `nil`, also on a
+    /// server without Decisions.
+    func decisionsMCPURL() async -> String? {
+        guard let json = try? await api.send("GET", "/api/settings/systemone", timeout: 20),
+              json["enabled"].bool == true else { return nil }
+        return json["mcp_url"].string
+    }
+
     // MARK: Skills
 
     /// Switches a skill on or off for the account, as the web app's Skills

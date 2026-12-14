@@ -8,6 +8,7 @@ import SwiftUI
 /// Lit, with a count, while any tool is on.
 struct ComposerToolsMenu: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.openChatInStudio) private var openChatInStudio
     @State private var showMCPServers = false
     @State private var showSkills = false
     /// The chat whose documents sheet is open.
@@ -50,6 +51,25 @@ struct ComposerToolsMenu: View {
                 if chat.canUseMCP {
                     Toggle(isOn: toolBinding(.mcp)) {
                         Label("MCP", systemImage: "server.rack")
+                    }
+                }
+                if tools.computerUseReady {
+                    let problem = chat.computerUseProblem
+                    // Shown as saved, so it can still be switched off (the
+                    // web app's pill) while this model can't use it.
+                    Toggle(isOn: Binding(
+                        get: { tools.computerUseEnabled },
+                        set: { chat.setComputerUse($0) }
+                    )) {
+                        Label("Computer use", systemImage: "cursorarrow.rays")
+                        if let problem { Text(problem) }
+                    }
+                    .disabled(problem != nil && !tools.computerUseEnabled)
+                } else if tools.computerUseAvailable, let openChatInStudio {
+                    // Switched on, with the system's permissions, in Full Studio's settings.
+                    Button { openChatInStudio(nil) } label: {
+                        Label("Computer use", systemImage: "cursorarrow.rays")
+                        Text("Off. Turn it on in Full Studio's settings.")
                     }
                 }
                 if chat.canDeepResearchHere {

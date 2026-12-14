@@ -1179,13 +1179,14 @@ struct ZoomableImage: UIViewRepresentable {
 
 // MARK: - Full Studio
 
-/// Opens Full Studio at the chat with this id; set by the chat screen.
+/// Opens Full Studio at the chat with this id, or at its home page for
+/// `nil`; set by the chat screen.
 /// Always equal, so the new closure each chat-screen update makes (one per
 /// streamed token) does not redraw every tool card in the transcript.
 struct OpenChatInStudioAction: Equatable {
-    let handler: (String) -> Void
+    let handler: (String?) -> Void
 
-    func callAsFunction(_ threadID: String) { handler(threadID) }
+    func callAsFunction(_ threadID: String?) { handler(threadID) }
 
     static func == (lhs: Self, rhs: Self) -> Bool { true }
 }

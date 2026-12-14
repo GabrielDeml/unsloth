@@ -65,6 +65,12 @@ struct MCPPreset: Identifiable {
         MCPPreset(id: "huggingface", name: "Hugging Face", url: "https://huggingface.co/mcp"),
     ]
 
+    /// Offered after the others while the server has Decisions switched on,
+    /// at the address the server gives.
+    static func decisions(url: String) -> MCPPreset {
+        MCPPreset(id: "unsloth-decisions", name: "Unsloth Decisions", url: url)
+    }
+
     /// The account's row for this preset, if it has one.
     func server(in servers: [MCPServer]) -> MCPServer? {
         let key = MCPServer.comparableURL(url)

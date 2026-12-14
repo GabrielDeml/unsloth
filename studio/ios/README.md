@@ -315,6 +315,13 @@ Native:
   server's limit and the file's path on the server. Nothing is sent until
   Save, and a newer copy saved in the web app or on another device is shown
   before it is replaced
+- The Tools menu has a "Computer use" switch when the server reports computer
+  use available and switched on. It starts off, is kept on this device, and
+  goes off again on sign-out or a change of server; computer actions are still
+  approved one by one on their cards. Where Studio has it switched off, a row
+  opens Full Studio instead
+- Tools menu > MCP servers offers the "Unsloth Decisions" preset while the
+  server has Decisions switched on
 - Deleting a chat offers the web app's "Delete files and sandbox folder"
   switch, which starts from the account's "always delete chat files"
   setting
@@ -792,6 +799,10 @@ service.
   current name, and show no portrait.
 - A reply edited on the phone is saved without marks the phone does not track,
   so a scheduled task's reply can lose its mark; the question keeps its own.
+- Computer use is set up in Full Studio (switching it on, system permissions,
+  allowed and blocked apps). The server offers it only when Studio runs on the
+  computer it serves, so many phone setups show no Computer use row. Its
+  status is read at launch and on return to the app.
 - Response length is per device, not per chat. A chat's seed cannot be
   handed back to this device's seed: turning Fixed seed off in This chat
   means a new seed for each reply, as a cleared seed does in the web app. A

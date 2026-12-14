@@ -285,6 +285,7 @@ final class ChatStore {
         // Not waited for: the server's first read of these imports the
         // image and video stacks, which can take many seconds.
         Task { await refreshMediaModels() }
+        Task { await refreshComputerUse() }
         // Hidden before the list loads; deleted once the account is known.
         temporaryThreadIDs.formUnion(TemporaryChats.all)
         Task { await restoreTemporaryChats() }
@@ -379,6 +380,7 @@ final class ChatStore {
         await refreshChatSettings()
         await refreshMCPServers()
         Task { await refreshMediaModels() }
+        Task { await refreshComputerUse() }
         // A chat with a reply followed here is kept current by its follower;
         // any other open chat is read again, which also picks up a reply
         // started on another device.

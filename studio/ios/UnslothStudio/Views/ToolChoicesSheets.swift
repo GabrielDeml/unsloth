@@ -12,6 +12,8 @@ struct MCPServersSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var changes = ToolChoiceChanges()
     @State private var listRead = false
+    /// Unsloth Decisions, while the server has it switched on.
+    @State private var decisions: MCPPreset?
 
     var body: some View {
         let servers = app.chat.tools.mcpServers ?? []
@@ -21,7 +23,7 @@ struct MCPServersSheet: View {
             Form {
                 if let failure = changes.failure { ToolChoiceFailure(text: failure) }
                 Section {
-                    ForEach(MCPPreset.all) { preset in
+                    ForEach(MCPPreset.all + (decisions.map { [$0] } ?? [])) { preset in
                         let server = preset.server(in: servers)
                         ToolChoiceToggle(
                             changes: $changes, key: preset.id, title: preset.label ?? preset.name,
@@ -72,8 +74,10 @@ struct MCPServersSheet: View {
             }
         }
         .task {
+            async let decisionsURL = app.chat.decisionsMCPURL()
             await app.chat.refreshMCPServers()
             listRead = true
+            decisions = await decisionsURL.map(MCPPreset.decisions(url:))
         }
     }
 }
