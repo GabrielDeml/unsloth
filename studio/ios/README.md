@@ -647,6 +647,33 @@ The phone never holds a provider key: the server uses the one saved with the
 connection. A connection whose key is kept only in a browser, not on the
 server, is listed with a note and will not answer from the phone.
 
+## How it compares with the web app
+
+The app was checked against the web app's chat features one by one, from
+the web app's source:
+
+- 652 chat features were listed. 335 of them were missing on the phone or
+  only partly there.
+- 203 of those were first judged not worth having on a phone. A second
+  reviewer went through them again: 190 stayed that way, 10 turned out to
+  be on the phone already, and 3 were worth building and have been built.
+  The 190 are left to Full Studio. They fall into a few groups: expert
+  load options (GPU layers, speculative decoding, batch sizes, LoRA
+  adapters, chat template overrides); setting up connections and their
+  models; themes, fonts, wallpapers and profile pictures; import and the
+  training export formats; manual ordering and the Library; account-wide
+  switches that are set once; and desktop workflows such as live editor
+  previews and security scan reviews.
+- The other 132 were judged worth building or worth a closer look. After
+  they were built, all 132 were checked again against the code: 93 were
+  fully there, and 39 were still missing or partly there. Of those 39, 13
+  have since been built, 10 are left to Full Studio and 16 were left out
+  as not worth their weight on a phone.
+- The larger things left out are listed under Limits below.
+
+The check read code. What was then run in the app, and what was not, is
+under "Not yet tested".
+
 ## Limits
 
 ### Left to Full Studio
@@ -688,12 +715,20 @@ rather than rebuilt natively.
   tab is not on the phone, and uploads use the server's default scan and
   figure reading. The phone lists projects by recent use; the web app's
   manual order, and projects pinned or filed in a section there, are not
-  followed. Unread marks are per device and are not set by scheduled
-  tasks.
+  followed. Unread marks are per device.
 - "Keep multiple models loaded" is on or off on the phone: choosing
   between "When they fit" and "Always" is done in Full Studio, and turning
   it on from the phone does not also turn on "Switch model by request" as
   Full Studio does.
+- A chat is shared as Markdown. The web app's other export formats (HTML,
+  PDF, CSV and the training formats) and importing chats are in Full
+  Studio.
+- Presets are chosen on the phone. They are saved, changed and deleted in
+  Full Studio.
+- Files from the web app's Library cannot be attached; attach from Photos
+  or Files.
+- Load options set a GGUF model's context from a list. Other formats'
+  sequence length and exact values are set in Full Studio.
 
 ### What iOS allows
 
@@ -820,6 +855,12 @@ service.
   request is saved as the visible message, as in the web app; regenerating it
   sends the text without the picture reference, and an edit cannot be queued
   while a reply is running.
+- Turns cannot be bookmarked: the web app keeps bookmarks in each browser,
+  so they would not sync. Jump to a message and Find in chat cover moving
+  around a long chat.
+- The web app's https links to a chat do not open the app, because a
+  self-hosted server cannot register them with iOS. unsloth:// links do.
+- Archived chats are one searchable list, not grouped by project.
 - Response length is per device, not per chat. A chat's seed cannot be
   handed back to this device's seed: turning Fixed seed off in This chat
   means a new seed for each reply, as a cleared seed does in the web app. A
@@ -929,6 +970,15 @@ server. These have not been run:
   provider's own code execution were checked with stored replies, not a
   live provider. "Also in memory" was checked with an embedding model
   only.
+- Features that need something the test server did not have. A reply that
+  uses the computer after Computer use is switched on from the phone (the
+  switch and what it tells the server were checked, against a server set
+  to a virtual screen). The GPU memory warning in Load options (the test
+  server is Apple silicon, where it rightly stays quiet). Attaching a
+  video (the test model does not read video, so only the absence of
+  Choose video was seen). Sending an image edit to OpenAI (the Edit image
+  button and the message for a model that cannot edit were checked on a
+  stored picture). The Unsloth Decisions preset (Decisions was off).
 - VoiceOver itself. Labels, values and traits were read from the
   accessibility tree, which is what VoiceOver speaks, but no one listened
   to it.
