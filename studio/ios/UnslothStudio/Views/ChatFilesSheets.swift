@@ -512,8 +512,10 @@ struct ChatFilesSheet: View {
                 }
             }
             if !added.isEmpty {
-                let what = added.count == 1 ? "Added \(added[0])" : "Added \(added.count) files"
-                uploadNotice = "\(what) to the chat folder. Tools in this chat can open them now. They are not added to the conversation."
+                let one = added.count == 1
+                let what = one ? "Added \(added[0])" : "Added \(added.count) files"
+                uploadNotice = "\(what) to the chat folder. Tools in this chat can open \(one ? "it" : "them") now. "
+                    + (one ? "It is" : "They are") + " not added to the conversation."
                 await loadFolders()
             }
             uploading = false

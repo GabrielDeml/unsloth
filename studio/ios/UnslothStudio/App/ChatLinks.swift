@@ -48,17 +48,23 @@ extension AppModel {
 
     /// Opens what a waiting link asks for. Returns whether it changed the chat.
     /// The lists are read before the chat is shown, so a chat or project this
-    /// account doesn't have leaves the screen as it is.
+    /// account doesn't have leaves the screen as it is and says so.
     @discardableResult
     func runLink() -> Bool {
         guard phase == .ready, let link = pendingLink else { return false }
         pendingLink = nil
         switch link {
         case .thread(let id):
-            guard chat.listedThreads.contains(where: { $0.id == id }) else { return false }
+            guard chat.listedThreads.contains(where: { $0.id == id }) else {
+                chat.banner = "Couldn't find the chat that link points to."
+                return false
+            }
             chat.openThread(id: id)
         case .project(let id):
-            guard chat.project(id: id) != nil else { return false }
+            guard chat.project(id: id) != nil else {
+                chat.banner = "Couldn't find the project that link points to."
+                return false
+            }
             chat.newChat(inProject: id)
         case .newChat(let text):
             chat.newChat()
