@@ -387,6 +387,14 @@ Native:
   connections
 - Load options has a Reasoning budget field (blank for unlimited, 0 turns
   reasoning off), sent only when changed
+- Settings for a new chat has a Thinking section with the composer chip's
+  choice (the levels, "Think before answering", or "Always on"), plus Preserve
+  thinking where the model can keep it. It writes the same device setting as
+  the chip, so the two agree
+- The composer's thinking menu has a Preserve thinking switch under the
+  levels, shown where Settings shows it, in a new chat too
+- Swiping down in Settings puts the keyboard away, so the seed number pad can
+  be closed without closing Settings
 - Deleting a chat offers the web app's "Delete files and sandbox folder"
   switch, which starts from the account's "always delete chat files"
   setting
@@ -849,8 +857,8 @@ service.
 - Find in chat marks the whole message holding a match rather than the words,
   and searches replies as Markdown source. Thinking, tool calls and attachment
   names are not searched.
-- A preset's load settings are not applied from the phone, and Preserve
-  thinking is not offered. Self-hosted connections show no context usage.
+- A preset's load settings are not applied from the phone. Self-hosted
+  connections show no context usage.
 - MCP servers and skills are added, edited and deleted in Full Studio; the
   phone only switches them. The offer-skills switch is kept per device, as the
   web app keeps it per browser.
@@ -951,8 +959,9 @@ service.
   cap; the web app's memory of the cap from before MCP is kept in its browser.
 - The web app's OCR scanned pages and Describe figures & charts switches,
   which apply when a document is uploaded, are not on the phone.
-- Preserve thinking can be changed only from Settings > This chat, with a chat
-  open, and is not sent with Deep Research. Load options has no reasoning
+- Preserve thinking is not sent with Deep Research. With a model that has only
+  the on/off Think chip, it is changed from Settings, not from the composer.
+  Load options has no reasoning
   budget message field, and a budget saved as a --reasoning-budget extra
   argument is not shown and wins over the field.
 - Response length is per device, not per chat. A chat's seed cannot be
@@ -1090,7 +1099,8 @@ server. These have not been run:
   on" chip (no such model was loaded), Preserve thinking with a local
   model (the test model's template does not support it; a llama.cpp-style
   mock connection received preserve_thinking), the Max tool calls row
-  while MCP is on, and a tool-loop or retrieval value in a live tool
+  while MCP is on, Preserve thinking from the composer's thinking menu (no
+  test model had both levels and Preserve thinking), and a tool-loop or retrieval value in a live tool
   request. Saving each setting was checked on the server: tool call
   duration and Preserve thinking with the account, retrieval settings
   with the chat and, from a new project chat, with the account, and a

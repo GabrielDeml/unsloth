@@ -547,6 +547,13 @@ struct ComposerView: View {
                 let label = ThinkingPicker.label(choice, chat: chat)
                 Menu {
                     ThinkingPicker(chat: chat)
+                    if chat.preservesThinking != nil {
+                        Divider()
+                        Toggle("Preserve thinking", isOn: Binding(
+                            get: { chat.preservesThinking ?? false },
+                            set: { on in Task { await chat.setPreserveThinking(on) } }
+                        ))
+                    }
                     // The other settings for this chat and model are one tap away.
                     if let openChatSettings {
                         Divider()

@@ -877,6 +877,8 @@ struct SettingsSheet: View {
                     Text("Chats are stored on your Studio server, so they stay in sync with the web app.")
                 }
             }
+            // The seed fields' number pad has no return key.
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .task { hasMemory = await app.chat.hasLearnedMemory() }
@@ -933,6 +935,40 @@ struct SettingsSheet: View {
             Text("Temperature")
         } footer: {
             Text("For new chats from this device, and chats that don't set their own.")
+        }
+
+        // The same choice as the composer's chip. An archived chat shows these
+        // sections too, but thinking there is its own, so only a new chat.
+        if app.chat.currentThread == nil, let controls = app.chat.reasoningControls {
+            Section {
+                if !controls.levels.isEmpty {
+                    ThinkingPicker(chat: app.chat)
+                } else if controls.showsToggle {
+                    Toggle("Think before answering", isOn: Binding(
+                        get: { app.chat.thinkingEnabled },
+                        set: { app.chat.setThinking($0) }
+                    ))
+                } else {
+                    LabeledContent("Thinking", value: "Always on")
+                }
+                if app.chat.preservesThinking != nil {
+                    Toggle(isOn: Binding(
+                        get: { app.chat.preservesThinking ?? false },
+                        set: { on in Task { await app.chat.setPreserveThinking(on) } }
+                    )) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Preserve thinking")
+                            Text("Keeps earlier replies' thinking in the prompt. Applies to every chat.")
+                                .font(.caption)
+                                .foregroundStyle(Theme.mutedForeground)
+                        }
+                    }
+                }
+            } header: {
+                Text("Thinking")
+            } footer: {
+                Text("For new chats from this device.")
+            }
         }
 
         AdvancedSamplingSection()
