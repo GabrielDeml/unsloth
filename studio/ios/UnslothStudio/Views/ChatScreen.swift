@@ -574,6 +574,10 @@ private struct TranscriptView: View {
         if pages { shownCount = needed }
         Task { @MainActor in
             withAnimation(pages || reduceMotion ? nil : .snappy) { proxy.scrollTo(id, anchor: .top) }
+            // A message near the end cannot reach the top: the transcript
+            // stays at the bottom and goes on following new text.
+            try? await Task.sleep(for: .milliseconds(500))
+            if lastScroll.metrics.hiddenBelow <= bottomSlack { isFollowing = true }
         }
     }
 
