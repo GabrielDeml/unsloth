@@ -62,6 +62,8 @@ final class AppModel {
     /// Bumped when a link changes the draft of the chat on screen, so the
     /// composer shows it.
     var composerDraftReloads = 0
+    /// Bumped when a link's model has to be chosen in the model list, which opens it.
+    var modelListRequests = 0
     /// What the empty chat's greeting calls the account: the web profile's
     /// nickname or first name, if it has one.
     private(set) var greetingName: String?

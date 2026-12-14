@@ -144,6 +144,10 @@ struct ChatScreen: View {
             sidebarOpen = false
             dragOffset = 0
         }
+        .onChange(of: app.modelListRequests) { _, _ in
+            composerFocused = false
+            showModels = true
+        }
         .focusedSceneValue(\.chatShell, shellActions)
         .task { await chat.refreshSendShortcut() }
     }

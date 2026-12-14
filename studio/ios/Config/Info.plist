@@ -23,6 +23,9 @@
 	<string>Take a photo or video to attach in Unsloth Studio.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Record audio for dictation and voice features in Unsloth Studio.</string>
+	<!-- The App Group the model list is shared with the widgets through (Config/*.entitlements). -->
+	<key>UnslothAppGroup</key>
+	<string>group.$(UNSLOTH_BUNDLE_ID)</string>
 	<!-- Optional address prefilled on first launch; set in Config/Local.xcconfig. -->
 	<key>UnslothDefaultServerURL</key>
 	<string>$(UNSLOTH_DEFAULT_SERVER_URL)</string>
@@ -43,7 +46,7 @@
 	</array>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
-	<!-- unsloth://chat?thread=, ?project= and ?q=, as the web app's /chat links. -->
+	<!-- unsloth://chat?thread=, ?project= and ?q=, as the web app's /chat links, and ?model= (the Lock Screen widget). -->
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

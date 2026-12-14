@@ -330,6 +330,15 @@ Native:
   change: "Edit image" under the picture, or Edit in the full-screen viewer,
   puts an "Editing image" row above the message field, and the next message is
   sent with a reference to that picture, as the web app sends it
+- Lock Screen widget "Chat with a model" (round, rectangular and inline, on
+  iPhone and iPad): when you add it you pick a model from the ones the model
+  list offers, on your server or from a connection. Tapping it opens a new
+  chat with that model, loading it on the server if it is not loaded, as
+  tapping it in the model list does. Before a model is chosen it opens a plain
+  new chat
+- unsloth://chat?model=<id> opens a new chat with a model (the id a chat
+  stores for its model, percent-encoded), and a plain unsloth://chat opens a
+  new chat
 - Deleting a chat offers the web app's "Delete files and sandbox folder"
   switch, which starts from the account's "always delete chat files"
   setting
@@ -861,6 +870,18 @@ service.
 - The web app's https links to a chat do not open the app, because a
   self-hosted server cannot register them with iOS. unsloth:// links do.
 - Archived chats are one searchable list, not grouped by project.
+- The widget's list of models is the one the app last read from the server it
+  is signed in to (when it connects, when the model list is opened, when
+  favorites change; up to 50). Signing out or switching servers empties it. A
+  widget whose model is gone keeps its name and opens the app with a message
+  saying the model was not found.
+- Opening a model from the widget behaves like choosing it in the model list:
+  it replaces the model in memory on the server and asks before stopping
+  replies in progress. With several downloaded quantizations, or while another
+  model is loading, it opens the model list instead.
+- The widget and the app share the model list through an App Group
+  (group.<bundle id>), which the signing team must be able to register;
+  Xcode's automatic signing does this.
 - Response length is per device, not per chat. A chat's seed cannot be
   handed back to this device's seed: turning Fixed seed off in This chat
   means a new seed for each reply, as a cleared seed does in the web app. A
@@ -986,7 +1007,9 @@ server. These have not been run:
 ## Layout
 
 ```
-Config/                 Build settings, Info.plist, optional Local.xcconfig
+Config/                 Build settings, Info.plists, entitlements, optional Local.xcconfig
+Shared/                 The model list the app shares with its widget
+UnslothWidgets/         The Lock Screen widget
 UnslothStudio/App/      App entry point and the connect / sign-in state
 UnslothStudio/Networking/  API client, SSE parsing, Cloudflare Access
 UnslothStudio/Models/   Threads, messages, model and status types

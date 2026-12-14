@@ -5,11 +5,16 @@ import Foundation
 
 /// An unsloth://chat link, read as the web app reads its /chat links
 /// (`chat-search.ts`): a query wins over a chat, a chat over a project.
+/// The app's own `model` (the Lock Screen widget's) comes after those, and
+/// a link with none of them is a new chat.
 enum ChatLink: Equatable {
     case thread(String)
     case project(String)
     /// A new chat with this text in the composer, never sent on its own.
     case newChat(String)
+    /// A new chat with the model a chat names by this id (see SharedChatModel).
+    case model(String)
+    case blankChat
 
     init?(_ url: URL) {
         guard url.scheme?.lowercased() == "unsloth",
@@ -26,8 +31,10 @@ enum ChatLink: Equatable {
             self = .thread(id)
         } else if let id = value("project"), !id.isEmpty {
             self = .project(id)
+        } else if let id = value("model"), !id.isEmpty {
+            self = .model(id)
         } else {
-            return nil
+            self = .blankChat
         }
     }
 }
@@ -73,6 +80,18 @@ extension AppModel {
             let kept = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             chat.drafts.set(kept ? text : draft + "\n\n" + text, for: nil)
             composerDraftReloads += 1
+        case .model(let id):
+            guard let choice = chat.modelChoice(id: id) else {
+                chat.banner = "Couldn't find the model that link points to."
+                return false
+            }
+            chat.newChat()
+            Task {
+                // A load in progress or a choice of quantization is shown in the list.
+                if await !chat.choose(choice) { modelListRequests += 1 }
+            }
+        case .blankChat:
+            chat.newChat()
         }
         return true
     }

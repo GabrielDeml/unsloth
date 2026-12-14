@@ -56,6 +56,7 @@ extension ChatStore {
         guard let json = try? await api.send("GET", Self.favoritesPath), json.object != nil,
               session == self.session else { return }
         modelFavorites = ModelFavorites(json: json)
+        shareModelChoices()
     }
 
     func isFavorite(_ model: LocalModel) -> Bool {
@@ -116,7 +117,10 @@ extension ChatStore {
         switch result {
         case .success(let saved):
             // A later change still on its way keeps showing until it is saved.
-            if favoritesWrite == write { modelFavorites = saved }
+            if favoritesWrite == write {
+                modelFavorites = saved
+                shareModelChoices()
+            }
             return nil
         case .failure(let error):
             if favoritesWrite == write { await refreshFavorites() }

@@ -368,6 +368,8 @@ final class ChatStore {
         returnAllFollowUps()
         resetResearch()
         banner = nil
+        // Signed out or another server: the widgets keep none of its models.
+        shareModelChoices()
     }
 
     /// Cheap refresh when the app returns to the foreground, or after the web
@@ -686,6 +688,7 @@ final class ChatStore {
         // Studio's own fine-tunes and exports, which the local scan leaves
         // out. Quiet on failure: an older server simply lists none.
         async let trained = try? api.send("GET", "/api/hub/unsloth-models", timeout: 90)
+        let session = self.session
         do {
             let json = try await api.send("GET", "/api/hub/local", timeout: 90)
             var seen = Set<String>()
@@ -694,6 +697,7 @@ final class ChatStore {
                 .compactMap(LocalModel.init(json:))
                 .filter { seen.insert($0.loadID).inserted }
                 .sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
+            if session == self.session { shareModelChoices() }
             return nil
         } catch {
             return report(error)
@@ -891,6 +895,7 @@ final class ChatStore {
     /// Lists the connections saved on the server. Quiet on failure: a server
     /// without connections support simply offers none.
     func refreshConnections() async {
+        let session = self.session
         async let listed = try? api.send("GET", "/api/providers/")
         async let registry = try? api.send(
             "GET", "/api/providers/registry",
@@ -911,6 +916,7 @@ final class ChatStore {
         connections = saved
             .filter { $0.isEnabled && !$0.models.isEmpty }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        if session == self.session { shareModelChoices() }
 
         // A selection whose connection or model was removed on the server is dropped.
         if let chosen = cloudModel,
