@@ -20,6 +20,25 @@ final class ComposerAttachmentsByChat {
         byChat[key] = created
         return created
     }
+
+    /// Edits have their own attachments, so cancelling one leaves the
+    /// draft's as they were.
+    private var edits: [String: ComposerAttachments] = [:]
+
+    func attachments(editing message: ChatMessage) -> ComposerAttachments {
+        if let existing = edits[message.id] { return existing }
+        let created = ComposerAttachments(editing: message)
+        edits[message.id] = created
+        return created
+    }
+
+    /// Lets go of the attachments of edits that are over.
+    func endEdits(except messageID: String?) {
+        for (id, edit) in edits where id != messageID {
+            edit.discardAll()
+            edits[id] = nil
+        }
+    }
 }
 
 /// What the composer holds besides the text: images and documents waiting to
@@ -47,9 +66,65 @@ final class ComposerAttachments {
         }
     }
 
+    /// A sent message's own images and attachments while it is edited, kept
+    /// as they were stored so they read the same in the web app.
+    private(set) var kept: [KeptItem] = []
+
+    enum KeptItem: Identifiable {
+        /// An attachment record, written back unchanged.
+        case attachment(MessageAttachment)
+        /// An image inside the message's content, as compare and imported
+        /// chats store them, at `index` among the message's parts.
+        case image(index: Int, source: String)
+
+        var id: String {
+            switch self {
+            case .attachment(let attachment): return attachment.id
+            case .image(let index, _): return Self.partID(index)
+            }
+        }
+
+        /// The picture to show, for an image the phone can display.
+        var imageSource: String? {
+            switch self {
+            case .attachment(let attachment): return attachment.isImage ? attachment.dataURL : nil
+            case .image(_, let source): return source
+            }
+        }
+
+        static func partID(_ index: Int) -> String { "part-\(index)" }
+    }
+
     @ObservationIgnored private var tasks: [String: Task<Void, Never>] = [:]
 
-    var isEmpty: Bool { images.isEmpty && documents.isEmpty }
+    init() {}
+
+    init(editing message: ChatMessage) {
+        kept = message.attachments.map(KeptItem.attachment) + message.parts.enumerated().compactMap { index, part in
+            if case .image(let source) = part { return .image(index: index, source: source) }
+            return nil
+        }
+    }
+
+    var isEmpty: Bool { images.isEmpty && documents.isEmpty && kept.isEmpty }
+
+    /// What an edit of `message` holds besides its text: the message's other
+    /// parts less the images removed, and its attachments, kept then added.
+    func edit(of message: ChatMessage) -> (parts: [MessagePart], attachments: [MessageAttachment]) {
+        let keptIDs = Set(kept.map(\.id))
+        let parts = message.parts.enumerated().compactMap { index, part -> MessagePart? in
+            switch part {
+            case .text: return nil
+            case .image: return keptIDs.contains(KeptItem.partID(index)) ? part : nil
+            default: return part
+            }
+        }
+        let attachments = kept.compactMap { item -> MessageAttachment? in
+            if case .attachment(let attachment) = item { return attachment }
+            return nil
+        }
+        return (parts, attachments + images.map(\.attachment) + readyDocuments)
+    }
 
     /// Nothing is still being read, and nothing failed that would be lost.
     var isReadyToSend: Bool {
@@ -62,6 +137,10 @@ final class ComposerAttachments {
 
     func remove(imageID: String) {
         images.removeAll { $0.id == imageID }
+    }
+
+    func remove(keptID: String) {
+        kept.removeAll { $0.id == keptID }
     }
 
     func remove(documentID: String) {

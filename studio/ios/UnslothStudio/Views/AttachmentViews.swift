@@ -19,6 +19,12 @@ struct ComposerAttachmentStrip: View {
                         .background(Theme.secondary, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .accessibilityLabel("Adding images")
                 }
+                ForEach(attachments.kept) { item in
+                    keptView(item)
+                        .overlay(alignment: .topTrailing) {
+                            RemoveBadge(label: "Remove \(keptName(item))") { attachments.remove(keptID: item.id) }
+                        }
+                }
                 ForEach(attachments.images) { item in
                     Image(uiImage: item.image)
                         .resizable()
@@ -42,6 +48,30 @@ struct ComposerAttachmentStrip: View {
             .padding(.top, 6)
             .padding(.trailing, 6)
         }
+    }
+
+    /// An edited message's own image or document, as sent. One the phone
+    /// cannot show stays as a fixed chip, written back unchanged.
+    @ViewBuilder
+    private func keptView(_ item: ComposerAttachments.KeptItem) -> some View {
+        if let source = item.imageSource {
+            MessageImage(source: source, side: 64)
+                .frame(width: 64, height: 64)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .accessibilityLabel("Image")
+        } else if case .attachment(let attachment) = item {
+            DocumentChip(
+                name: attachment.name,
+                detail: DocumentText.kind(name: attachment.name, storedText: attachment.text),
+                state: attachment.text == nil ? .fixed : .ready
+            )
+            .frame(minHeight: 64)
+        }
+    }
+
+    private func keptName(_ item: ComposerAttachments.KeptItem) -> String {
+        if item.imageSource == nil, case .attachment(let attachment) = item { return attachment.name }
+        return "image"
     }
 
     private func detail(_ document: PendingDocument) -> String {
@@ -79,7 +109,8 @@ private struct RemoveBadge: View {
 
 /// A document's name and type, in the composer or in a sent message.
 struct DocumentChip: View {
-    enum State { case reading, ready, failed }
+    /// `fixed`: kept as it was sent, without text the phone can show.
+    enum State { case reading, ready, failed, fixed }
 
     let name: String
     let detail: String
@@ -101,6 +132,10 @@ struct DocumentChip: View {
                     Image(systemName: "exclamationmark.triangle")
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(Theme.destructive)
+                case .fixed:
+                    Image(systemName: "paperclip")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Theme.primary)
                 }
             }
             .frame(width: 34, height: 34)

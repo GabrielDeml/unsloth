@@ -27,16 +27,17 @@ struct ComposerView: View {
 
     private var chat: ChatStore { app.chat }
 
-    /// The open chat's attachments.
-    private var attachments: ComposerAttachments { attachmentsByChat.attachments(for: chat.currentThreadID) }
+    /// The open chat's attachments, or while a sent message is edited, that
+    /// message's.
+    private var attachments: ComposerAttachments {
+        if let editing { return attachmentsByChat.attachments(editing: editing) }
+        return attachmentsByChat.attachments(for: chat.currentThreadID)
+    }
 
     private var hasText: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     private var canSubmit: Bool {
         guard chat.canSend, chat.hasModel else { return false }
-        // An edit keeps the original message's attachments; the pending ones
-        // wait for the next message.
-        if editing != nil { return hasText }
         return attachments.isReadyToSend && (hasText || !attachments.isEmpty)
     }
 
@@ -73,7 +74,7 @@ struct ComposerView: View {
                     onDismiss: { attachments.dismissTranscript(link) }
                 )
             }
-            if editing == nil, !attachments.isEmpty || attachments.imageImports > 0 {
+            if !attachments.isEmpty || attachments.imageImports > 0 {
                 ComposerAttachmentStrip(attachments: attachments)
             }
 
@@ -88,19 +89,17 @@ struct ComposerView: View {
                 .padding(.top, 4)
 
             HStack(spacing: 8) {
-                if editing == nil {
-                    Menu {
-                        attachMenu
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 17, weight: .medium))
-                            .frame(width: 36, height: 36)
-                            .foregroundStyle(Theme.iconForeground)
-                            .background(Theme.secondary, in: Circle())
-                    }
-                    .menuOrder(.fixed)
-                    .accessibilityLabel("Attach")
+                Menu {
+                    attachMenu
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 17, weight: .medium))
+                        .frame(width: 36, height: 36)
+                        .foregroundStyle(Theme.iconForeground)
+                        .background(Theme.secondary, in: Circle())
                 }
+                .menuOrder(.fixed)
+                .accessibilityLabel("Attach")
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
@@ -173,11 +172,14 @@ struct ComposerView: View {
             pickerItems = []
         }
         .onChange(of: chat.canAttachImages) { _, allowed in
-            if !allowed { attachments.discardImages() }
+            if !allowed { discardImages() }
         }
         .onChange(of: chat.currentThreadID) { _, _ in
             // The model may have changed while another chat was open.
-            if !chat.canAttachImages { attachments.discardImages() }
+            if !chat.canAttachImages { discardImages() }
+        }
+        .onChange(of: editing?.id) { _, id in
+            attachmentsByChat.endEdits(except: id)
         }
         .onChange(of: chat.followUpStep, initial: true) { _, step in
             handleFollowUp(step)
@@ -193,6 +195,14 @@ struct ComposerView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             refreshClipboard()
         }
+    }
+
+    /// Drops the images picked for the draft or the edit once the model
+    /// can't read them. An edited message's own images stay: sending is
+    /// refused, with the reason, until they are removed.
+    private func discardImages() {
+        attachmentsByChat.attachments(for: chat.currentThreadID).discardImages()
+        if let editing { attachmentsByChat.attachments(editing: editing).discardImages() }
     }
 
     /// Images for vision models only; documents and prompts work with any model.
@@ -303,7 +313,8 @@ struct ComposerView: View {
                 endEditing()
                 return
             }
-            guard chat.resend(editing: original, text: text) else { return }
+            let edit = attachments.edit(of: original)
+            guard chat.resend(editing: original, text: text, parts: edit.parts, attachments: edit.attachments) else { return }
             Haptics.tap()
             endEditing()
             return
@@ -318,7 +329,8 @@ struct ComposerView: View {
     }
 
     /// Leaves editing and brings back the chat's unsent draft, which the
-    /// edit had replaced in the field.
+    /// edit had replaced in the field; the draft's attachments were never
+    /// touched.
     private func endEditing() {
         editing = nil
         text = chat.drafts.text(for: chat.currentThreadID)

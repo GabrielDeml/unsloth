@@ -77,6 +77,10 @@ Native:
   notice offers Undo, which puts the files back as they were before the
   rewind. It applies only to the chat it came from and is unavailable while a
   reply is running there
+- Edit a sent message's attachments as well as its text: its images and
+  documents appear in the composer, where each can be removed and new ones
+  added from the + menu, with the same checks as a new message. Cancelling
+  brings back the draft and any attachments you had already picked
 - Links in a reply to files the tools wrote open in Quick Look, downloaded
   with your session
 - Messages with only a photo or a file have the same long-press menu (Edit,
@@ -349,8 +353,10 @@ server, is listed with a note and will not answer from the phone.
 - Replies written on the phone keep all their thinking in one block above the
   tool cards; thinking is shown per tool round only for replies saved that
   way, such as replies written in Full Studio.
-- Editing a sent message changes only its text; its attachments are kept as
-  they were and cannot be added or removed while editing.
+- While editing a sent message, attachments the phone can't show (audio clips,
+  or files with no readable text) appear as fixed chips: they can be kept or
+  removed but not opened. A YouTube link typed while editing is not offered
+  its transcript; that is offered only for new messages.
 - Rewind on the phone restores files only; to also move the conversation back,
   edit the message.
 - Rewind needs a server that has it; on an older server the item is hidden

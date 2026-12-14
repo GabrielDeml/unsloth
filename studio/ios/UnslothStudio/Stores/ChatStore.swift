@@ -855,9 +855,7 @@ final class ChatStore {
             parts: trimmed.isEmpty ? [] : [.text(trimmed)],
             createdAt: Self.stamp(after: messages.last)
         )
-        user.attachments = images.map {
-            MessageAttachment(id: $0.id, name: $0.name, contentType: "image/jpeg", dataURL: $0.dataURL)
-        } + documents
+        user.attachments = images.map(\.attachment) + documents
         messages.append(user)
 
         startGeneration(thread: thread, unsavedUserMessage: user)
@@ -898,13 +896,16 @@ final class ChatStore {
 
     /// Replaces a sent message with an edited copy and answers it again. The
     /// original turn and its replies stay on the server as another branch.
-    /// Returns whether the edit was accepted.
+    /// `parts` are the original's other parts still kept, and `attachments`
+    /// the edit's, as in the web app's edit composer. Returns whether the
+    /// edit was accepted.
     @discardableResult
-    func resend(editing original: ChatMessage, text: String) -> Bool {
+    func resend(
+        editing original: ChatMessage, text: String, parts: [MessagePart], attachments: [MessageAttachment]
+    ) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard canSend, hasModel, !trimmed.isEmpty, let thread = currentThread,
-              let index = messages.firstIndex(where: { $0.id == original.id }),
-              !refusesImages(in: Array(messages[...index])) else { return false }
+        guard canSend, hasModel, let thread = currentThread,
+              let index = messages.firstIndex(where: { $0.id == original.id }) else { return false }
         // The edit is a version of the original, so it shares the original's
         // parent, which can be a system row that is not shown. Chats saved
         // before parent links existed have the parent the tree infers.
@@ -912,16 +913,17 @@ final class ChatStore {
         let parentID = tree.contains(original.id)
             ? tree.parent(of: original.id) : (index > 0 ? messages[index - 1].id : nil)
         let previous = parentID.flatMap { records[$0] } ?? (index > 0 ? messages[index - 1] : nil)
-        messages.removeSubrange(index...)
         var edited = ChatMessage(
             threadID: thread.id,
             parentID: parentID,
             role: .user,
-            // Images and files inside the original turn carry over.
-            parts: [.text(trimmed)] + original.parts.filter { if case .text = $0 { return false } else { return true } },
+            parts: (trimmed.isEmpty ? [] : [.text(trimmed)]) + parts,
             createdAt: Self.stamp(after: previous)
         )
-        edited.attachments = original.attachments
+        edited.attachments = attachments
+        guard !(edited.isEmpty && attachments.isEmpty),
+              !refusesImages(in: Array(messages[..<index]) + [edited]) else { return false }
+        messages.removeSubrange(index...)
         messages.append(edited)
         startGeneration(thread: thread, unsavedUserMessage: edited)
         return true

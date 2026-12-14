@@ -674,6 +674,10 @@ struct PendingImage: Identifiable, Equatable, @unchecked Sendable {
         ) ?? resized
         self.dataURL = "data:image/jpeg;base64," + data.base64EncodedString()
     }
+
+    var attachment: MessageAttachment {
+        MessageAttachment(id: id, name: name, contentType: "image/jpeg", dataURL: dataURL)
+    }
 }
 
 // MARK: - Helpers
