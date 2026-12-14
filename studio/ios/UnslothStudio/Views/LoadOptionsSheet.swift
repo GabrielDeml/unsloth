@@ -87,6 +87,7 @@ struct LoadOptionsSheet: View {
                     Section {
                         LabeledContent("Reasoning budget") {
                             TextField("unlimited", text: reasoningBudgetText)
+                                .accessibilityLabel("Reasoning budget")
                                 .keyboardType(.numberPad)
                                 .multilineTextAlignment(.trailing)
                                 .monospacedDigit()
@@ -96,6 +97,8 @@ struct LoadOptionsSheet: View {
                     }
                 }
             }
+            // The number pad has no key that closes it.
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Load options")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

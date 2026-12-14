@@ -106,6 +106,7 @@ struct ToolLoopSettingsSection: View {
 /// A whole-number limit as the web app's slider sets it: the step past the
 /// range is "Max", saved as 9999. Saved when the drag ends.
 private struct LimitSlider: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let title: String
     let help: String
     let value: Int
@@ -126,10 +127,14 @@ private struct LimitSlider: View {
 
     var body: some View {
         let shown = draft.map { Int($0.rounded()) } ?? position
+        // "10 minutes" beside the title squeezes both at the largest text sizes.
+        let header = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+            : AnyLayout(HStackLayout())
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
+            header {
                 Text(title)
-                Spacer()
+                if !dynamicTypeSize.isAccessibilitySize { Spacer() }
                 Text(label(shown))
                     .monospacedDigit()
                     .foregroundStyle(Theme.mutedForeground)
