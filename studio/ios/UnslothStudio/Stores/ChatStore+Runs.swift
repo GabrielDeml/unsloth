@@ -96,6 +96,10 @@ final class ReplyFollower {
     var modelID: String?
     /// Its quantization: two of one repository can be loaded side by side.
     var modelVariant: String?
+    /// Whether pictures may be looked up for what the reply lists once it
+    /// ends, and that lookup while it runs (see ChatStore+SubjectPictures).
+    var looksUpPictures = false
+    var pictureLookup: Task<JSONValue, Error>?
 
     var assistantID: String { message.id }
 
@@ -121,6 +125,7 @@ extension ChatStore {
     }
 
     func register(_ reply: ReplyFollower) {
+        cancelPictureLookups(in: reply.threadID)
         replies[reply.assistantID] = reply
         replyChanges[reply.threadID, default: 0] += 1
         reply.accumulator.sandboxSession = sandboxSessionID(for: reply.threadID)
@@ -412,6 +417,7 @@ extension ChatStore {
 
     private func followProducedRun(_ reply: ReplyFollower, run: ChatRunSnapshot, request: ReplyRequest) async {
         reply.run = run
+        reply.looksUpPictures = Self.mayLookUpPictures(payload: request.payload, history: reply.history)
         // The server stamped the reply's row; later turns are ordered after it.
         if let createdAt = run.createdAt {
             reply.message.createdAt = createdAt
@@ -430,6 +436,7 @@ extension ChatStore {
     /// picked up again, so it is saved from here when it ends.
     func streamLive(_ reply: ReplyFollower, request: ReplyRequest) async {
         reply.isLive = true
+        reply.looksUpPictures = Self.mayLookUpPictures(payload: request.payload, history: reply.history)
         let seeded = reply.continuation.map { _ in reply.accumulator.parts(final: true) }
         let (outcome, streamed) = await runStream(payload: request.payload, reply: reply)
         guard owns(reply) else { return }
@@ -466,6 +473,9 @@ extension ChatStore {
         }
         guard !deletedThreadIDs.contains(thread.id) else { return endReply(reply) }
         if !finished.isEmpty {
+            finished = await addingSubjectPictures(to: finished, of: reply, completed: outcome.error == nil && !outcome.cancelled)
+            // Sign-out, a server change or deleting the chat during the lookup drops the reply.
+            guard owns(reply) else { return }
             await saveMessage(finished)
         }
         await touchThread(thread.id)
@@ -542,7 +552,8 @@ extension ChatStore {
         var finished = finalized(reply)
         reply.message = finished
         showUpdate(finished)
-        if !deletedThreadIDs.contains(reply.threadID), let saved = await settle(reply, finished: finished) {
+        finished = await addingSubjectPictures(to: finished, of: reply, completed: reply.run?.status == "completed")
+        if owns(reply), !deletedThreadIDs.contains(reply.threadID), let saved = await settle(reply, finished: finished) {
             finished = saved
             reply.message = saved
             if owns(reply) { showUpdate(finished) }

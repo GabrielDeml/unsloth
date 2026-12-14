@@ -22,6 +22,10 @@ Native:
   name after answering, drawn where the answer first names them, as in the
   web app; also images from the chat's sandbox and embedded images. Tap one
   to view it full screen
+- With "Search images" on in the web app's chat settings, a finished reply
+  from a model on the server that used web search gets a picture for each
+  thing it lists by name without one (up to five), looked up as the web app
+  does and saved with the reply, so both apps show them
 - Preview for HTML code blocks in a finished reply: the page runs in a
   sandboxed view with no network access and no access to the app's sign-in;
   a link opens in Safari only after you confirm the site
@@ -406,6 +410,12 @@ server, is listed with a note and will not answer from the phone.
 - Skill suggestions follow the end of the message, not the cursor: an @ typed
   in the middle of the text gets none. Text or links dragged onto the
   composer are not attached, only images and files.
+- Pictures for listed names are looked up only while the chat stays open
+  and the app is in front: leaving the chat, starting another turn or a
+  queued follow-up skips the lookup and the reply is saved without them. As
+  in the web app there is none for cloud models, chats with documents,
+  retrieval or pictures, Ask for approval, or a stopped or failed reply. A
+  new chat's title can wait up to 15 seconds behind the lookup.
 - Improve writing has only the web app's three built-in choices, not its
   "Describe your change" field or the choices saved in a browser, and the new
   text appears when it is finished instead of streaming into the field.

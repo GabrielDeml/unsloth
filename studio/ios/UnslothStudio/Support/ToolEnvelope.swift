@@ -167,7 +167,7 @@ enum ToolEnvelope {
         pattern: #"\n\n[ \t]*\[\[img:[0-9a-f]{12}\]\][ \t]*(?=\n\n|\n?$)|\[\[img:[0-9a-f]{12}\]\]"#
     )
 
-    private static func isSearchImage(_ entry: JSONValue) -> Bool {
+    static func isSearchImage(_ entry: JSONValue) -> Bool {
         guard let id = entry["id"].string, id.count == 12, id.allSatisfy({ $0.isHexDigit && !$0.isUppercase }),
               entry["title"].string != nil, entry["domain"].string != nil,
               let source = entry["source"].string?.lowercased(),

@@ -26,7 +26,7 @@ final class ChatStore {
 
     /// `nil` means a fresh chat that has not been saved yet.
     private(set) var currentThreadID: String? {
-        didSet { if currentThreadID != oldValue { rewindUndo = nil } }
+        didSet { if currentThreadID != oldValue { rewindUndo = nil; cancelPictureLookups() } }
     }
     var messages: [ChatMessage] = []
     private(set) var isLoadingMessages = false

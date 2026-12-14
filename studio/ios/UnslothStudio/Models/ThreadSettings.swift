@@ -129,12 +129,15 @@ struct AccountChatDefaults: Equatable {
     /// Retrieval values (`ragSource`, `ragMode`, `ragTopK` and so on) a chat
     /// uses where it stores none.
     var retrieval: [String: JSONValue] = [:]
+    /// The web app's "Search images" setting, kept for the whole install.
+    var searchImages = false
 
     init() {}
 
     init(json settings: JSONValue) {
         autoCompactEnabled = settings["autoCompactEnabled"].bool ?? true
         retrieval = settings.object?.filter { $0.key.hasPrefix("rag") } ?? [:]
+        searchImages = settings["searchImages"] == .bool(true)
         reasoningEnabled = settings["reasoningEnabled"].bool
         reasoningEffort = settings["reasoningEffort"].string
         let params = settings["inferenceParams"]
