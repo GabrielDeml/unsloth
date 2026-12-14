@@ -452,12 +452,16 @@ struct SidebarView: View {
             }
         } header: {
             if let sectionID = group.sectionID {
-                SidebarFoldingHeader(title: group.title, collapsed: collapsed) { toggle(sectionID, in: &collapsedSections) }
-                    .contextMenu {
-                        if selection == nil {
-                            sectionMenu(sectionID, among: sectionIDs)
-                        }
-                    }
+                if selection == nil {
+                    SidebarFoldingHeader(
+                        title: group.title,
+                        collapsed: collapsed,
+                        onToggle: { toggle(sectionID, in: &collapsedSections) },
+                        menu: { sectionMenu(sectionID, among: sectionIDs) }
+                    )
+                } else {
+                    SidebarFoldingHeader(title: group.title, collapsed: collapsed) { toggle(sectionID, in: &collapsedSections) }
+                }
             } else {
                 groupTitle(group.title)
             }

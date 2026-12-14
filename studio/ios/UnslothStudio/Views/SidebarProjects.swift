@@ -13,31 +13,48 @@ struct ProjectFolder: Identifiable {
 
 /// A group title that folds its rows away and back: a custom section, or
 /// the Projects group.
-struct SidebarFoldingHeader: View {
+struct SidebarFoldingHeader<MenuItems: View>: View {
     let title: String
     let collapsed: Bool
     let onToggle: () -> Void
+    /// Long-press actions. iOS opens no context menu on a list's section
+    /// header, so a header with actions is a menu whose tap still folds it.
+    @ViewBuilder var menu: () -> MenuItems
 
     var body: some View {
-        Button(action: onToggle) {
-            HStack(spacing: 4) {
-                Text(title)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(Theme.mutedForeground)
-                    .textCase(nil)
-                    .padding(.leading, 4)
-                Image(systemName: "chevron.down")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(Theme.mutedForeground)
-                    .rotationEffect(.degrees(collapsed ? -90 : 0))
-                    .accessibilityHidden(true)
-                Spacer()
+        Group {
+            if MenuItems.self == EmptyView.self {
+                Button(action: onToggle) { label }
+            } else {
+                Menu(content: menu, label: { label }, primaryAction: onToggle)
             }
-            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
         .accessibilityAddTraits(.isHeader)
+    }
+
+    private var label: some View {
+        HStack(spacing: 4) {
+            Text(title)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(Theme.mutedForeground)
+                .textCase(nil)
+                .padding(.leading, 4)
+            Image(systemName: "chevron.down")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(Theme.mutedForeground)
+                .rotationEffect(.degrees(collapsed ? -90 : 0))
+                .accessibilityHidden(true)
+            Spacer()
+        }
+        .contentShape(Rectangle())
+    }
+}
+
+extension SidebarFoldingHeader where MenuItems == EmptyView {
+    init(title: String, collapsed: Bool, onToggle: @escaping () -> Void) {
+        self.init(title: title, collapsed: collapsed, onToggle: onToggle, menu: { EmptyView() })
     }
 }
 
