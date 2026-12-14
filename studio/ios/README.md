@@ -194,9 +194,8 @@ Native:
 - Retrieval in the Tools menu: search the chat's documents or one of the
   server's knowledge bases. A chat keeps the choice, shared with the web app
 - Skills installed on the server are offered to the model when Code is on, or
-  when a message mentions one with @. Typing @ at the end of a message lists
-  the skills that match, with a short description; tapping one completes
-  the mention
+  when a message mentions one with @. Typing @ lists the skills that match, with a short description; tapping
+  one completes the mention (at the cursor on iOS 18 and later)
 - Tool approvals: "Approve for me" asks only about risky calls and pages the
   model chose itself; "Ask for approval" asks about every call. A call is
   allowed or denied by tapping its card, and "Always allow" lasts for that
@@ -210,7 +209,8 @@ Native:
   OpenDocument, RTF, HTML, text and source files). Documents are saved in the
   format the web app uses, so they open in either app. Images and files
   dragged from another app onto the composer are attached the same way
-- A YouTube link in a message offers to attach the video's transcript
+- A YouTube link in a message offers to attach the video's transcript, also
+  when it is typed while editing a sent message
 - Saved prompts from Studio can be added to a message
 - The Tools menu's switches (web search, code, images, fetch pages, MCP,
   deep research) are saved with the open chat and shared with the web app; a
@@ -254,7 +254,8 @@ Native:
   offers Undo
 - Stop, regenerate, edit and resend a message, copy and share replies
 - While a reply is being written, the button next to Stop (or Return on a
-  hardware keyboard) queues the next message. It goes out when the reply
+  hardware keyboard) queues the next message, with its photos and
+  documents once they have finished reading. It goes out when the reply
   ends, and comes back into the field if the reply fails, is stopped or has
   a tool call denied. Tap the queued message to edit it again
 - A note in the composer when the server has paused tool calls (Global
@@ -415,8 +416,8 @@ server, is listed with a note and will not answer from the phone.
   from character cards, persona and lorebook, which only the web app builds.
 - Sections, knowledge bases, skills, the global system prompt and AGENTS.md
   are created and edited in the web app (Full Studio); the phone uses them.
-- One queued message per chat, text only; attachments wait in the composer.
-  After a relaunch a queued message is back in the field, unsent.
+- One queued message per chat. Its photos and documents are kept in memory
+  only: after a relaunch only its text is back in the field, unsent.
 - An attached file reaches python only if it finished uploading before you
   sent the message and was attached within the last half hour; otherwise
   the model gets its text, as before. Files over 50 MB (200 MB for formats
@@ -451,8 +452,7 @@ server, is listed with a note and will not answer from the phone.
   that thinking came after some answer text (for example during Continue).
 - While editing a sent message, attachments the phone can't show (audio clips,
   or files with no readable text) appear as fixed chips: they can be kept or
-  removed but not opened. A YouTube link typed while editing is not offered
-  its transcript; that is offered only for new messages.
+  removed but not opened.
 - Rewind on the phone restores files only; to also move the conversation back,
   edit the message.
 - Rewind needs a server that has it; on an older server the item is hidden
@@ -465,9 +465,9 @@ server, is listed with a note and will not answer from the phone.
   so a model loaded elsewhere shows up at the next of these. Editing an
   earlier generated image is not available.
 - Select all takes only the chats on screen (not folded groups).
-- Skill suggestions follow the end of the message, not the cursor: an @ typed
-  in the middle of the text gets none. Text or links dragged onto the
-  composer are not attached, only images and files.
+- On iOS 17, skill suggestions follow the end of the message, not the
+  cursor: an @ typed in the middle of the text gets none. Text or links
+  dragged onto the composer are not attached, only images and files.
 - Pictures for listed names are looked up only while the chat stays open
   and the app is in front: leaving the chat, starting another turn or a
   queued follow-up skips the lookup and the reply is saved without them. As

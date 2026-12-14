@@ -207,13 +207,14 @@ enum YouTubeLink {
     ]
     private static let idPathPrefixes = ["/shorts/", "/embed/", "/live/", "/v/"]
 
-    /// The first video link in `text`, if any. Cheap when there is none.
-    static func first(in text: String) -> String? {
+    /// The first video link in `text` not in `excluded`, if any. Cheap
+    /// when there is none.
+    static func first(in text: String, excluding excluded: Set<String> = []) -> String? {
         guard text.range(of: "youtu", options: .caseInsensitive) != nil else { return nil }
         return text.split(whereSeparator: { $0.isWhitespace })
             .lazy
             .map(String.init)
-            .first { videoID(in: $0) != nil }
+            .first { !excluded.contains($0) && videoID(in: $0) != nil }
     }
 
     static func videoID(in candidate: String) -> String? {

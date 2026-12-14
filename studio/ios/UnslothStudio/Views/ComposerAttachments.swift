@@ -104,6 +104,11 @@ final class ComposerAttachments {
             if case .image(let source) = part { return .image(index: index, source: source) }
             return nil
         }
+        // Only links typed in the edit are offered: these went out with the
+        // message, with their transcript or without it.
+        while let link = YouTubeLink.first(in: message.text, excluding: settledLinks) {
+            settledLinks.insert(link)
+        }
     }
 
     var isEmpty: Bool { images.isEmpty && documents.isEmpty && kept.isEmpty }
@@ -132,6 +137,12 @@ final class ComposerAttachments {
     }
 
     var readyDocuments: [MessageAttachment] { documents.compactMap(\.attachment) }
+
+    /// Puts back what a queued message took, in front of anything added since.
+    func restore(images: [PendingImage], documents: [PendingDocument]) {
+        self.images = images + self.images
+        self.documents = documents + self.documents
+    }
 
     // MARK: Removing
 
@@ -495,8 +506,7 @@ final class ComposerAttachments {
     /// failed, else the first video link in the draft not yet handled.
     func transcriptLink(in draft: String) -> String? {
         if let transcript { return transcript.url }
-        guard let link = YouTubeLink.first(in: draft), !settledLinks.contains(link) else { return nil }
-        return link
+        return YouTubeLink.first(in: draft, excluding: settledLinks)
     }
 
     func attachTranscript(_ url: String, chat: ChatStore) {

@@ -158,15 +158,26 @@ struct UsableSkill: Equatable {
         mentionable = json["user_invocable"].bool != false
     }
 
-    /// What follows the "@" when the draft ends in a word starting with one,
-    /// as the web app finds the mention being typed.
-    static func mentionQuery(in text: String) -> Substring? {
-        let start = text.lastIndex(where: \.isWhitespace).map(text.index(after:)) ?? text.startIndex
-        let word = text[start...]
+    /// What follows the "@" up to `caret` when the word there starts with
+    /// one, as the web app finds the mention being typed.
+    static func mentionQuery(in text: String, at caret: String.Index) -> Substring? {
+        let before = text[..<caret]
+        let start = before.lastIndex(where: \.isWhitespace).map(text.index(after:)) ?? text.startIndex
+        let word = text[start..<caret]
         guard word.first == "@" else { return nil }
         let query = word.dropFirst()
-        guard query.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }) else { return nil }
+        guard query.allSatisfy(isMentionCharacter) else { return nil }
         return query
+    }
+
+    /// Where the mention holding `query` ends: its name may run on past the
+    /// caret, and picking a skill replaces all of it, as in the web app.
+    static func mentionEnd(in text: String, after query: Substring) -> String.Index {
+        text[query.endIndex...].firstIndex { !isMentionCharacter($0) } ?? text.endIndex
+    }
+
+    private static func isMentionCharacter(_ character: Character) -> Bool {
+        character.isASCII && (character.isLetter || character.isNumber || character == "-")
     }
 
     /// The skills offered for a mention being typed, ranked as the web app

@@ -23,7 +23,20 @@ final class FollowUpQueue {
 
     struct Entry: Equatable {
         var text: String
+        /// Photos and read documents queued with the text. Kept in memory
+        /// only, like the composer's.
+        var images: [PendingImage] = []
+        var documents: [PendingDocument] = []
         var state: State
+
+        /// The text, then the names of what goes with it, as the web app
+        /// lists a queued message.
+        var summary: String {
+            let names = images.map(\.name) + documents.map(\.name)
+            return ([text.split(whereSeparator: \.isNewline).joined(separator: " ")] + names)
+                .filter { !$0.isEmpty }
+                .joined(separator: " · ")
+        }
     }
 
     private static let defaultsKey = "chat.queuedFollowUps"
@@ -37,16 +50,16 @@ final class FollowUpQueue {
         entries = saved.mapValues { Entry(text: $0, state: .returned) }
     }
 
-    func queue(_ text: String, threadID: String) {
-        entries[threadID] = Entry(text: text, state: .waiting)
+    func queue(_ text: String, images: [PendingImage], documents: [PendingDocument], threadID: String) {
+        entries[threadID] = Entry(text: text, images: images, documents: documents, state: .waiting)
     }
 
     func mark(_ threadID: String, _ state: State) {
         entries[threadID]?.state = state
     }
 
-    func take(_ threadID: String) -> String? {
-        entries.removeValue(forKey: threadID)?.text
+    func take(_ threadID: String) -> Entry? {
+        entries.removeValue(forKey: threadID)
     }
 
     func takeAll() -> [String: String] {
@@ -58,11 +71,12 @@ final class FollowUpQueue {
     /// was written first.
     nonisolated static func merge(_ followUp: String, into field: String) -> String {
         guard !field.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return followUp }
+        guard !followUp.isEmpty else { return field }
         return followUp + "\n\n" + field
     }
 
     private func save() {
-        let texts = entries.mapValues(\.text)
+        let texts = entries.compactMapValues { $0.text.isEmpty ? nil : $0.text }
         if texts.isEmpty {
             UserDefaults.standard.removeObject(forKey: Self.defaultsKey)
         } else {
@@ -81,10 +95,10 @@ extension ChatStore {
     // MARK: Queueing
 
     /// The open chat's follow-up until it goes out or back into the field.
-    var queuedFollowUp: String? {
+    var queuedFollowUp: FollowUpQueue.Entry? {
         guard let currentThreadID, let entry = followUps.entries[currentThreadID],
               entry.state != .returned else { return nil }
-        return entry.text
+        return entry
     }
 
     /// A follow-up can be queued while the open chat writes a reply and has
@@ -94,12 +108,14 @@ extension ChatStore {
         return followUps.entries[currentThreadID] == nil
     }
 
-    /// Returns whether the text was queued, so the composer clears its field.
+    /// Returns whether the message was queued, so the composer clears its
+    /// field and attachments.
     @discardableResult
-    func queueFollowUp(_ text: String) -> Bool {
+    func queueFollowUp(_ text: String, images: [PendingImage] = [], documents: [PendingDocument] = []) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard canQueueFollowUp, let currentThreadID, !trimmed.isEmpty else { return false }
-        followUps.queue(trimmed, threadID: currentThreadID)
+        guard canQueueFollowUp, let currentThreadID,
+              !(trimmed.isEmpty && images.isEmpty && documents.isEmpty) else { return false }
+        followUps.queue(trimmed, images: images, documents: documents, threadID: currentThreadID)
         return true
     }
 
@@ -109,10 +125,13 @@ extension ChatStore {
     }
 
     /// Puts the open chat's follow-up in front of its draft, which the
-    /// composer then reads back into the field.
-    func returnFollowUp() {
-        guard let currentThreadID, let text = followUps.take(currentThreadID) else { return }
-        drafts.set(FollowUpQueue.merge(text, into: drafts.text(for: currentThreadID)), for: currentThreadID)
+    /// composer then reads back into the field. Returns the follow-up, whose
+    /// attachments the composer puts back.
+    @discardableResult
+    func returnFollowUp() -> FollowUpQueue.Entry? {
+        guard let currentThreadID, let entry = followUps.take(currentThreadID) else { return nil }
+        drafts.set(FollowUpQueue.merge(entry.text, into: drafts.text(for: currentThreadID)), for: currentThreadID)
+        return entry
     }
 
     // MARK: Sending
@@ -135,19 +154,20 @@ extension ChatStore {
         }
     }
 
-    /// Sends the open chat's follow-up through the normal send path. Returns
-    /// false when it could not go out and was put back into the draft.
-    @discardableResult
-    func sendFollowUp() -> Bool {
-        guard let currentThreadID, let text = followUps.take(currentThreadID) else { return true }
+    /// Sends the open chat's follow-up through the normal send path. One
+    /// that cannot go out is marked to go back into the field, attachments
+    /// and all.
+    func sendFollowUp() {
+        guard let currentThreadID, let entry = followUps.entries[currentThreadID] else { return }
         // Sending clears the chat's draft, which is the text still in the field.
         let draft = drafts.text(for: currentThreadID)
-        guard send(text: text) else {
-            drafts.set(FollowUpQueue.merge(text, into: draft), for: currentThreadID)
-            return false
+        guard entry.images.isEmpty || canAttachImages,
+              send(text: entry.text, images: entry.images, documents: entry.documents.compactMap(\.attachment)) else {
+            followUps.mark(currentThreadID, .returned)
+            return
         }
+        _ = followUps.take(currentThreadID)
         drafts.set(draft, for: currentThreadID)
-        return true
     }
 
     // MARK: Reply ends
@@ -166,8 +186,8 @@ extension ChatStore {
         }
     }
 
-    /// On sign-out or a server change every follow-up goes back into its
-    /// chat's draft.
+    /// On sign-out or a server change every follow-up's text goes back into
+    /// its chat's draft.
     func returnAllFollowUps() {
         for (threadID, text) in followUps.takeAll() {
             drafts.set(FollowUpQueue.merge(text, into: drafts.text(for: threadID)), for: threadID)

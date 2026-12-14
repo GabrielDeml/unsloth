@@ -25,6 +25,13 @@ struct ComposerView: View {
     /// The "Describe your change" alert, with what is typed in it.
     @State private var describingChange = false
     @State private var describedChange = ""
+    /// The field's `TextSelection`, which iOS 17 lacks, so skill
+    /// suggestions can follow the caret.
+    @State private var fieldSelection: Any?
+    /// The text the field last showed itself. Text set from elsewhere (a
+    /// draft, a sent message, a rewrite) leaves the selection behind until
+    /// the field reports again, even where its positions still fit.
+    @State private var fieldText = ""
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -51,7 +58,7 @@ struct ComposerView: View {
                 ToolCallsPausedRow()
             }
             if let queued = chat.queuedFollowUp {
-                QueuedFollowUpRow(text: queued, onTakeBack: takeBackFollowUp, onRemove: { chat.discardFollowUp() })
+                QueuedFollowUpRow(text: queued.summary, onTakeBack: takeBackFollowUp, onRemove: { chat.discardFollowUp() })
             }
             if editing != nil {
                 HStack(spacing: 8) {
@@ -89,7 +96,7 @@ struct ComposerView: View {
                 .foregroundStyle(Theme.mutedForeground)
                 .padding(.horizontal, 6)
             }
-            if editing == nil, let link = attachments.transcriptLink(in: text) {
+            if let link = attachments.transcriptLink(in: text) {
                 TranscriptOfferRow(
                     state: attachments.transcript,
                     onAttach: { attachments.attachTranscript(link, chat: chat) },
@@ -109,7 +116,7 @@ struct ComposerView: View {
                 )
             }
 
-            TextField("Ask anything", text: $text, axis: .vertical)
+            field
                 // In landscape the keyboard leaves room for a few lines only.
                 .lineLimit(1...(verticalSizeClass == .compact ? 3 : (dynamicTypeSize.isAccessibilitySize ? 4 : 7)))
                 .font(.body)
@@ -143,7 +150,7 @@ struct ComposerView: View {
                 }
                 .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
 
-                if editing == nil, rewriting == nil, chat.canQueueFollowUp, hasText {
+                if editing == nil, rewriting == nil, chat.canQueueFollowUp, hasText || !attachments.isEmpty {
                     Button(action: queueFollowUp) {
                         Image(systemName: "arrow.up")
                             .font(.system(size: 16, weight: .bold))
@@ -152,6 +159,8 @@ struct ComposerView: View {
                             .background(Theme.secondary, in: Circle())
                     }
                     .buttonStyle(.plain)
+                    // Waits, as Send does, for photos and files still being read.
+                    .disabled(!attachments.isReadyToSend)
                     .accessibilityLabel("Queue message")
                     .accessibilityHint("Sends it when the reply ends")
                 }
@@ -233,7 +242,7 @@ struct ComposerView: View {
             // Switching a tool on is when a pause on the server starts to matter.
             if on { Task { await chat.refreshToolCallsPaused() } }
         }
-        .onChange(of: UsableSkill.mentionQuery(in: text) == "") { _, fresh in
+        .onChange(of: UsableSkill.mentionQuery(in: text, at: caret) == "") { _, fresh in
             // A fresh "@" reads the list again, as the web app does, so a
             // skill made since is offered.
             if fresh, chat.canSearchWeb { Task { await chat.refreshSkills() } }
@@ -348,18 +357,71 @@ struct ComposerView: View {
         focused.wrappedValue = true
     }
 
-    /// The skills the @mention being typed at the end of the draft could name.
+    @ViewBuilder
+    private var field: some View {
+        if #available(iOS 18.0, *) {
+            TextField(
+                "Ask anything",
+                text: Binding(get: { text }, set: { text = $0; fieldText = $0 }),
+                selection: selection, axis: .vertical
+            )
+        } else {
+            TextField("Ask anything", text: $text, axis: .vertical)
+        }
+    }
+
+    /// The field's selection, left out while it belongs to other text (the
+    /// text was replaced and the field has not reported since).
+    @available(iOS 18.0, *)
+    private var selection: Binding<TextSelection?> {
+        Binding(
+            get: {
+                guard text == fieldText, let selection = fieldSelection as? TextSelection,
+                      case .selection(let range) = selection.indices,
+                      isCharacterBoundary(range.lowerBound), isCharacterBoundary(range.upperBound) else { return nil }
+                return selection
+            },
+            set: {
+                fieldSelection = $0
+                fieldText = text
+            }
+        )
+    }
+
+    private func isCharacterBoundary(_ index: String.Index) -> Bool {
+        index <= text.endIndex && String.Index(index, within: text) != nil
+    }
+
+    /// Where the selection starts, as the web app reads the caret; the end
+    /// of the draft where the field does not report it (iOS 17).
+    private var caret: String.Index {
+        if #available(iOS 18.0, *), let selection = selection.wrappedValue,
+           case .selection(let range) = selection.indices {
+            return range.lowerBound
+        }
+        return text.endIndex
+    }
+
+    /// The skills the @mention being typed at the caret could name.
     private var skillSuggestions: [UsableSkill] {
-        guard let query = UsableSkill.mentionQuery(in: text) else { return [] }
+        guard let query = UsableSkill.mentionQuery(in: text, at: caret) else { return [] }
         let skills = chat.mentionableSkills
         return skills.isEmpty ? [] : UsableSkill.suggestions(skills, query: query)
     }
 
-    /// Completes the mention being typed with `skill`'s name.
+    /// Completes the mention being typed with `skill`'s name, leaving the
+    /// caret after it.
     private func mentionSkill(_ skill: UsableSkill) {
-        guard let query = UsableSkill.mentionQuery(in: text) else { return }
+        guard let query = UsableSkill.mentionQuery(in: text, at: caret) else { return }
         // The "@" is just before the query.
-        text = text[..<text.index(before: query.startIndex)] + "@\(skill.name) "
+        let mention = String(text[..<text.index(before: query.startIndex)]) + "@\(skill.name) "
+        var after = text[UsableSkill.mentionEnd(in: text, after: query)...]
+        if after.first == " " { after = after.dropFirst() }
+        text = mention + after
+        if #available(iOS 18.0, *) {
+            fieldSelection = TextSelection(insertionPoint: text.index(text.startIndex, offsetBy: mention.count))
+            fieldText = text
+        }
         focused.wrappedValue = true
     }
 
@@ -450,17 +512,20 @@ struct ComposerView: View {
         text = chat.drafts.text(for: chat.currentThreadID)
     }
 
-    /// Queues the field's text to go out when the reply ends; attachments
-    /// stay for the next message.
+    /// Queues the field's text, with the photos and files once they are
+    /// read, to go out when the reply ends.
     private func queueFollowUp() {
-        guard editing == nil, rewriting == nil, chat.queueFollowUp(text) else { return }
+        guard editing == nil, rewriting == nil else { return }
+        let queued = attachments
+        guard queued.isReadyToSend,
+              chat.queueFollowUp(text, images: queued.images, documents: queued.documents) else { return }
         Haptics.tap()
         text = ""
+        queued.discardAll()
     }
 
     private func takeBackFollowUp() {
-        chat.returnFollowUp()
-        showDraft()
+        putBack(chat.returnFollowUp())
         focused.wrappedValue = true
     }
 
@@ -468,13 +533,24 @@ struct ComposerView: View {
     private func handleFollowUp(_ step: FollowUpStep?) {
         switch step {
         case .send?:
-            if !chat.sendFollowUp() { showDraft() }
+            chat.sendFollowUp()
         case .putBack?:
-            chat.returnFollowUp()
-            showDraft()
+            putBack(chat.returnFollowUp())
         case nil:
             break
         }
+    }
+
+    /// Shows the draft a follow-up joined, and puts its attachments back in
+    /// front of the chat's own. Its photos are let go once the model can't
+    /// read them, as the draft's are.
+    private func putBack(_ followUp: FollowUpQueue.Entry?) {
+        if let followUp {
+            attachmentsByChat.attachments(for: chat.currentThreadID).restore(
+                images: chat.canAttachImages ? followUp.images : [], documents: followUp.documents
+            )
+        }
+        showDraft()
     }
 
     /// The field shows the chat's draft, unless it holds a sent message
