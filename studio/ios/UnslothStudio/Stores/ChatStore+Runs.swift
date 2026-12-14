@@ -638,10 +638,16 @@ extension ChatStore {
             return
         }
         reply.lastPublish = now
-        let parts = reply.accumulator.parts()
-        guard reply.message.parts != parts || reply.message.activity != reply.accumulator.activity else { return }
-        reply.message.parts = parts
+        let shown = reply.accumulator.shown()
+        guard reply.message.parts != shown.parts || reply.message.activity != reply.accumulator.activity else { return }
+        reply.message.parts = shown.parts
         reply.message.activity = reply.accumulator.activity
+        if !shown.thinkingTimes.isEmpty {
+            // Blocks of thinking that have ended show their time while the reply streams.
+            var stats = reply.message.stats ?? GenerationStats()
+            reply.accumulator.noteThinking(shown.thinkingTimes, in: &stats)
+            reply.message.stats = stats
+        }
         showUpdate(reply.message)
         if !reply.startedHere { recheckApprovals(in: reply) }
         allowRemembered(in: reply.message)

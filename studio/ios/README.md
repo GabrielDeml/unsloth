@@ -66,7 +66,8 @@ Native:
 - Tap a sent photo or an image in a reply to open it full screen, with zoom
   and share
 - Thinking from each tool round shows where it happened, between the tool
-  cards, with its own duration
+  cards, with its own duration, while the reply streams and afterwards, in
+  replies written on the phone and in Full Studio alike
 - Jump to a message: in a long chat, the "…" menu lists your messages (first
   line each) and scrolls the chat to the one you pick, loading earlier
   messages if needed
@@ -350,9 +351,8 @@ server, is listed with a note and will not answer from the phone.
 - Audio in replies plays only while the app is open. Spoken replies are made
   in Full Studio; the phone plays the ones saved there but cannot ask a model
   to speak.
-- Replies written on the phone keep all their thinking in one block above the
-  tool cards; thinking is shown per tool round only for replies saved that
-  way, such as replies written in Full Studio.
+- A reply with a single block of thinking shows it above the reply even when
+  that thinking came after some answer text (for example during Continue).
 - While editing a sent message, attachments the phone can't show (audio clips,
   or files with no readable text) appear as fixed chips: they can be kept or
   removed but not opened. A YouTube link typed while editing is not offered

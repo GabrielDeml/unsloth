@@ -402,7 +402,8 @@ private struct AssistantMessageView: View {
             if blocks.count <= 1, !message.reasoning.isEmpty {
                 ReasoningView(
                     text: message.reasoning,
-                    isThinking: message.isStreaming && !hasAnswer && !hasOpenToolCall,
+                    isThinking: message.isStreaming && !hasOpenToolCall
+                        && blocks.first?.end == message.parts.count,
                     seconds: message.stats?.reasoningSeconds
                 )
             }

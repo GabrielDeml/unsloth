@@ -30,7 +30,22 @@ struct ContinuationSeed {
             if case .text(let value) = $0 { return value.hasPrefix(text) } else { return false }
         }), case .text(let value) = parts[index] else { return parts }
         var parts = parts
-        parts[index] = .text(Self.join(text, String(value.dropFirst(text.count))))
+        let rest = String(value.dropFirst(text.count))
+        // Thinking before the new text leaves that text in a part of its own.
+        guard rest.isEmpty, let next = parts[(index + 1)...].firstIndex(where: {
+            if case .reasoning = $0 { return false } else { return true }
+        }), case .text(let continuation) = parts[next] else {
+            parts[index] = .text(Self.join(text, rest))
+            return parts
+        }
+        let joined = Self.join(text, continuation)
+        if joined.hasPrefix(text) {
+            let added = String(joined.dropFirst(text.count))
+            if added.isEmpty { parts.remove(at: next) } else { parts[next] = .text(added) }
+        } else {
+            // The model started over.
+            parts.remove(at: index)
+        }
         return parts
     }
 

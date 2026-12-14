@@ -1441,18 +1441,39 @@ final class ChatStore {
 /// reasoning, answer text and tool calls, in the order they happened.
 struct StreamAccumulator {
     private enum Segment {
+        /// Thinking streamed as `reasoning_content`.
+        case reasoning(String)
         case content(String)
         case tool(ToolCall)
+        /// Thinking or content that can no longer grow, split and trimmed
+        /// once so each update does not split it again.
+        case settled(thinking: String, answer: String)
+    }
+
+    /// A stretch of thinking, from its first piece to the first answer text
+    /// or tool call after it.
+    private struct ThinkingSpan {
+        /// The segment it began in.
+        var segment: Int
+        var start: Date
+        var end: Date?
+        /// How long the server says it took. A model that hands over its
+        /// thinking in one piece gives no other way to know.
+        var serverSeconds: Double?
+
+        func seconds(until now: Date) -> Double {
+            serverSeconds ?? (end ?? now).timeIntervalSince(start)
+        }
     }
 
     private var segments: [Segment] = []
-    /// Inline thinking in the last content segment, followed as it grows,
-    /// and whether the content segments before it held thinking or answer
-    /// text.
+    /// Inline thinking in the last content segment, followed as it grows.
     private var inlineThinking = InlineThinkingScan()
-    private var earlierSawThinking = false
-    private var earlierSawAnswer = false
-    private(set) var reasoning = ""
+    /// The `reasoning_content` segment more thinking still joins: nothing
+    /// shown has come after it yet.
+    private var openReasoning: Int?
+    private var reasoningSegments = 0
+    private var spans: [ThinkingSpan] = []
     private(set) var finishReason: String?
     private(set) var usage: JSONValue = .null
     private var timingSelection = StreamTimings()
@@ -1466,9 +1487,6 @@ struct StreamAccumulator {
     /// the reply, and where in the reply each cut happened.
     private(set) var truncation: JSONValue?
     private(set) var compactionMarkers: [JSONValue] = []
-
-    private var reasoningStarted: Date?
-    private var reasoningEnded: Date?
 
     /// The sandbox the reply's tools run in; finished calls record it.
     var sandboxSession: String?
@@ -1510,41 +1528,79 @@ struct StreamAccumulator {
         for choice in chunk["choices"].array {
             let delta = choice["delta"]
             if let piece = delta["reasoning_content"].string ?? delta["reasoning"].string, !piece.isEmpty {
-                if reasoningStarted == nil { reasoningStarted = now }
-                reasoning += piece
+                appendReasoning(piece, at: now)
                 clearProgress()
             }
             if let piece = delta["content"].string, !piece.isEmpty {
-                appendContent(piece)
+                appendContent(piece, at: now)
                 activity = nil
                 activityIsProgress = false
             }
             if let reason = choice["finish_reason"].string { finishReason = reason }
         }
+    }
 
-        // Models that inline their thinking as <think>…</think> in `content`.
-        let sawInlineThinking = earlierSawThinking || inlineThinking.hasThinking
-        let sawAnswer = earlierSawAnswer || inlineThinking.hasAnswer
-        if sawInlineThinking, reasoningStarted == nil { reasoningStarted = now }
-        if sawAnswer, reasoningStarted != nil, reasoningEnded == nil { reasoningEnded = now }
+    /// Adds streamed thinking to the open thinking segment, or starts one
+    /// where the reply is now: after a tool call or answer text, thinking
+    /// is a new block.
+    private mutating func appendReasoning(_ piece: String, at now: Date) {
+        if let index = openReasoning, case .reasoning(var text) = segments[index] {
+            // Emptied first, so `text` is the only copy and grows without being copied.
+            segments[index] = .reasoning("")
+            text += piece
+            segments[index] = .reasoning(text)
+            return
+        }
+        // Blank thinking shows nothing, and would only split the answer it lands in.
+        if case .content? = segments.last, inlineThinking.hasAnswer, piece.allSatisfy(\.isWhitespace) { return }
+        append(.reasoning(piece))
+        reasoningSegments += 1
+        openReasoning = segments.count - 1
+        startThinking(at: now)
     }
 
     /// Adds streamed text to the last content segment, growing it in place,
-    /// or starts a new one after a tool call.
-    private mutating func appendContent(_ piece: String) {
-        guard case .content(var text)? = segments.last else {
-            earlierSawThinking = earlierSawThinking || inlineThinking.hasThinking
-            earlierSawAnswer = earlierSawAnswer || inlineThinking.hasAnswer
+    /// or starts a new one after a tool call or thinking.
+    private mutating func appendContent(_ piece: String, at now: Date) {
+        if case .content(var text)? = segments.last {
+            // Emptied first, as above.
+            segments[segments.count - 1] = .content("")
+            text += piece
+            segments[segments.count - 1] = .content(text)
+        } else {
             inlineThinking = InlineThinkingScan()
-            inlineThinking.read(piece)
-            segments.append(.content(piece))
-            return
+            append(.content(piece))
         }
-        // Emptied first, so `text` is the only copy and grows without being copied.
-        segments[segments.count - 1] = .content("")
-        text += piece
-        segments[segments.count - 1] = .content(text)
         inlineThinking.read(piece)
+        // Models that inline their thinking as <think>…</think> in `content`.
+        if inlineThinking.hasThinking { startThinking(at: now) }
+        if inlineThinking.hasAnswer { endThinking(at: now) }
+    }
+
+    /// Adds a segment after the last one, which can then no longer grow.
+    private mutating func append(_ segment: Segment) {
+        if case .content(let text)? = segments.last {
+            let shown = Self.shown(content: text)
+            segments[segments.count - 1] = .settled(thinking: shown.thinking, answer: shown.answer)
+        }
+        segments.append(segment)
+    }
+
+    /// Thinking began in the last segment, unless it continues a stretch
+    /// that is still open or already began there.
+    private mutating func startThinking(at now: Date) {
+        let segment = segments.count - 1
+        if let last = spans.last, last.end == nil || last.segment == segment { return }
+        spans.append(ThinkingSpan(segment: segment, start: now))
+    }
+
+    /// Answer text or a tool call came after the thinking.
+    private mutating func endThinking(at now: Date) {
+        if let last = spans.indices.last, spans[last].end == nil { spans[last].end = now }
+        if let index = openReasoning, case .reasoning(let text) = segments[index] {
+            segments[index] = .settled(thinking: text.trimmingCharacters(in: .whitespacesAndNewlines), answer: "")
+        }
+        openReasoning = nil
     }
 
     /// Speed, token counts and thinking time of the reply.
@@ -1555,9 +1611,17 @@ struct StreamAccumulator {
         stats.completionTokens = timings["predicted_n"].int ?? usage["completion_tokens"].int
         stats.promptTokens = timings["prompt_n"].int ?? usage["prompt_tokens"].int
         stats.durationSeconds = durationSeconds
-        stats.reasoningSeconds = reasoningDuration
         stats.finishReason = cancelled ? "cancelled" : finishReason
+        noteThinking(shown(final: true).thinkingTimes, in: &stats)
         return stats
+    }
+
+    /// Puts the reply's thinking time in `stats`, with each block's when
+    /// there are several, in whole seconds as the web app saves them. A
+    /// single block keeps only the total.
+    func noteThinking(_ times: [Double], in stats: inout GenerationStats) {
+        stats.reasoningSeconds = reasoningDuration
+        stats.reasoningDurations = times.count > 1 ? times.map { max(0, $0.rounded()) } : []
     }
 
     private mutating func showProgress(_ text: String) {
@@ -1573,6 +1637,12 @@ struct StreamAccumulator {
 
     private mutating func consumeControlFrame(_ type: String, _ frame: JSONValue, at now: Date) {
         switch type {
+        case "reasoning_summary":
+            // Belongs to the thinking that began last, as in the web app.
+            if let last = spans.indices.last, spans[last].serverSeconds == nil,
+               let milliseconds = frame["duration_ms"].double, milliseconds.isFinite, milliseconds >= 0 {
+                spans[last].serverSeconds = milliseconds / 1000
+            }
         case "admission_status":
             // The server is busy with other replies and has queued this one.
             if frame["state"].string == "waiting" {
@@ -1633,7 +1703,7 @@ struct StreamAccumulator {
         case "tool_start":
             let serverID = frame["tool_call_id"].string ?? ""
             // Time spent in tools is not thinking time.
-            if reasoningStarted != nil, reasoningEnded == nil { reasoningEnded = now }
+            endThinking(at: now)
             let approvalID = frame["awaiting_confirmation"].bool == true ? frame["approval_id"].string : nil
             let arguments = Self.argumentsText(frame)
             if approvalID != nil {
@@ -1657,14 +1727,14 @@ struct StreamAccumulator {
             }
             var call = ToolCall(
                 // The position keeps the id the same when the reply is replayed.
-                id: taken ? "\(serverID.isEmpty ? "tool" : serverID):\(segments.count)" : serverID,
+                id: taken ? "\(serverID.isEmpty ? "tool" : serverID):\(segments.count - reasoningSegments)" : serverID,
                 name: frame["tool_name"].string ?? "tool",
                 arguments: arguments,
                 result: nil,
                 approvalID: approvalID
             )
             Self.merge(frame, into: &call)
-            segments.append(.tool(call))
+            append(.tool(call))
             if !serverID.isEmpty { openTools[serverID] = segments.count - 1 }
             if ToolCall.isEmptyArguments(arguments) { streamingArguments[segments.count - 1] = "" }
         case "tool_args":
@@ -1787,30 +1857,70 @@ struct StreamAccumulator {
     }
 
     var reasoningDuration: Double? {
-        guard let reasoningStarted else { return nil }
-        return (reasoningEnded ?? Date()).timeIntervalSince(reasoningStarted)
+        guard !spans.isEmpty else { return nil }
+        let now = Date()
+        return spans.reduce(0) { $0 + $1.seconds(until: now) }
     }
 
     /// `final` drops approval prompts: once the stream has ended nothing is
     /// waiting for an answer any more.
     func parts(final: Bool = false) -> [MessagePart] {
-        var thinking = [reasoning.trimmingCharacters(in: .whitespacesAndNewlines)]
-        var body: [MessagePart] = []
-        for segment in segments {
-            switch segment {
-            case .content(let text):
-                let split = Self.split(content: text)
-                thinking.append(split.reasoning.trimmingCharacters(in: .whitespacesAndNewlines))
-                if !split.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    body.append(.text(split.answer.trimmingCharacters(in: .newlines)))
-                }
-            case .tool(var call):
-                if final { call.approvalID = nil }
-                body.append(.toolCall(call))
+        shown(final: final).parts
+    }
+
+    /// The reply's parts, thinking where it happened, and the thinking time
+    /// of each run of reasoning parts in them.
+    func shown(final: Bool = false) -> (parts: [MessagePart], thinkingTimes: [Double]) {
+        var parts: [MessagePart] = []
+        var times: [Double] = []
+        // Time of thinking that began after the last part and shows nothing yet.
+        var pending = 0.0
+        var span = spans.startIndex
+        let now = Date()
+        func addThinking(_ text: String) {
+            guard !text.isEmpty else { return }
+            if case .reasoning(let previous)? = parts.last {
+                parts[parts.count - 1] = .reasoning(previous + "\n\n" + text)
+            } else {
+                parts.append(.reasoning(text))
+                times.append(pending)
+                pending = 0
             }
         }
-        let joined = thinking.filter { !$0.isEmpty }.joined(separator: "\n\n")
-        return (joined.isEmpty ? [] : [.reasoning(joined)]) + body
+        func add(_ part: MessagePart) {
+            parts.append(part)
+            pending = 0
+        }
+        for (index, segment) in segments.enumerated() {
+            while span < spans.endIndex, spans[span].segment <= index {
+                let seconds = spans[span].seconds(until: now)
+                if case .reasoning? = parts.last { times[times.count - 1] += seconds } else { pending += seconds }
+                span += 1
+            }
+            switch segment {
+            case .reasoning(let text):
+                addThinking(text.trimmingCharacters(in: .whitespacesAndNewlines))
+            case .content(let text):
+                let shown = Self.shown(content: text)
+                addThinking(shown.thinking)
+                if !shown.answer.isEmpty { add(.text(shown.answer)) }
+            case .settled(let thinking, let answer):
+                addThinking(thinking)
+                if !answer.isEmpty { add(.text(answer)) }
+            case .tool(var call):
+                if final { call.approvalID = nil }
+                add(.toolCall(call))
+            }
+        }
+        return (parts, times)
+    }
+
+    /// A content segment's thinking and the answer text it shows, if any.
+    private static func shown(content: String) -> (thinking: String, answer: String) {
+        let split = split(content: content)
+        let thinking = split.reasoning.trimmingCharacters(in: .whitespacesAndNewlines)
+        if split.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return (thinking, "") }
+        return (thinking, split.answer.trimmingCharacters(in: .newlines))
     }
 
     /// Splits a leading `<think>` block out of `content`. Tolerates a partial
