@@ -272,11 +272,15 @@ Native:
   memory saves and forgets in a reply show as a short card in the web app's
   words instead of raw JSON
 - Settings > Memory, on a server with learned memory: the account's "Use
-  memory" switch and the personal memories in the web app's order. Swipe a
-  memory and tap Delete to forget it, or use "Delete all memories", which
-  asks first. A change the server refuses (memory changed meanwhile) shows
-  why and reads the list again. Turning the switch on or off updates the
-  open chat's Memory switch right away
+  memory" switch and the memories in the web app's order. "Add memory" and
+  tapping a memory open a small sheet to write or edit one; swipe a memory
+  and tap Delete to forget it, or use "Delete all memories", which asks
+  first. When the account has projects, a "Memories for" picker (Personal,
+  then each project) shows and edits that project's memories. A change the
+  server refuses (memory changed meanwhile, or memory is full) keeps what
+  you typed, shows why and reads the list again. Turning the switch on or
+  off updates the open chat's Memory switch right away, and a change made
+  in Full Studio shows when the app comes back to the foreground
 - Opening the app when the saved server can't be reached (offline, server
   asleep or down) shows "Can't reach" with Try again and Use a different
   server, keeps the saved server and sign-in, and tries again by itself when
@@ -532,10 +536,6 @@ server, is listed with a note and will not answer from the phone.
   mixes directions every item follows the list's direction. HTML tags with
   attributes are shown as written. Copy as Markdown puts a space where a
   cell had a line break.
-- Settings > Memory shows and deletes personal memories only: adding or
-  editing a memory, and project memories, are done in Full Studio. Turning
-  account memory on or off in Full Studio shows in the phone's "…" menu
-  after opening another chat.
 - Improve writing does not keep the custom choices saved in a browser, and
   the new text appears when it is finished instead of streaming into the
   field.

@@ -158,6 +158,9 @@ final class ChatStore {
     /// Bumped when Settings › Memory turns memory on or off for the account,
     /// so the open chat's Memory switch is read again.
     var accountMemoryChanges = 0
+    /// The account's memory switch as last read; `nil` before a read, and on
+    /// a server without memory, which then skips the foreground check.
+    @ObservationIgnored var accountMemoryOn: Bool?
     /// Character chats whose characters were all deleted, which go on as ordinary chats.
     var castlessChatIDs = Set<String>()
     var autoTitle = false
@@ -304,6 +307,7 @@ final class ChatStore {
         deletesChatFilesByDefault = false
         characterChatIDs = []
         castlessChatIDs = []
+        accountMemoryOn = nil
         autoTitle = false
         accountChatDefaults = AccountChatDefaults()
         settingsWrites.reset()
@@ -338,6 +342,7 @@ final class ChatStore {
             await reloadMessages(for: currentThreadID, showSpinner: false)
         }
         if let currentThreadID { await refreshSettings(ofThread: currentThreadID) }
+        await refreshAccountMemory()
     }
 
     // MARK: Threads

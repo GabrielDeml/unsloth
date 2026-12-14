@@ -5,7 +5,7 @@ import Foundation
 
 /// Whether the account's saved memory is used in one chat, the switch the
 /// web app has in a chat's context panel, and Settings › Memory: the
-/// account's switch and its personal memories.
+/// account's switch and its personal and project memories.
 extension ChatStore {
     /// `nil` while the account has memory off, or on a server without it.
     func chatMemory(_ threadID: String) async -> Bool? {
@@ -13,6 +13,7 @@ extension ChatStore {
             "GET", "/api/settings/learned-memory",
             query: [URLQueryItem(name: "thread_id", value: threadID)], timeout: 20
         )
+        if let json { accountMemoryOn = json["enabled"].bool }
         return json.flatMap(Self.chatMemory(in:))
     }
 
@@ -39,24 +40,53 @@ extension ChatStore {
         return json?["enabled"].bool != nil
     }
 
-    /// Read as raw bytes, to keep the memories in the server's order.
-    func learnedMemory() async throws -> LearnedMemory {
-        let data = try await api.data("/api/settings/learned-memory", timeout: 20)
+    /// Reads the account's switch again when the app returns, so a change
+    /// made in Full Studio shows in the open chat's menu.
+    func refreshAccountMemory() async {
+        guard let known = accountMemoryOn, currentThreadID != nil else { return }
+        do {
+            let json = try await api.send("GET", "/api/settings/learned-memory", timeout: 20)
+            accountMemoryOn = json["enabled"].bool
+            if accountMemoryOn != known { accountMemoryChanges += 1 }
+        } catch APIError.server(let status, _) where status == 404 {
+            accountMemoryOn = nil
+        } catch {}
+    }
+
+    /// Read as raw bytes, to keep the memories in the server's order. An
+    /// empty `projectID` reads the personal memories.
+    func learnedMemory(projectID: String = "") async throws -> LearnedMemory {
+        let data = try await api.data("/api/settings/learned-memory", query: Self.memoryScope(projectID), timeout: 20)
         guard let memory = LearnedMemory(data: data) else { throw APIError.invalidResponse }
+        accountMemoryOn = memory.enabled
         return memory
     }
 
-    /// Sends `patch` (`enabled`, `clear`, or `key` with a null `value` to
+    /// Sends `patch` (`enabled`, `clear`, or `key` with a `value`, null to
     /// forget it) against the revision `memory` was read at.
-    func updateLearnedMemory(_ memory: LearnedMemory, _ patch: [String: Any]) async throws -> LearnedMemory {
+    func updateLearnedMemory(
+        _ memory: LearnedMemory, _ patch: [String: Any], projectID: String = ""
+    ) async throws -> LearnedMemory {
         var body = patch
         body["revision"] = memory.revision
-        let json = try await api.send("PUT", "/api/settings/learned-memory", body: body, timeout: 20)
+        let json = try await api.send(
+            "PUT", "/api/settings/learned-memory", query: Self.memoryScope(projectID), body: body, timeout: 20
+        )
         guard let updated = LearnedMemory(json: json, order: memory.entries.map(\.key)) else {
             throw APIError.invalidResponse
         }
         if updated.enabled != memory.enabled { accountMemoryChanges += 1 }
+        accountMemoryOn = updated.enabled
         return updated
+    }
+
+    /// A key for a memory added by hand, made as the web app makes it.
+    nonisolated static func newMemoryKey() -> String {
+        "note_" + String(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(59))
+    }
+
+    private nonisolated static func memoryScope(_ projectID: String) -> [URLQueryItem] {
+        projectID.isEmpty ? [] : [URLQueryItem(name: "project_id", value: projectID)]
     }
 
     nonisolated static func chatMemory(in json: JSONValue) -> Bool? {
