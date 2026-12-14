@@ -20,6 +20,11 @@ struct MemorySettingsView: View {
     @State private var confirmClear = false
     @State private var draft: MemoryDraft?
 
+    /// Opens on the memories of `projectID`, or the personal ones.
+    init(projectID: String = "") {
+        _projectID = State(initialValue: projectID)
+    }
+
     private var busy: Bool { isSaving || switchingTo != nil }
     private var projects: [ChatProject] { app.chat.projects }
 

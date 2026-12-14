@@ -159,6 +159,14 @@ Native:
 - Compare chats made in the web app are marked in the chat list and in search,
   and an open one has a switch between its two sides, to read either. Sending
   goes to the side on screen
+- Canvas (render_html) replies show as a card that opens the same sandboxed
+  preview as HTML blocks in a reply
+- Computer-use calls are described in words (Click, Type, Press, Look at the
+  screen, Open an app) with the model's reason. The raw call stays behind Show
+  all, and is shown outright whenever the words do not cover everything
+- The memory tool card links to Settings > Memory, a read page's URL in its
+  card is a tappable link, and a web search picture opened full screen offers
+  Open source page
 - Deleting a chat offers the web app's "Delete files and sandbox folder"
   switch, which starts from the account's "always delete chat files"
   setting
@@ -563,6 +571,8 @@ service.
   itself, the download may still finish in the background, as in the web app.
 - Saving a temporary chat asks no confirmation: the temporary banner goes
   away.
+- Canvas previews block the network, as HTML previews do, and do not open on
+  their own when a new canvas arrives.
 - Response length is per device, not per chat. A chat's seed cannot be
   handed back to this device's seed: turning Fixed seed off in This chat
   means a new seed for each reply, as a cleared seed does in the web app. A

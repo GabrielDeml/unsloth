@@ -11,6 +11,8 @@ struct SearchImage: Equatable {
     var domain: String
     /// What the picture was searched for, when the model asked for it by name.
     var subject: String?
+    /// The page the picture is on.
+    var page: URL?
 }
 
 extension ChatMessage {
@@ -25,11 +27,17 @@ extension ChatMessage {
                 guard let id = entry["id"].string, seen.insert(id).inserted else { continue }
                 images.append(SearchImage(
                     id: id, title: entry["title"].string ?? "", domain: entry["domain"].string ?? "",
-                    subject: entry["subject"].string
+                    subject: entry["subject"].string, page: Self.webPage(entry["source"].string)
                 ))
             }
         }
         return images
+    }
+
+    private static func webPage(_ text: String?) -> URL? {
+        guard let text, let url = URL(string: text), let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https", url.host() != nil else { return nil }
+        return url
     }
 
     /// Each text part of a finished reply as it is drawn: with the pictures
@@ -133,7 +141,10 @@ private struct SearchImageCard: View {
     let messageID: String
 
     var body: some View {
-        ReplyImage(source: .search(entry.id), cacheKey: messageID, label: entry.title.isEmpty ? (entry.domain.isEmpty ? "Image" : entry.domain) : entry.title) { phase in
+        ReplyImage(
+            source: .search(entry.id), cacheKey: messageID,
+            label: entry.title.isEmpty ? (entry.domain.isEmpty ? "Image" : entry.domain) : entry.title, sourcePage: entry.page
+        ) { phase in
             switch phase {
             case .loaded(let picture):
                 VStack(alignment: .leading, spacing: 0) {
@@ -225,6 +236,7 @@ private struct ReplyImage<Content: View>: View {
     /// Tool images are kept per message, like per call under a tool card.
     let cacheKey: String
     let label: String
+    var sourcePage: URL?
     let content: (ReplyImagePhase) -> Content
 
     @Environment(AppModel.self) private var app
@@ -232,12 +244,13 @@ private struct ReplyImage<Content: View>: View {
     @State private var viewing = false
 
     init(
-        source: ReplyImageSource, cacheKey: String, label: String,
+        source: ReplyImageSource, cacheKey: String, label: String, sourcePage: URL? = nil,
         @ViewBuilder content: @escaping (ReplyImagePhase) -> Content
     ) {
         self.source = source
         self.cacheKey = cacheKey
         self.label = label
+        self.sourcePage = sourcePage
         self.content = content
         // A picture already fetched is drawn at once, so a row scrolled back
         // into view keeps its height.
@@ -256,7 +269,7 @@ private struct ReplyImage<Content: View>: View {
                 .accessibilityLabel(label)
                 .accessibilityAddTraits(.isImage)
                 .fullScreenCover(isPresented: $viewing) {
-                    ToolImageViewer(image: picture, name: label)
+                    ToolImageViewer(image: picture, name: label, sourcePage: sourcePage)
                 }
             } else {
                 content(phase)

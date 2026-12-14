@@ -20,6 +20,7 @@ struct ToolCallCard: View {
     @State private var background = BackgroundTaskLookup.loading
     @State private var showingApp = false
     @State private var handingOff = false
+    @State private var managingMemory = false
 
     private enum Phase {
         case waiting, running, done, failed, declined, stopped
@@ -48,6 +49,9 @@ struct ToolCallCard: View {
                 ToolApprovalCard(call: call)
             } else if phase == .running, !expanded, !call.liveOutput.isEmpty {
                 ToolTextBox(title: "Output", text: call.liveOutput, followsTail: true)
+            }
+            if call.name == "render_html", phase != .waiting, phase != .declined, let code = call.canvasCode {
+                CanvasCard(code: code, title: call.canvasTitle)
             }
             if expanded, call.name == "update_memory" {
                 memoryDetails
@@ -87,7 +91,8 @@ struct ToolCallCard: View {
         let summary = ToolSummary(
             call: call,
             inProgress: phase == .running || phase == .waiting,
-            didRun: phase != .declined && phase != .stopped
+            didRun: phase != .declined && phase != .stopped,
+            asking: phase == .waiting
         )
         return Button {
             withAnimation(.snappy(duration: 0.25)) { expanded.toggle() }
@@ -208,6 +213,30 @@ struct ToolCallCard: View {
                 .font(.footnote)
                 .foregroundStyle(Theme.mutedForeground)
         }
+        if ToolSummary.memoryCanBeManaged(call) {
+            Button("Manage memories") { managingMemory = true }
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(Theme.link)
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens Settings › Memory")
+                .sheet(isPresented: $managingMemory) {
+                    NavigationStack {
+                        MemorySettingsView(projectID: memoryProjectID)
+                            .toolbar {
+                                ToolbarItem(placement: .confirmationAction) {
+                                    Button("Done") { managingMemory = false }
+                                }
+                            }
+                    }
+                }
+                .presentsOverChat(managingMemory)
+        }
+    }
+
+    /// The project a project-scoped memory was saved for, so its memories open.
+    private var memoryProjectID: String {
+        guard call.argument("scope") == "project", let threadID else { return "" }
+        return app.chat.threads.first { $0.id == threadID }?.projectID ?? ""
     }
 
     /// The task a finished Python or terminal call left running on the
@@ -217,19 +246,37 @@ struct ToolCallCard: View {
         return call.backgroundTaskLabel
     }
 
+    /// The web page a search or page read opened, when it is one to follow.
+    private var pageLink: URL? {
+        guard call.name == "web_search" || call.name == "web_fetch",
+              let text = call.argument("url"), let url = URL(string: text),
+              let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https", url.host() != nil
+        else { return nil }
+        return url
+    }
+
     @ViewBuilder
     private var details: some View {
-        let input = ToolSummary.input(of: call)
+        let input = ToolSummary.fullInput(of: call)
         let knowledge = call.knowledgeResult
         // The background panel shows the output itself.
-        let output = backgroundLabel != nil ? "" : knowledge?.text ?? call.result ?? call.liveOutput
+        let raw = backgroundLabel != nil ? "" : knowledge?.text ?? call.result ?? call.liveOutput
+        let output = call.name == "computer" ? ToolCall.plainComputerResult(raw) : raw
         let sources = knowledge?.sources ?? []
         if input.isEmpty, output.isEmpty, sources.isEmpty, backgroundLabel == nil {
             Text(phase == .running ? "Nothing to show yet." : "This call returned nothing.")
                 .font(.footnote)
                 .foregroundStyle(Theme.mutedForeground)
         }
-        if !input.isEmpty {
+        if call.name == "computer", phase != .waiting, let why = call.computerWhy {
+            Text(why)
+                .font(.subheadline)
+                .foregroundStyle(Theme.foreground)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        if let page = pageLink {
+            ToolLinkBox(title: ToolSummary.inputTitle(of: call), url: page)
+        } else if !input.isEmpty {
             ToolTextBox(title: ToolSummary.inputTitle(of: call), text: input)
         }
         if !sources.isEmpty {
@@ -250,7 +297,8 @@ struct ToolSummary {
 
     /// `didRun` is false for a call that was denied or cut off, which is
     /// named for what it was rather than as something that happened.
-    init(call: ToolCall, inProgress: Bool, didRun: Bool = true) {
+    /// `asking`: the call waits for the user's answer.
+    init(call: ToolCall, inProgress: Bool, didRun: Bool = true, asking: Bool = false) {
         func tense(_ running: String, _ done: String, _ never: String) -> String {
             inProgress ? running : didRun ? done : never
         }
@@ -310,6 +358,17 @@ struct ToolSummary {
             title = inProgress ? (forgetting ? "Forgetting…" : "Remembering…")
                 : didRun ? Self.memoryLabel(of: call, forgetting: forgetting) : "Memory"
             detail = Self.firstLine(Self.memoryFact(of: call))
+        case "render_html":
+            icon = "macwindow"
+            title = tense("Making a canvas", "Made a canvas", "Canvas")
+            detail = nil
+        case "computer":
+            icon = "cursorarrow.rays"
+            title = tense("Using the computer", "Used the computer", "Computer use")
+            // The model's reason is its own claim, so a call waiting for an
+            // answer is named by its steps, as in the web app.
+            let steps = call.computerSteps
+            detail = (asking ? nil : call.computerWhy) ?? (steps.isEmpty ? nil : steps.joined(separator: ", "))
         default:
             if let mcp = ToolEnvelope.mcpTitle(toolName: call.name, provenance: call.provenance) {
                 icon = "server.rack"
@@ -370,7 +429,7 @@ struct ToolSummary {
         guard let result = call.result, call.outcome != .declined,
               !result.hasPrefix("Memory updated:"), !result.hasPrefix("Memory unchanged:") else { return nil }
         if result.hasPrefix("Error: Memory is full.") {
-            return "Your memory is full. Remove a saved memory in Full Studio to make room."
+            return "Your memory is full. Remove a saved memory to make room."
         }
         if result.hasPrefix("Error: Memory changed.") { return "Your saved memories changed. Try again." }
         if result == "Error: Memory is unavailable for this chat." { return "Memory isn't available in this chat." }
@@ -378,6 +437,14 @@ struct ToolSummary {
             return "Open a chat in the relevant project to remember this there."
         }
         return "Nothing was changed. Try again."
+    }
+
+    /// Whether the saved memories are worth opening after this update, as
+    /// the web app offers them: when it changed them or could have.
+    static func memoryCanBeManaged(_ call: ToolCall) -> Bool {
+        guard let result = call.result, call.outcome != .declined else { return false }
+        return ["Memory updated:", "Memory unchanged:", "Error: Memory is full.", "Error: Memory changed."]
+            .contains { result.hasPrefix($0) }
     }
 
     /// What the call was given, in the most readable form for its tool.
@@ -395,14 +462,28 @@ struct ToolSummary {
         case "search_knowledge_base": return call.argument("query") ?? call.formattedArguments
         case "deep_research": return call.argument("question") ?? call.formattedArguments
         case "update_memory": return memoryFact(of: call) ?? call.formattedArguments
+        case "render_html": return call.argument("code") ?? call.formattedArguments
+        case "computer":
+            let steps = call.computerSteps
+            guard !steps.isEmpty else { return call.computerCallAsSent }
+            return steps.joined(separator: "\n") + (call.computerStepsSayAll ? "" : "\n\n" + call.computerCallAsSent)
         default: return call.formattedArguments
         }
+    }
+
+    /// The input with the call as sent under it, where `input` leaves it out.
+    static func fullInput(of call: ToolCall) -> String {
+        let input = input(of: call)
+        guard call.name == "computer", !call.computerSteps.isEmpty, call.computerStepsSayAll else { return input }
+        return input + "\n\n" + call.computerCallAsSent
     }
 
     static func inputTitle(of call: ToolCall) -> String {
         switch call.name {
         case "python": return "Code"
         case "terminal": return "Command"
+        case "render_html": return call.argument("code") != nil ? "HTML" : "Input"
+        case "computer": return call.computerSteps.isEmpty ? "Input" : "Steps"
         case "web_search", "web_fetch": return call.argument("url") != nil ? "Page" : "Search"
         case "search_knowledge_base": return "Search"
         case "deep_research": return call.argument("question") != nil ? "Question" : "Input"
@@ -430,6 +511,8 @@ struct ToolSummary {
         case "deep_research": return "Start deep research on this question?"
         case "update_memory": return forgetsMemory(call) ? "Forget this memory?" : "Save this to memory?"
         case "studio_load_skill": return call.argument("name").map { "Load the skill @\($0)?" } ?? "Load a skill?"
+        case "render_html": return "Show this canvas?"
+        case "computer": return "Use the computer?"
         default:
             if let mcp = ToolEnvelope.mcpTitle(toolName: call.name, provenance: call.provenance) { return "Use \(mcp)?" }
             return "Use \(readableName(call.name).lowercased())?"
@@ -465,7 +548,7 @@ private struct ToolApprovalCard: View {
             }
             let input = ToolSummary.input(of: call)
             if !input.isEmpty {
-                ApprovalPreview(text: input, prose: ToolSummary.inputIsProse(call))
+                ApprovalPreview(text: input, full: ToolSummary.fullInput(of: call), prose: ToolSummary.inputIsProse(call))
             }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) { buttons }
@@ -536,6 +619,8 @@ private struct ToolApprovalCard: View {
 /// What an approval would run, cut to a few lines until asked for all of it.
 private struct ApprovalPreview: View {
     let text: String
+    /// What "Show all" shows, when it is more than `text`.
+    var full: String?
     /// A question or other plain sentences, not code.
     var prose = false
     @State private var showAll = false
@@ -545,11 +630,12 @@ private struct ApprovalPreview: View {
 
     private var isLong: Bool {
         text.utf16.count > 600 || text.split(separator: "\n", omittingEmptySubsequences: false).count > Self.lineLimit
+            || (full.map { $0 != text } ?? false)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(showAll ? String(text.prefix(Self.charLimit)) : text)
+            Text(showAll ? String((full ?? text).prefix(Self.charLimit)) : text)
                 .font(prose ? .footnote : .caption.monospaced())
                 .foregroundStyle(Theme.foreground)
                 .lineLimit(showAll ? nil : Self.lineLimit)
@@ -623,6 +709,38 @@ struct ToolTextBox: View {
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// A web address in the same box, opened as other links in the chat are.
+private struct ToolLinkBox: View {
+    let title: String
+    let url: URL
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Theme.mutedForeground)
+            Link(destination: url) {
+                Text(url.absoluteString)
+                    .font(.caption.monospaced())
+                    .lineLimit(4)
+                    .truncationMode(.middle)
+                    .foregroundStyle(Theme.link)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .contextMenu {
+                Button("Copy link", systemImage: "doc.on.doc") { UIPasteboard.general.url = url }
+                ShareLink(item: url) {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.codeBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
 
@@ -763,7 +881,10 @@ enum ToolImageLoader {
 struct ToolImageViewer: View {
     let image: UIImage
     let name: String
+    /// The page a search picture came from.
+    var sourcePage: URL?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         NavigationStack {
@@ -784,6 +905,12 @@ struct ToolImageViewer: View {
                             Image(systemName: "square.and.arrow.up")
                         }
                         .accessibilityLabel("Share")
+                    }
+                    if let sourcePage {
+                        ToolbarItem(placement: .bottomBar) {
+                            Button("Open source page", systemImage: "safari") { openURL(sourcePage) }
+                                .labelStyle(.titleAndIcon)
+                        }
                     }
                 }
         }
