@@ -63,6 +63,12 @@ Native:
   with a play/pause control and elapsed time
 - Regenerate any earlier reply from its "…" menu; the old reply and the turns
   after it stay as another version
+- Edit a finished reply from its "…" menu, as the web app's "Edit response"
+  does: the editor shows thinking in <THINK> tags and each tool card, picture
+  or source as a <TOOL n: name> marker, so they stay where they were. The
+  corrected reply is saved to the server and is what the next turn sends
+- Select text: a reply's "…" menu and a message's long-press menu open the
+  text in a view where any part of it can be selected and copied
 - Tap a sent photo or an image in a reply to open it full screen, with zoom
   and share
 - Thinking from each tool round shows where it happened, between the tool

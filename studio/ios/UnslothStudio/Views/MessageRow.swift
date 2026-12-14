@@ -46,6 +46,7 @@ private struct UserMessageView: View {
     @State private var pendingDeleteCount: Int?
     /// What a rewind to this message would change, while it waits for confirmation.
     @State private var rewindPreview: FileRewind?
+    @State private var selectingText = false
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 6) {
@@ -125,6 +126,8 @@ private struct UserMessageView: View {
             Text(preview.summary)
         }
         .presentsOverChat(rewindPreview != nil)
+        .sheet(isPresented: $selectingText) { SelectTextSheet(text: message.text) }
+        .presentsOverChat(selectingText)
         .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.leading, 56)
     }
@@ -138,6 +141,7 @@ private struct UserMessageView: View {
             } label: {
                 Label("Copy", systemImage: "doc.on.doc")
             }
+            Button { selectingText = true } label: { Label("Select text", systemImage: "text.cursor") }
         }
         if let onEdit {
             Button(action: onEdit) {
@@ -374,6 +378,8 @@ private struct AssistantMessageView: View {
 
     @State private var copied = false
     @State private var showsDetails = false
+    @State private var selectingText = false
+    @State private var editing = false
 
     private var hasAnswer: Bool {
         !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -502,6 +508,10 @@ private struct AssistantMessageView: View {
             ResponseDetailsSheet(message: message)
         }
         .presentsOverChat(showsDetails)
+        .sheet(isPresented: $selectingText) { SelectTextSheet(text: shownText) }
+        .presentsOverChat(selectingText)
+        .sheet(isPresented: $editing) { EditReplySheet(message: message) }
+        .presentsOverChat(editing)
     }
 
     private func replyText(_ text: String) -> some View {
@@ -601,6 +611,19 @@ private struct AssistantMessageView: View {
         Menu {
             if hasText {
                 ReadAloudMenuItem(message: message)
+                Button {
+                    selectingText = true
+                } label: {
+                    Label("Select text", systemImage: "text.cursor")
+                }
+            }
+            if app.chat.canEditReply(message) {
+                Button {
+                    editing = true
+                } label: {
+                    Label("Edit", systemImage: "pencil")
+                }
+                .disabled(app.chat.replyEditIsBlocked(message))
             }
             if !isLast, canRegenerate, message.role == .assistant {
                 Button {
