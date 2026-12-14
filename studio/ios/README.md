@@ -151,6 +151,11 @@ Native:
   answers, or unload any of them on its own. Each chat remembers the loaded
   model it last used and switches back to it with no reload. The model name
   at the top and the context ring follow the chosen model
+- "Keep multiple models loaded" is a switch at the top of the model list,
+  the same server-wide setting as in Full Studio (only the server's owner
+  can change it). While it is on, a model loaded from the phone is added
+  beside the loaded ones instead of replacing the active one. Hidden on a
+  server that does not report the setting
 - Cloud models: chat through the connections saved on the server (OpenAI,
   Anthropic, OpenRouter, another OpenAI-compatible server, and so on) without
   loading anything locally
@@ -438,9 +443,10 @@ server, is listed with a note and will not answer from the phone.
   manual order, and projects pinned or filed in a section there, are not
   followed. Unread marks are per device and are not set by scheduled
   tasks.
-- Turning "Keep multiple models loaded" on or off is done in Full Studio.
-  Loading a model from the phone still replaces the server's active model
-  rather than adding one beside it.
+- "Keep multiple models loaded" is on or off on the phone: choosing
+  between "When they fit" and "Always" is done in Full Studio, and turning
+  it on from the phone does not also turn on "Switch model by request" as
+  Full Studio does.
 - Response length is per device, not per chat. A chat's seed cannot be
   handed back to this device's seed: turning Fixed seed off in This chat
   means a new seed for each reply, as a cleared seed does in the web app. A

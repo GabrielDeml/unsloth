@@ -581,6 +581,9 @@ struct InferenceStatus: Equatable {
     var loaded: [String]
     /// Every model kept in memory, the one this status describes first.
     var servingModels: [LoadedModel]
+    /// Full Studio's "Keep multiple models loaded": "off", "fit" or
+    /// "always". Nil from a server that does not report it.
+    var multiModelMode: String?
     var isVision: Bool
     var isGGUF: Bool
     var isMLX: Bool
@@ -605,6 +608,7 @@ struct InferenceStatus: Equatable {
         ggufVariant = json["gguf_variant"].string
         loading = json["loading"].stringArray
         loaded = json["loaded"].stringArray
+        multiModelMode = json["multi_model_mode"].string
         isVision = json["is_vision"].bool ?? false
         isGGUF = json["is_gguf"].bool ?? false
         isMLX = json["is_mlx"].bool ?? false

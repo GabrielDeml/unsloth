@@ -15,6 +15,29 @@ extension ChatStore {
     /// Whether more than one model is loaded, so the model list offers a choice.
     var choosesAmongLoadedModels: Bool { loadedModels.count > 1 }
 
+    /// Whether the server keeps a model loaded from here beside the others
+    /// (Full Studio's "Keep multiple models loaded" is "When they fit" or
+    /// "Always"). Nil when the server does not report the setting.
+    var keepsModelsLoaded: Bool? { status?.multiModelMode.map { $0 != "off" } }
+
+    /// Turns "Keep multiple models loaded" on or off for the whole server,
+    /// as in Full Studio's Settings. Returns an error message when it was
+    /// not saved; only the server's owner may change it.
+    @discardableResult
+    func setKeepsModelsLoaded(_ keep: Bool) async -> String? {
+        var failure: String?
+        do {
+            // The on/off form, so turning it on keeps an "Always" chosen in
+            // Full Studio. Turning it off makes the server unload the idle
+            // kept models, which the status shows as they go.
+            try await api.send("PUT", "/api/settings/multi-model", body: ["enabled": keep], timeout: 20)
+        } catch {
+            failure = report(error)
+        }
+        await refreshStatus()
+        return failure
+    }
+
     /// The loaded model that answers, when one was picked or there is a
     /// choice: the one picked while it stays loaded, also when it is the
     /// last one (the server's active model was unloaded beside it), else

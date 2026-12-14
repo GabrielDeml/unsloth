@@ -696,6 +696,9 @@ final class ChatStore {
         if let variant { body["gguf_variant"] = variant }
         // As the web app's Hub sends it for an adapter row.
         if model.isAdapter { body["is_lora"] = true }
+        // As the web app sends it while the server keeps several models
+        // loaded: the model is added beside the others instead of replacing them.
+        if keepsModelsLoaded == true { body["alongside"] = true }
         if let options { body.merge(options.requestFields) { _, chosen in chosen } }
         if stoppingReplies { body["force_cancel_active"] = true }
         do {

@@ -17,6 +17,8 @@ struct ModelPickerSheet: View {
     @State private var variantChoice: VariantChoice?
     @State private var resolvingVariants: String?
     @State private var optionsModel: LocalModel?
+    /// "Keep multiple models loaded" while it is being saved.
+    @State private var savingKeepsLoaded: Bool?
     /// Shown inside the sheet: the chat screen's banner is hidden behind it.
     @State private var failure: String?
 
@@ -81,6 +83,9 @@ struct ModelPickerSheet: View {
                 // A search that matches nothing here leaves the section out.
                 if needle.isEmpty || !local.isEmpty {
                     Section {
+                        if needle.isEmpty, let keeps = chat.keepsModelsLoaded {
+                            keepsLoadedToggle(keeps)
+                        }
                         if !chat.models.contains(where: { !$0.isFineTuned }) {
                             Text(isRefreshing ? "Looking for models…" : "No chat models are downloaded on this server yet. Download one from Unsloth Studio on your computer.")
                                 .font(.subheadline)
@@ -92,7 +97,9 @@ struct ModelPickerSheet: View {
                     } header: {
                         Text("On this server")
                     } footer: {
-                        if !chat.models.isEmpty {
+                        if let description = keepsLoadedDescription {
+                            Text(description)
+                        } else if !chat.models.isEmpty {
                             Text("Loading a model replaces the one currently in memory on the server.")
                         }
                     }
@@ -232,6 +239,33 @@ struct ModelPickerSheet: View {
                 }
             }
         }
+    }
+
+    /// Full Studio's "Keep multiple models loaded", saved on the server for
+    /// every device.
+    private func keepsLoadedToggle(_ keeps: Bool) -> some View {
+        Toggle("Keep multiple models loaded", isOn: Binding(
+            get: { savingKeepsLoaded ?? keeps },
+            set: { keep in
+                failure = nil
+                savingKeepsLoaded = keep
+                Task {
+                    failure = await chat.setKeepsModelsLoaded(keep)
+                    savingKeepsLoaded = nil
+                }
+            }
+        ))
+        .disabled(savingKeepsLoaded != nil)
+    }
+
+    /// What loading a model does while models are kept loaded, in Full
+    /// Studio's words for "When they fit" and "Always".
+    private var keepsLoadedDescription: String? {
+        guard chat.keepsModelsLoaded == true else { return nil }
+        if chat.status?.multiModelMode == "always" {
+            return "Loading a model never unloads another. A model that does not fit is not loaded."
+        }
+        return "Loading a model keeps the others when they fit. When they don't, it unloads the ones not in use first, then the active one."
     }
 
     /// Every model the server keeps loaded, each one selectable, when there
