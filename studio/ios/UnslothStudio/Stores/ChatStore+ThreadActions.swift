@@ -319,7 +319,9 @@ enum ChatMarkdown {
                     .joined(separator: "\n")
                 blocks.append("> **Thinking**\n>\n\(quoted)")
             }
-            let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            // A spoken reply's audio is left out, as the web app's export does.
+            let text = AudioPlayerTag.removing(from: message.text, placeholder: "[generated audio omitted]")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
             if !text.isEmpty { blocks.append(text) }
             var attached = message.attachments.map(\.name)
             for part in message.parts {

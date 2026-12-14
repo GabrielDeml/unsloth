@@ -6,7 +6,7 @@ import Foundation
 import NaturalLanguage
 
 /// What a reply sounds like when read aloud: the words it shows, without
-/// Markdown markup, code, math or picture tokens, and the voice to read
+/// Markdown markup, code, math, picture tokens or audio, and the voice to read
 /// them in.
 enum ReplySpeech {
     /// The reply's prose, one block per line. Headings, list items and table
@@ -37,7 +37,7 @@ enum ReplySpeech {
                 }
             }
         }
-        add(MarkdownParser.parse(ToolEnvelope.removingImageTokens(from: markdown)))
+        add(MarkdownParser.parse(ToolEnvelope.removingImageTokens(from: AudioPlayerTag.removing(from: markdown))))
         return lines.filter { !$0.isEmpty }.joined(separator: "\n")
     }
 

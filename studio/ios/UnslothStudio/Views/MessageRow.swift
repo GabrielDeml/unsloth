@@ -26,7 +26,7 @@ struct MessageRow: View, Equatable {
             AssistantMessageView(
                 message: message,
                 isLast: isLast,
-                showRegenerate: isLast && canRegenerate,
+                canRegenerate: canRegenerate,
                 onRegenerate: onRegenerate
             )
         }
@@ -141,7 +141,8 @@ private struct UserMessageView: View {
     }
 }
 
-/// Decodes `data:` URLs locally and loads remote images lazily.
+/// Decodes `data:` URLs locally and loads remote images lazily. Tapping
+/// opens the image full screen.
 struct MessageImage: View {
     let source: String
     /// The side of the square the image fills, in points.
@@ -149,8 +150,24 @@ struct MessageImage: View {
 
     @Environment(\.displayScale) private var displayScale
     @State private var decoded: (key: String, image: UIImage?)?
+    @State private var viewing = false
 
     var body: some View {
+        CroppedBox(side: side) {
+            content
+        }
+        .clipped()
+        .contentShape(Rectangle())
+        .onTapGesture { viewing = true }
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint("Opens the image full screen")
+        .fullScreenCover(isPresented: $viewing) {
+            MessageImageViewer(source: source)
+        }
+        .presentsOverChat(viewing)
+    }
+
+    @ViewBuilder private var content: some View {
         if source.hasPrefix("data:") {
             let key = cacheKey
             Group {
@@ -234,13 +251,92 @@ struct MessageImage: View {
     }
 }
 
+/// As big as the image looks once the caller's frame crops it: the space
+/// offered, and where a side is left open the image's own length, at most
+/// `side`. A filled image spills past its frame, and only what shows should
+/// take taps.
+private struct CroppedBox: Layout {
+    let side: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let natural = subviews.reduce(CGSize.zero) { size, subview in
+            let fits = subview.sizeThatFits(proposal)
+            return CGSize(width: max(size.width, fits.width), height: max(size.height, fits.height))
+        }
+        return CGSize(
+            width: proposal.width ?? min(natural.width, side),
+            height: proposal.height ?? min(natural.height, side)
+        )
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for subview in subviews {
+            subview.place(at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center, proposal: proposal)
+        }
+    }
+}
+
+/// A message's image at full size, decoded off the main thread, in the
+/// zoomable viewer.
+private struct MessageImageViewer: View {
+    let source: String
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var image: UIImage?
+    @State private var failed = false
+
+    var body: some View {
+        if let image {
+            ToolImageViewer(image: image, name: "Image")
+        } else {
+            NavigationStack {
+                Group {
+                    if failed {
+                        ContentUnavailableView("Couldn't open the image", systemImage: "photo")
+                    } else {
+                        ProgressView()
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Theme.background)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Done") { dismiss() }
+                    }
+                }
+            }
+            .task { await load() }
+        }
+    }
+
+    private func load() async {
+        let source = source
+        let loaded = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+            let data: Data?
+            if source.hasPrefix("data:") {
+                data = source.firstIndex(of: ",").flatMap {
+                    Data(base64Encoded: String(source[source.index(after: $0)...]), options: .ignoreUnknownCharacters)
+                }
+            } else if let url = URL(string: source), url.scheme?.hasPrefix("http") == true {
+                data = try? await URLSession.shared.data(from: url).0
+            } else {
+                data = nil
+            }
+            guard let data, let image = UIImage(data: data) else { return nil }
+            return image.preparingForDisplay() ?? image
+        }.value
+        image = loaded
+        failed = loaded == nil
+    }
+}
+
 // MARK: - Assistant
 
 private struct AssistantMessageView: View {
     @Environment(AppModel.self) private var app
     let message: ChatMessage
     let isLast: Bool
-    let showRegenerate: Bool
+    let canRegenerate: Bool
     let onRegenerate: () -> Void
 
     @State private var copied = false
@@ -259,9 +355,18 @@ private struct AssistantMessageView: View {
         }
     }
 
+    /// The answer as Copy, Share and read-aloud take it: no picture tokens
+    /// and no spoken audio.
+    private var shownText: String {
+        ToolEnvelope.removingImageTokens(from: AudioPlayerTag.removing(from: message.text))
+    }
+
     var body: some View {
+        let blocks = Self.thinkingBlocks(in: message.parts)
         VStack(alignment: .leading, spacing: 12) {
-            if !message.reasoning.isEmpty {
+            // One block of thinking is shown above the reply; several, from
+            // rounds of tool calls, each where it happened.
+            if blocks.count <= 1, !message.reasoning.isEmpty {
                 ReasoningView(
                     text: message.reasoning,
                     isThinking: message.isStreaming && !hasAnswer && !hasOpenToolCall,
@@ -269,12 +374,21 @@ private struct AssistantMessageView: View {
                 )
             }
 
-            ForEach(Array(message.parts.enumerated()), id: \.offset) { _, part in
+            ForEach(Array(message.parts.enumerated()), id: \.offset) { offset, part in
                 switch part {
                 case .text(let text):
-                    MarkdownView(text: text, isStreaming: message.isStreaming)
-                        .foregroundStyle(Theme.foreground)
-                        .replyImages(of: message)
+                    if let pieces = AudioPlayerTag.pieces(of: text) {
+                        ForEach(Array(pieces.enumerated()), id: \.offset) { index, piece in
+                            switch piece {
+                            case .text(let markdown):
+                                replyText(markdown)
+                            case .audio(let source):
+                                ReplyAudioView(clipID: "\(message.id)#\(offset)#\(index)", source: source)
+                            }
+                        }
+                    } else {
+                        replyText(text)
+                    }
                 case .toolCall(let call):
                     ToolCallCard(call: call, isStreaming: message.isStreaming, threadID: message.threadID)
                 case .image(let source):
@@ -286,7 +400,14 @@ private struct AssistantMessageView: View {
                         .font(.subheadline)
                         .foregroundStyle(Theme.mutedForeground)
                 case .reasoning:
-                    EmptyView()
+                    if blocks.count > 1, let number = blocks.firstIndex(where: { $0.start == offset }) {
+                        ReasoningView(
+                            text: blocks[number].text,
+                            isThinking: message.isStreaming && blocks[number].end == message.parts.count
+                                && !hasOpenToolCall,
+                            seconds: seconds(ofThinkingBlock: number, of: blocks.count)
+                        )
+                    }
                 }
             }
 
@@ -349,12 +470,55 @@ private struct AssistantMessageView: View {
         .presentsOverChat(showsDetails)
     }
 
+    private func replyText(_ text: String) -> some View {
+        MarkdownView(text: text, isStreaming: message.isStreaming)
+            .foregroundStyle(Theme.foreground)
+            .replyImages(of: message)
+    }
+
+    /// A run of reasoning parts: one block of thinking, as the web app
+    /// counts them.
+    private struct ThinkingBlock {
+        /// The parts it spans.
+        var start: Int
+        var end: Int
+        var texts: [String]
+
+        var text: String { texts.joined(separator: "\n\n") }
+    }
+
+    private static func thinkingBlocks(in parts: [MessagePart]) -> [ThinkingBlock] {
+        var blocks: [ThinkingBlock] = []
+        for (index, part) in parts.enumerated() {
+            guard case .reasoning(let text) = part else { continue }
+            if let last = blocks.last, last.end == index {
+                blocks[blocks.count - 1].end = index + 1
+                blocks[blocks.count - 1].texts.append(text)
+            } else {
+                blocks.append(ThinkingBlock(start: index, end: index + 1, texts: [text]))
+            }
+        }
+        return blocks
+    }
+
+    /// The saved time of one block. A reply saved with only a total has it
+    /// on its last block, as the web app reads it.
+    private func seconds(ofThinkingBlock number: Int, of count: Int) -> Double? {
+        guard let stats = message.stats else { return nil }
+        if stats.reasoningDurations.isEmpty { return number == count - 1 ? stats.reasoningSeconds : nil }
+        guard number < stats.reasoningDurations.count, let seconds = stats.reasoningDurations[number],
+              seconds >= 0 else { return nil }
+        return seconds
+    }
+
     private var actions: some View {
         HStack(spacing: 2) {
             VersionPicker(messageID: message.id)
-            if hasAnswer {
+            let shownText = shownText
+            let hasText = hasAnswer && !shownText.allSatisfy(\.isWhitespace)
+            if hasText {
                 ActionButton(systemImage: copied ? "checkmark" : "doc.on.doc", label: "Copy") {
-                    UIPasteboard.general.string = ToolEnvelope.removingImageTokens(from: message.text)
+                    UIPasteboard.general.string = shownText
                     Haptics.tap()
                     copied = true
                     Task {
@@ -362,7 +526,7 @@ private struct AssistantMessageView: View {
                         copied = false
                     }
                 }
-                ShareLink(item: ToolEnvelope.removingImageTokens(from: message.text)) {
+                ShareLink(item: shownText) {
                     Image(systemName: "square.and.arrow.up")
                         .font(.system(size: 14, weight: .medium))
                         .frame(width: 34, height: 34)
@@ -371,13 +535,13 @@ private struct AssistantMessageView: View {
                 .foregroundStyle(Theme.iconForeground)
                 .accessibilityLabel("Share")
             }
-            if showRegenerate {
+            if isLast && canRegenerate {
                 ActionButton(systemImage: "arrow.clockwise", label: "Regenerate", action: onRegenerate)
             }
             if ReplySpeaker.shared.isReading(message) {
                 StopReadingButton()
             }
-            moreMenu
+            moreMenu(hasText: hasText)
             if let badge = statsBadge {
                 Button {
                     showsDetails = true
@@ -399,10 +563,17 @@ private struct AssistantMessageView: View {
         .padding(.top, -4)
     }
 
-    private var moreMenu: some View {
+    private func moreMenu(hasText: Bool) -> some View {
         Menu {
-            if hasAnswer {
+            if hasText {
                 ReadAloudMenuItem(message: message)
+            }
+            if !isLast, canRegenerate, message.role == .assistant {
+                Button {
+                    app.chat.regenerate(reply: message)
+                } label: {
+                    Label("Regenerate", systemImage: "arrow.clockwise")
+                }
             }
             ForkFromHereButton(message: message)
             Button {

@@ -876,6 +876,18 @@ final class ChatStore {
         startGeneration(thread: thread, unsavedUserMessage: nil)
     }
 
+    /// Replaces an earlier reply, and everything after it, with a fresh reply
+    /// to the same question. The old reply and the turns after it stay on the
+    /// server as another branch.
+    func regenerate(reply: ChatMessage) {
+        guard canSend, hasModel, let thread = currentThread, reply.role == .assistant,
+              let index = messages.firstIndex(where: { $0.id == reply.id }),
+              index > 0, messages[index - 1].role == .user,
+              !refusesImages(in: Array(messages[..<index])) else { return }
+        messages.removeSubrange(index...)
+        startGeneration(thread: thread, unsavedUserMessage: nil)
+    }
+
     /// Replaces a sent message with an edited copy and answers it again. The
     /// original turn and its replies stay on the server as another branch.
     /// Returns whether the edit was accepted.

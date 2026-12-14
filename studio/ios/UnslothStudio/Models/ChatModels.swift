@@ -154,6 +154,9 @@ struct GenerationStats: Equatable {
     var promptTokens: Int?
     var durationSeconds: Double?
     var reasoningSeconds: Double?
+    /// Thinking time of each reasoning block, as the web app saves it; empty
+    /// when only a total is known.
+    var reasoningDurations: [Double?] = []
     var finishReason: String?
 }
 
@@ -349,6 +352,7 @@ struct ChatMessage: Identifiable, Equatable {
                 finishReason: metadata["incomplete"]["reason"].string ?? metadata["stopReason"].string
             )
         }
+        stats?.reasoningDurations = metadata["reasoningDurations"].array.map(\.double)
     }
 
     /// The run id of a reply the server is still writing, or one that ended
@@ -483,7 +487,8 @@ struct ChatMessage: Identifiable, Equatable {
             if let seconds = stats.reasoningSeconds, role == .assistant, !reasoning.isEmpty {
                 let rounded = (seconds * 10).rounded() / 10
                 metadata["reasoningDuration"] = rounded
-                metadata["reasoningDurations"] = [rounded]
+                let perBlock = stats.reasoningDurations.map { $0.map { $0 as Any } ?? NSNull() }
+                metadata["reasoningDurations"] = perBlock.isEmpty ? [rounded] : perBlock
             }
         }
         if role == .assistant, let incompleteReason { metadata["incomplete"] = ["reason": incompleteReason] }

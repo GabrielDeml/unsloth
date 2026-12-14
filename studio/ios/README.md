@@ -59,6 +59,14 @@ Native:
 - Computer-use approvals say why the server is asking (its risks, and apps not
   yet used in the chat) and never offer Always allow, so each computer call is
   answered on its own
+- Spoken replies from audio models, saved in Full Studio, play on the phone
+  with a play/pause control and elapsed time
+- Regenerate any earlier reply from its "…" menu; the old reply and the turns
+  after it stay as another version
+- Tap a sent photo or an image in a reply to open it full screen, with zoom
+  and share
+- Thinking from each tool round shows where it happened, between the tool
+  cards, with its own duration
 - Deleting a chat offers the web app's "Delete files and sandbox folder"
   switch, which starts from the account's "always delete chat files"
   setting
@@ -320,6 +328,12 @@ server, is listed with a note and will not answer from the phone.
   tool card says to open the chat in Full Studio to use them.
 - The web app's "Always allow <app>" for computer use is not offered on the
   phone; every computer-use call that asks is answered on its own.
+- Audio in replies plays only while the app is open. Spoken replies are made
+  in Full Studio; the phone plays the ones saved there but cannot ask a model
+  to speak.
+- Replies written on the phone keep all their thinking in one block above the
+  tool cards; thinking is shown per tool round only for replies saved that
+  way, such as replies written in Full Studio.
 - Compare mode, temporary chats and audio input have no native screen; use
   Full Studio for those. The app is in English only.
 

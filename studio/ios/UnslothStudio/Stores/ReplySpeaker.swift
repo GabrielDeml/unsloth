@@ -55,6 +55,7 @@ final class ReplySpeaker {
         utterance.voice = ReplySpeech.voice(for: ReplySpeech.language(of: text))
         // Spoken audio plays with the ringer switch off, as in other apps
         // that read aloud, and lowers other audio meanwhile.
+        ReplyAudioPlayer.shared.stop()
         let audio = AVAudioSession.sharedInstance()
         try? audio.setCategory(.playback, mode: .spokenAudio, options: .duckOthers)
         try? audio.setActive(true)
@@ -93,7 +94,9 @@ final class ReplySpeaker {
     /// synthesizer can hold the output for a moment after it reports the
     /// end, so a refused release is tried again.
     private func releaseAudio(_ generation: Int, attempt: Int = 0) {
-        guard generation == self.generation, messageID == nil else { return }
+        // A spoken reply's audio may have started meanwhile; releasing
+        // the session would stop it.
+        guard generation == self.generation, messageID == nil, !ReplyAudioPlayer.shared.isPlaying else { return }
         let audio = AVAudioSession.sharedInstance()
         do {
             try audio.setActive(false, options: .notifyOthersOnDeactivation)
