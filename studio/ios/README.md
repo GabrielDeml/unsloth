@@ -288,6 +288,10 @@ Native:
   to the limit and offers Compact now (where the chat menu offers it, and not
   for archived chats). Afterwards it says the chat compacts with the next
   message
+- Select in the chat list also has Move (when the server keeps sections): it
+  files every chosen chat in a section in one step, makes a new section for
+  them, or takes them out. Pinned chats it files lose their pin, as in the web
+  app
 - Deleting a chat offers the web app's "Delete files and sandbox folder"
   switch, which starts from the account's "always delete chat files"
   setting

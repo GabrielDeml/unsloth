@@ -177,7 +177,9 @@ struct SidebarView: View {
             // The new project leads the list; make sure it shows.
             collapsedSections.remove(Self.projectsGroupID)
         }
-        .sectionDialogs(chat: chat, naming: $namingSection, removing: $removingSection)
+        .sectionDialogs(chat: chat, naming: $namingSection, removing: $removingSection) {
+            selection = nil
+        }
         .sheet(item: $projectDetails) { ProjectDetailsSheet(project: $0) }
         .presentsOverChat(projectDetails != nil)
     }
@@ -281,7 +283,25 @@ struct SidebarView: View {
             onMarkUnread: { unread in
                 self.selection = nil
                 chat.setUnread(chosen.flatMap(\.panes), unread)
-            }
+            },
+            move: sectionMove(chosen)
+        )
+    }
+
+    /// Filing the selection in a section, as a chat's own Move to does. A
+    /// pinned chat counts as in none: filing it back there is how it returns.
+    private func sectionMove(_ chosen: [SidebarRow]) -> SidebarSelectionBar.SectionMove? {
+        guard chat.sidebarSections.confirmed != nil else { return nil }
+        let filed = chosen.map { chat.isPinned($0.thread) ? nil : chat.sidebarSections.sectionID(forRow: $0.id) }
+        return SidebarSelectionBar.SectionMove(
+            sections: chat.sidebarSections.sections,
+            current: filed.allSatisfy { $0 == filed.first } ? filed.first ?? nil : nil,
+            anyFiled: filed.contains { $0 != nil },
+            onMove: { sectionID in
+                self.selection = nil
+                chat.move(chosen, toSection: sectionID)
+            },
+            onNewSection: { namingSection = SectionNaming(for: chosen) }
         )
     }
 

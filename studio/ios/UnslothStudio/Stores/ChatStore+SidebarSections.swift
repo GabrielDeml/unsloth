@@ -18,10 +18,10 @@ struct SidebarSections: Equatable {
     /// before it.
     struct Edit: Equatable {
         enum Change: Equatable {
-            /// Files a chat-list row in a section, or takes it out with `nil`.
-            case file(rowID: String, sectionID: String?)
-            /// Makes a section, and files a row in it when one is given.
-            case create(sectionID: String, name: String, rowID: String?)
+            /// Files chat-list rows in a section, or takes them out with `nil`.
+            case file(rowIDs: [String], sectionID: String?)
+            /// Makes a section, and files the rows given in it.
+            case create(sectionID: String, name: String, rowIDs: [String])
             case rename(sectionID: String, name: String)
             case remove(sectionID: String)
             /// Places a section just above or below another one.
@@ -32,13 +32,13 @@ struct SidebarSections: Equatable {
         let id = UUID().uuidString.lowercased()
         let change: Change
         let date = Date()
-        /// The row was pinned and loses its pin with this filing, as in the web app.
-        var unpins = false
+        /// The filed rows that were pinned and lose their pins, as in the web app.
+        var unpins: [String] = []
 
         /// What a failed save says before the server's reason.
         var failure: String {
             switch change {
-            case .file: "Couldn't move the chat. "
+            case let .file(rowIDs, _): rowIDs.count == 1 ? "Couldn't move the chat. " : "Couldn't move the chats. "
             case .create: "Couldn't create the section. "
             case .rename: "Couldn't rename the section. "
             case .remove: "Couldn't remove the section. "
@@ -46,17 +46,16 @@ struct SidebarSections: Equatable {
             }
         }
 
-        /// The row this edit files, and where, when it also takes the row's
-        /// pin and the filing still lands in `layout`.
-        func unpinFiling(in layout: JSONValue) -> (rowID: String, sectionID: String)? {
-            let filing: (String, String)
+        /// The rows this edit files that also lose their pins, and where,
+        /// when the filing still lands in `layout`.
+        func unpinFilings(in layout: JSONValue) -> [(rowID: String, sectionID: String)] {
+            let sectionID: String
             switch change {
-            case let .file(rowID, sectionID?): filing = (rowID, sectionID)
-            case let .create(sectionID, _, rowID?): filing = (rowID, sectionID)
-            default: return nil
+            case let .file(_, id?), let .create(id, _, _): sectionID = id
+            default: return []
             }
-            guard unpins, applied(to: layout)["sectionByChatId"][filing.0].string == filing.1 else { return nil }
-            return filing
+            let chats = applied(to: layout)["sectionByChatId"]
+            return unpins.filter { chats[$0].string == sectionID }.map { ($0, sectionID) }
         }
 
         /// `layout` with this change made as the web app makes it.
@@ -79,17 +78,20 @@ struct SidebarSections: Equatable {
             }
             var order = SidebarSections.savedOrder(of: layout)
             switch change {
-            case let .file(rowID, sectionID):
+            case let .file(rowIDs, sectionID):
                 if let sectionID, sections[sectionID] == nil { return layout }
-                file(rowID, in: sectionID)
-            case let .create(sectionID, name, rowID):
+                // Rows already there are left as they are, as in the web app.
+                for rowID in rowIDs where chats[rowID]?.string != sectionID {
+                    file(rowID, in: sectionID)
+                }
+            case let .create(sectionID, name, rowIDs):
                 // Above the other sections, as in the web app.
                 let at = order.firstIndex { sections[$0] != nil } ?? (order.firstIndex(of: "pinned") ?? -1) + 1
                 order.insert(sectionID, at: at)
                 sections[sectionID] = .object([
                     "name": .string(name), "sort": .string("manual"), "createdAt": now, "modifiedAt": now,
                 ])
-                if let rowID { file(rowID, in: sectionID) }
+                for rowID in rowIDs { file(rowID, in: sectionID) }
             case let .rename(sectionID, name):
                 guard case .object(var section)? = sections[sectionID], section["name"]?.string != name else { return layout }
                 section["name"] = .string(name)
@@ -191,10 +193,10 @@ struct SidebarSections: Equatable {
         let before = base["sectionByChatId"].object ?? [:]
         let after = layout["sectionByChatId"].object ?? [:]
         var moved = Set(before.keys).union(after.keys).filter { before[$0] != after[$0] }
-        let unpin = edit.unpinFiling(in: base)
-        // Sent even when the row was filed there already, so the server files
+        let unpins = edit.unpinFilings(in: base)
+        // Sent even when a row was filed there already, so the server files
         // it back there however other devices moved it since.
-        if let unpin { moved.insert(unpin.rowID) }
+        moved.formUnion(unpins.map(\.rowID))
         func compact(_ layout: JSONValue, _ chats: [String: JSONValue]) -> [String: Any] {
             [
                 "sections": (layout["sections"].object ?? [:]).mapValues(\.any),
@@ -211,7 +213,7 @@ struct SidebarSections: Equatable {
                 "sectionId": NSNull(), "id": sectionID, "targetId": targetID, "edge": below ? "bottom" : "top",
             ] as [String: Any]]
         }
-        if let unpin {
+        for unpin in unpins {
             orderMoves.append([
                 "sectionId": unpin.sectionID, "id": unpin.rowID, "targetId": NSNull(), "edge": "bottom",
                 "afterUnpin": true, "unpinKind": "chat",
@@ -250,21 +252,37 @@ extension ChatStore {
     /// pinned chat filed in a section loses its pin, as in the web app, or
     /// Pinned keeps showing it; filing it in its own section brings it back there.
     func move(_ thread: ChatThread, toSection sectionID: String?) {
-        let unpins = sectionID != nil && isPinned(thread)
-        guard unpins || sidebarSections.sectionID(forRow: thread.rowID) != sectionID else { return }
-        if editSections(.file(rowID: thread.rowID, sectionID: sectionID), unpins: unpins), unpins {
-            setPinned(thread, false)
+        move([SidebarRow(panes: [thread])], toSection: sectionID)
+    }
+
+    /// Files chat-list rows in a section, or takes them out with `nil`, each
+    /// as `move(_:toSection:)` files one, in one write.
+    func move(_ rows: [SidebarRow], toSection sectionID: String?) {
+        let pinned = sectionID == nil ? [] : rows.map(\.thread).filter(isPinned)
+        let moving = rows.filter { row in
+            pinned.contains { $0.rowID == row.id } || sidebarSections.sectionID(forRow: row.id) != sectionID
+        }
+        guard !moving.isEmpty else { return }
+        if editSections(.file(rowIDs: moving.map(\.id), sectionID: sectionID), unpins: pinned.map(\.rowID)) {
+            setPinned(pinned, false)
         }
     }
 
     /// Makes a section, as the web app's "New section", and files the row in it.
     func move(_ thread: ChatThread, toNewSection name: String) {
+        move([SidebarRow(panes: [thread])], toNewSection: name)
+    }
+
+    /// Makes a section, as the web app's "New section", and files the rows in it.
+    func move(_ rows: [SidebarRow], toNewSection name: String) {
         let name = SidebarSections.cleanName(name)
         guard !name.isEmpty else { return }
-        let unpins = isPinned(thread)
-        if editSections(.create(sectionID: UUID().uuidString.lowercased(), name: name, rowID: thread.rowID), unpins: unpins),
-           unpins {
-            setPinned(thread, false)
+        let pinned = rows.map(\.thread).filter(isPinned)
+        let change = SidebarSections.Edit.Change.create(
+            sectionID: UUID().uuidString.lowercased(), name: name, rowIDs: rows.map(\.id)
+        )
+        if editSections(change, unpins: pinned.map(\.rowID)) {
+            setPinned(pinned, false)
         }
     }
 
@@ -272,7 +290,7 @@ extension ChatStore {
     func createSection(named name: String) {
         let name = SidebarSections.cleanName(name)
         guard !name.isEmpty else { return }
-        editSections(.create(sectionID: UUID().uuidString.lowercased(), name: name, rowID: nil))
+        editSections(.create(sectionID: UUID().uuidString.lowercased(), name: name, rowIDs: []))
     }
 
     /// Opens a new chat that is filed in a section once its first message
@@ -312,7 +330,7 @@ extension ChatStore {
 
     /// False when the server's layout has not been read, so nothing changed.
     @discardableResult
-    private func editSections(_ change: SidebarSections.Edit.Change, unpins: Bool = false) -> Bool {
+    private func editSections(_ change: SidebarSections.Edit.Change, unpins: [String] = []) -> Bool {
         guard sidebarSections.confirmed != nil else { return false }
         sidebarSections.pending.append(SidebarSections.Edit(change: change, unpins: unpins))
         Haptics.tap()
@@ -329,7 +347,7 @@ extension ChatStore {
         var failed = false
         while session == self.session, let edit = sidebarSections.pending.first {
             // An edit whose sections are gone by now changes nothing.
-            if let base = sidebarSections.confirmed, edit.applied(to: base) != base || edit.unpinFiling(in: base) != nil {
+            if let base = sidebarSections.confirmed, edit.applied(to: base) != base || !edit.unpinFilings(in: base).isEmpty {
                 do {
                     let json = try await api.send(
                         "POST", "/api/chat/sidebar-sections",

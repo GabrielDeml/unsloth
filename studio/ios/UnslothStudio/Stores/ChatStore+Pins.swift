@@ -55,8 +55,14 @@ extension ChatStore {
     }
 
     func setPinned(_ thread: ChatThread, _ pinned: Bool) {
-        guard isPinned(thread) != pinned, canPin(thread) else { return }
-        pins.pending.append(PinState.Operation(rowIDs: [thread.rowID], pinned: pinned))
+        setPinned([thread], pinned)
+    }
+
+    /// Pins or unpins several chats in one write.
+    func setPinned(_ threads: [ChatThread], _ pinned: Bool) {
+        let rowIDs = threads.filter { isPinned($0) != pinned && canPin($0) }.map(\.rowID)
+        guard !rowIDs.isEmpty else { return }
+        pins.pending.append(PinState.Operation(rowIDs: rowIDs, pinned: pinned))
         Haptics.tap()
         guard !pins.isWriting else { return }
         pins.isWriting = true
