@@ -90,7 +90,10 @@ extension ChatStore {
         case .inherit: resolved.seed = device.seed ?? account.seed
         }
         resolved.maxTokens = device.maxTokens ?? account.maxTokens
-        resolved.reasoningEnabled = own?.reasoningEnabled ?? device.reasoningEnabled ?? account.reasoningEnabled ?? true
+        // The account's value is whatever the web app last ran with, so a
+        // small Qwen's own default goes before it, as a load does there.
+        resolved.reasoningEnabled = own?.reasoningEnabled ?? device.reasoningEnabled
+            ?? (modelStartsWithThinkingOff ? false : account.reasoningEnabled ?? true)
         resolved.reasoningEffort = own?.reasoningEffort ?? device.reasoningEffort ?? account.reasoningEffort
         resolved.fastMode = account.fastMode
         return resolved
@@ -331,6 +334,12 @@ extension ChatStore {
 
     /// Thinking on or off for the open chat, or for new chats when none is open.
     func setThinking(_ enabled: Bool) {
+        if enabled {
+            turnSearchOffForThinking()
+        } else if preservesThinking == true {
+            // As in the web app: kept thinking means nothing with thinking off.
+            Task { await setPreserveThinking(false) }
+        }
         if let thread = currentThread {
             guard enabled != thinkingEnabled else { return }
             updateSettings(["reasoningEnabled": .bool(enabled)], ofThread: thread.id)

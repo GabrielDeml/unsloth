@@ -49,6 +49,7 @@ extension ChatStore {
             setThinking(false)
             return
         }
+        turnSearchOffForThinking()
         if let thread = currentThread {
             var changes: [String: JSONValue] = [:]
             if level != chosenReasoningEffort { changes["reasoningEffort"] = .string(level) }
@@ -57,6 +58,86 @@ extension ChatStore {
         } else {
             settings.reasoningEffort = level
             settings.reasoningEnabled = true
+        }
+    }
+
+    // MARK: Defaults and linked switches
+
+    /// The loaded model is a small Qwen3.5 or Qwen3.6, which starts with
+    /// thinking off unless the user chose otherwise, as in the web app.
+    var modelStartsWithThinkingOff: Bool {
+        samplingModelID.map(Self.startsWithThinkingOff) ?? false
+    }
+
+    /// Qwen3.5 / Qwen3.6 models of 9B or smaller, by the size in their name
+    /// (use-chat-model-runtime.ts). "Qwen3.5" alone names no size.
+    nonisolated static func startsWithThinkingOff(_ modelID: String) -> Bool {
+        let id = modelID.lowercased()
+        guard id.contains("qwen3.5") || id.contains("qwen3.6"),
+              let size = try? NSRegularExpression(pattern: #"(?:^|[-_.])(\d+\.?\d*)\s*([bm])(?:$|[-_.])"#)
+        else { return false }
+        // The last path segment that names a size; the trailing boundary stops "8bit".
+        let segments = id.replacingOccurrences(of: "\\", with: "/").split(separator: "/", omittingEmptySubsequences: false)
+        for segment in segments.reversed() {
+            let text = String(segment)
+            guard let match = size.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+                  let number = Range(match.range(at: 1), in: text).flatMap({ Double(text[$0]) }),
+                  let unit = Range(match.range(at: 2), in: text) else { continue }
+            return (text[unit] == "m" ? number / 1000 : number) <= 9
+        }
+        return false
+    }
+
+    /// Kimi searches the web with thinking off, so there the two switches
+    /// turn each other off, as in the web app.
+    var searchExcludesThinking: Bool {
+        guard let cloudModel else { return false }
+        return CloudReasoningRules.kimiSearchExcludesThinking(providerType: cloudModel.providerType, modelID: cloudModel.modelID)
+    }
+
+    /// Before thinking is turned on: switches web search off where the
+    /// model cannot do both.
+    func turnSearchOffForThinking() {
+        guard searchExcludesThinking, isToolOnHere(.webSearch) else { return }
+        setTool(.webSearch, on: false)
+        // Web search is out of sight in the Tools menu.
+        showSearchThinkingNotice("Web search is off: Kimi can't search the web while it thinks.")
+    }
+
+    static let searchStopsThinkingNotice = "Thinking is off: Kimi can't think while it searches the web."
+
+    func showSearchThinkingNotice(_ text: String) {
+        noticeText = text
+        banner = text
+    }
+
+    /// The web app's "Preserve thinking", one switch for the account: earlier
+    /// replies' thinking stays in the prompt. `nil` where the model in use
+    /// cannot keep it: a loaded model whose template has no such option, or
+    /// a connection other than llama.cpp, vLLM or another Studio.
+    var preservesThinking: Bool? {
+        if let cloudModel {
+            guard ["llama_cpp", "vllm", "unsloth_studio"].contains(cloudModel.providerType) else { return nil }
+            return accountChatDefaults.preserveThinking ?? false
+        }
+        guard let status, status.hasModel, status.supportsPreserveThinking else { return nil }
+        return accountChatDefaults.preserveThinking ?? status.preserveThinkingDefault
+    }
+
+    /// Saved for the account, as the web app saves it. Turning it on for a
+    /// loaded model turns thinking on too.
+    func setPreserveThinking(_ on: Bool) async {
+        guard preservesThinking != on else { return }
+        if on, cloudModel == nil, reasoningControls?.showsToggle == true { setThinking(true) }
+        let session = self.session
+        let previous = accountChatDefaults.preserveThinking
+        accountChatDefaults.preserveThinking = on
+        do {
+            try await api.send("PUT", "/api/chat/settings", body: ["preserveThinking": on], timeout: 20)
+        } catch {
+            guard session == self.session else { return }
+            accountChatDefaults.preserveThinking = previous
+            report(error, prefix: "Couldn't change Preserve thinking. ")
         }
     }
 

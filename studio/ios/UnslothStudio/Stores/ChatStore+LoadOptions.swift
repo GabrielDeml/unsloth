@@ -10,6 +10,10 @@ struct LoadOptions: Equatable {
     var contextLength = 0
     /// llama.cpp's KV cache type for both K and V; `nil` is the server's choice.
     var cacheType: String?
+    /// llama-server's thinking tokens per reply; -1 is unlimited.
+    var reasoningBudget = -1
+    /// The saved budget, which a load uses unless another is sent.
+    private var savedReasoningBudget = -1
 
     /// The cache types the web app offers on every GPU backend.
     static let cacheTypes = ["f16", "bf16", "q8_0", "q4_0", "q4_1", "q5_0", "q5_1", "f32"]
@@ -21,8 +25,14 @@ struct LoadOptions: Equatable {
     /// MAX_REQUESTABLE_CONTEXT); some models declare far larger windows.
     static let maxContext = 1_048_576
 
+    /// The load request's largest budget.
+    static let maxReasoningBudget = 2_147_483_647
+
     var requestFields: [String: Any] {
-        ["max_seq_length": contextLength, "cache_type_kv": cacheType ?? NSNull()]
+        var fields: [String: Any] = ["max_seq_length": contextLength, "cache_type_kv": cacheType ?? NSNull()]
+        // Sent only when changed: the server applies the saved one itself.
+        if reasoningBudget != savedReasoningBudget { fields["reasoning_budget"] = reasoningBudget }
+        return fields
     }
 
     init(contextLength: Int = 0, cacheType: String? = nil) {
@@ -39,6 +49,8 @@ struct LoadOptions: Equatable {
         let stored = saved["max_seq_length"].int ?? 0
         contextLength = min(max(0, manualAutoLayers ? explicit : (stored > 0 ? stored : explicit)), Self.maxContext)
         cacheType = saved["kv_cache_dtype"].string.flatMap { $0.isEmpty ? nil : $0 }
+        savedReasoningBudget = saved["reasoning_budget"].int.map { min(max($0, -1), Self.maxReasoningBudget) } ?? -1
+        reasoningBudget = savedReasoningBudget
     }
 
     /// Context lengths to choose from: powers of two from 2K up to the

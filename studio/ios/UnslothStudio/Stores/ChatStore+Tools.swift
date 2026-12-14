@@ -259,14 +259,19 @@ extension ChatStore {
         } else if on, tool != .webFetch {
             changes[.deepResearch] = false
         }
+        // Kimi searches with thinking off: search on turns thinking off, and off turns it back on.
+        let kimiThinking = tool == .webSearch && searchExcludesThinking ? !on : nil
+        let stopsThinking = kimiThinking == false && reasoningControls?.showsToggle == true && thinkingEnabled
         if let thread = currentThread {
             guard on != isToolOn(tool, threadID: thread.id) else { return }
-            updateSettings(
-                Dictionary(uniqueKeysWithValues: changes.map { ($0.key.rawValue, JSONValue.bool($0.value)) }),
-                ofThread: thread.id
-            )
+            var fields = Dictionary(uniqueKeysWithValues: changes.map { ($0.key.rawValue, JSONValue.bool($0.value)) })
+            if let kimiThinking { fields["reasoningEnabled"] = .bool(kimiThinking) }
+            updateSettings(fields, ofThread: thread.id)
+            if stopsThinking { showSearchThinkingNotice(Self.searchStopsThinkingNotice) }
             return
         }
+        if let kimiThinking { settings.reasoningEnabled = kimiThinking }
+        if stopsThinking { showSearchThinkingNotice(Self.searchStopsThinkingNotice) }
         for (tool, on) in changes {
             switch tool {
             case .webSearch: settings.webSearchEnabled = on

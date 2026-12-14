@@ -125,6 +125,8 @@ struct AccountChatDefaults: Equatable {
     var systemVariables: String?
     var reasoningEnabled: Bool?
     var reasoningEffort: String?
+    /// The web app's "Preserve thinking"; `nil` follows the loaded model.
+    var preserveThinking: Bool?
     var sampling: [SamplingKey: Double] = [:]
     var maxTokens: Int?
     var seed: Int?
@@ -157,6 +159,7 @@ struct AccountChatDefaults: Equatable {
         searchImages = settings["searchImages"] == .bool(true)
         reasoningEnabled = settings["reasoningEnabled"].bool
         reasoningEffort = settings["reasoningEffort"].string
+        preserveThinking = settings["preserveThinking"].bool
         maxToolCalls = settings["maxToolCallsPerMessage"].int.flatMap { $0 >= 0 ? $0 : nil }
         toolCallTimeout = settings["toolCallTimeout"].int.flatMap { $0 >= 1 ? $0 : nil }
         autoHealToolCalls = settings["autoHealToolCalls"].bool

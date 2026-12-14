@@ -207,6 +207,13 @@ enum CloudReasoningRules {
         return model == "minimax-m3" ? .onOff(canTurnOff: true) : nil
     }
 
+    /// Kimi's web search needs thinking off, except on kimi-k3, which
+    /// cannot stop thinking (`kimiSearchExcludesThinking`).
+    static func kimiSearchExcludesThinking(providerType: String, modelID: String) -> Bool {
+        providerType == "kimi"
+            && !matches(modelID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), #"^kimi-k3(?:$|[.-])"#)
+    }
+
     private static func kimi(_ model: String) -> CloudReasoning? {
         if matches(model, #"^kimi-k3(?:$|[.-])"#) {
             // The API's own default; a chat's medium would clamp down to low.

@@ -670,6 +670,9 @@ struct InferenceStatus: Equatable {
     var reasoningEffortLevels: [String]
     var reasoningEffortDefault: String?
     var reasoningAlwaysOn: Bool
+    /// The template can keep earlier replies' thinking (`preserve_thinking`).
+    var supportsPreserveThinking: Bool
+    var preserveThinkingDefault: Bool
     var supportsTools: Bool
 
     init(json: JSONValue) {
@@ -695,6 +698,8 @@ struct InferenceStatus: Equatable {
         reasoningEffortLevels = json["reasoning_effort_levels"].stringArray
         reasoningEffortDefault = json["reasoning_effort_default"].string
         reasoningAlwaysOn = json["reasoning_always_on"].bool ?? false
+        supportsPreserveThinking = json["supports_preserve_thinking"].bool ?? false
+        preserveThinkingDefault = json["preserve_thinking_default"].bool ?? false
         supportsTools = json["supports_tools"].bool ?? false
         servingModels = LoadedModel.list(in: json, activeModel: activeModel, activeQuant: ggufVariant)
     }

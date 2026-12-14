@@ -54,6 +54,21 @@ struct ThisChatSettingsSection: View {
                         get: { chat.thinkingEnabled },
                         set: { chat.setThinking($0) }
                     ))
+                } else if chat.reasoningControls != nil {
+                    LabeledContent("Thinking", value: "Always on")
+                }
+                if chat.preservesThinking != nil {
+                    Toggle(isOn: Binding(
+                        get: { chat.preservesThinking ?? false },
+                        set: { on in Task { await chat.setPreserveThinking(on) } }
+                    )) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Preserve thinking")
+                            Text("Keeps earlier replies' thinking in the prompt. Applies to every chat.")
+                                .font(.caption)
+                                .foregroundStyle(Theme.mutedForeground)
+                        }
+                    }
                 }
 
                 // Some cloud models take none of these and no seed.

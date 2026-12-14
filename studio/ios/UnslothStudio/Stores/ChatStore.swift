@@ -947,6 +947,8 @@ final class ChatStore {
     func select(_ modelID: String, in connection: ProviderConnection) {
         stop()
         adoptCloudModel(modelID, in: connection)
+        // As in the web app, a Kimi model starts thinking rather than searching.
+        turnSearchOffForThinking()
         Haptics.success()
         if let currentThreadID { rememberModel(inThread: currentThreadID) }
     }
@@ -1347,7 +1349,7 @@ final class ChatStore {
             uncapped: cloudModel == nil && status?.isGGUF == true && accountChatDefaults.autoCompactEnabled
         )
         // Earlier thinking always goes back to the server's own model.
-        let replaysReasoning = cloudModel.map(Self.replaysReasoning) ?? true
+        let replaysReasoning = cloudModel.map { Self.replaysReasoning($0) || preservesThinking == true } ?? true
         // As in the web app, a reply with nothing for the model is left out
         // with the question it answered, so turns still alternate; the last
         // question stays.
@@ -1469,6 +1471,7 @@ final class ChatStore {
                     payload["reasoning_effort"] = effort
                 }
             }
+            if let preserve = preservesThinking { payload["preserve_thinking"] = preserve }
             return payload
         }
 
@@ -1485,14 +1488,13 @@ final class ChatStore {
                 payload["enable_thinking"] = thinking.on
             }
         }
+        if let preserve = preservesThinking { payload["preserve_thinking"] = preserve }
         return payload
     }
 
-    /// Whether earlier replies' thinking goes back to a cloud model: only to
-    /// providers that want every reply back whole (MiniMax, DeepSeek, Kimi
-    /// K3). The web app also sends it to llama.cpp, vLLM and Studio
-    /// connections when its preserve-thinking option is on; the phone has
-    /// no such option and never asks for preserved thinking.
+    /// Whether earlier replies' thinking goes back to a cloud model whatever
+    /// Preserve thinking says: to providers that want every reply back whole
+    /// (MiniMax, DeepSeek, Kimi K3).
     private static func replaysReasoning(_ model: CloudModel) -> Bool {
         switch model.providerType {
         case "minimax", "deepseek": return true

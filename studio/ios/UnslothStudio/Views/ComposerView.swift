@@ -532,6 +532,16 @@ struct ComposerView: View {
                     ToggleChip(title: "Think", systemImage: "lightbulb", isOn: choice.on) {
                         chat.setThinking(!choice.on)
                     }
+                } else {
+                    // The model always thinks: nothing to switch, but it shows.
+                    Label("Thinking", systemImage: "lightbulb")
+                        .font(.subheadline.weight(.medium))
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 36)
+                        .foregroundStyle(Theme.primary)
+                        .background(Theme.primary.opacity(0.14), in: Capsule())
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Thinking always on")
                 }
             } else {
                 let label = ThinkingPicker.label(choice, chat: chat)

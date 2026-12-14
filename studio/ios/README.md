@@ -374,6 +374,19 @@ Native:
   and ranges. It shows when the chat has a retrieval source or its project has
   documents. Changes are saved with the open chat, or with the account when no
   chat is open, as the web app saves them
+- Small Qwen3.5 and Qwen3.6 models (9B or smaller, by the size in the name)
+  start with thinking off, as in the web app; a choice made on this phone
+  still wins
+- A model that always thinks and has no levels shows a "Thinking" chip that
+  cannot be changed, and Settings > This chat says "Always on"
+- Kimi models other than kimi-k3: web search and thinking turn each other off,
+  as in the web app, and a notice says why
+- Preserve thinking: a switch in Settings > This chat under the thinking row,
+  saved to the account as the web app saves it. It shows for a loaded model
+  whose template supports it and for llama.cpp, vLLM and Unsloth Studio
+  connections
+- Load options has a Reasoning budget field (blank for unlimited, 0 turns
+  reasoning off), sent only when changed
 - Deleting a chat offers the web app's "Delete files and sandbox folder"
   switch, which starts from the account's "always delete chat files"
   setting
@@ -924,13 +937,13 @@ service.
   thinking from the server's model catalog only. A model that only the catalog
   bundled with the web app lists gets no thinking control.
 - Thinking and its level are saved per chat, then per device, then for the
-  account, not per model. A saved level a model does not offer is moved to the
-  nearest one it does. Small Qwen3.5/3.6 models start with thinking on, models
-  that always think show no "Always on" note, and the load-time reasoning
-  budget is set in Full Studio.
+  account, not per model: the web app keeps its per-model choices in the
+  browser. A saved level a model does not offer is moved to the nearest one
+  it does. Because new chats share one thinking choice on the device, a Kimi
+  web search change made in a new chat also changes thinking for new chats
+  with other models.
 - Right after a cloud model is chosen, its thinking control appears once the
-  server has answered what the model supports. Turning thinking on for a Kimi
-  model does not switch web search off, as it does in the web app.
+  server has answered what the model supports.
 - The tool-loop settings are read with the account's chat settings, not each
   time Settings opens, so a change made in the web app shows on the phone at
   the next refresh. While MCP is on in the open chat, Max tool calls per
@@ -938,6 +951,10 @@ service.
   cap; the web app's memory of the cap from before MCP is kept in its browser.
 - The web app's OCR scanned pages and Describe figures & charts switches,
   which apply when a document is uploaded, are not on the phone.
+- Preserve thinking can be changed only from Settings > This chat, with a chat
+  open, and is not sent with Deep Research. Load options has no reasoning
+  budget message field, and a budget saved as a --reasoning-budget extra
+  argument is not shown and wins over the field.
 - Response length is per device, not per chat. A chat's seed cannot be
   handed back to this device's seed: turning Fixed seed off in This chat
   means a new seed for each reply, as a cleared seed does in the web app. A
@@ -1064,11 +1081,19 @@ server. These have not been run:
   with the web app's code and run through a small harness, not used in a
   chat. No local model with effort levels (gpt-oss, GLM, DeepSeek) was
   loaded; a local model's Think switch was checked on and off.
-- The Lock Screen widget on a real iPhone, on iPad and in its inline size.
-  On the simulator the round and rectangular sizes were added, a model
-  chosen, and a tap opened a new chat with that model; links for a cloud
-  model, a missing model and no model were opened. A link while signed
-  out or with the app not running was not tried.
+- The Lock Screen widget on a real iPhone and on iPad. On the simulator
+  the round, rectangular and inline sizes were added, a model chosen, and
+  a tap opened a new chat with that model; links for a cloud model, a
+  missing model and no model were opened, also with the app not running
+  and while signed out (the link ran after the sign-in).
+- Of the newer settings: the small-Qwen thinking default and the "Always
+  on" chip (no such model was loaded), Preserve thinking with a local
+  model (the test model's template does not support it; a llama.cpp-style
+  mock connection received preserve_thinking), the Max tool calls row
+  while MCP is on, and a tool-loop or retrieval value in a live tool
+  request. Saving each setting was checked on the server: tool call
+  duration and Preserve thinking with the account, retrieval settings
+  with the chat, and a reasoning budget in the loaded model's status.
 - VoiceOver itself. Labels, values and traits were read from the
   accessibility tree, which is what VoiceOver speaks, but no one listened
   to it.

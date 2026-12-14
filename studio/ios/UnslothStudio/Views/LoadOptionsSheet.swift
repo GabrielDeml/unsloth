@@ -83,6 +83,18 @@ struct LoadOptionsSheet: View {
                         }
                     }
                 }
+                if isReady {
+                    Section {
+                        LabeledContent("Reasoning budget") {
+                            TextField("unlimited", text: reasoningBudgetText)
+                                .keyboardType(.numberPad)
+                                .multilineTextAlignment(.trailing)
+                                .monospacedDigit()
+                        }
+                    } footer: {
+                        Text("Maximum thinking tokens. Leave blank for unlimited; 0 turns reasoning off.")
+                    }
+                }
             }
             .navigationTitle("Load options")
             .navigationBarTitleDisplayMode(.inline)
@@ -104,13 +116,27 @@ struct LoadOptionsSheet: View {
                 guard variantsResolved else { return }
                 await readSaved()
             }
-            .task(id: isReady ? options : nil) {
+            // The budget does not change the memory a load takes.
+            .task(id: isReady ? LoadOptions(contextLength: options.contextLength, cacheType: options.cacheType) : nil) {
                 guard isReady else { return }
                 await refreshEstimate()
             }
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+    }
+
+    /// Blank for unlimited, as in the web app.
+    private var reasoningBudgetText: Binding<String> {
+        Binding(
+            get: { options.reasoningBudget < 0 ? "" : String(options.reasoningBudget) },
+            set: { text in
+                let digits = text.filter { $0.isASCII && $0.isNumber }
+                options.reasoningBudget = digits.isEmpty
+                    ? -1
+                    : min(Int(digits) ?? LoadOptions.maxReasoningBudget, LoadOptions.maxReasoningBudget)
+            }
+        )
     }
 
     @ViewBuilder
