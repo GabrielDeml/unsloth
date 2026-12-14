@@ -290,6 +290,9 @@ extension ChatStore {
         }
         if let user = request.unsavedUserMessage {
             await saveMessage(user)
+        } else if let error = await saveUnsavedMessages(in: thread.id) {
+            // A question asked again after its save failed: the run needs it.
+            report(error, prefix: "Couldn't save to chat history. ")
         }
         await context.value
         await answering.value
@@ -408,7 +411,7 @@ extension ChatStore {
             failed.errorText = "This chat is already writing a reply, maybe on another device. "
                 + "Wait for it to finish, then try again."
         } else {
-            failed.errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            failed.errorText = replyFailureText((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
             report(error)
         }
         unsavedReplyIDs.insert(failed.id)
@@ -706,7 +709,7 @@ extension ChatStore {
             finished.incompleteReason = "cancelled"
         case "failed":
             finished.incompleteReason = "interrupted"
-            finished.errorText = run?.error ?? "The reply stopped before it finished."
+            finished.errorText = replyFailureText(run?.error ?? "The reply stopped before it finished.")
         case "completed":
             finished.incompleteReason = accumulator.finishReason == "length" ? "length" : nil
         default:

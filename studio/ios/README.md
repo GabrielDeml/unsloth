@@ -202,6 +202,13 @@ Native:
 - Replies use the sampling values the web app remembers for the model in use
   ("Remember settings per model"), and the account's tool-call limit, tool
   timeout and tool-call recovery settings
+- A question or reply whose save to chat history failed stays on screen
+  through reloads and is saved again by itself: when the chat is read again,
+  on return to the app, every few seconds while the app is open, and on Try
+  again or the next send
+- When a reply fails because no model is loaded on the server (for example
+  it was unloaded from another device), the app says so in plain words, reads
+  the model status again and offers to load the chat's last model
 - Improve writing: the + menu can have the selected model fix, rephrase or
   shorten the draft (or a sent message being edited), with the web app's
   built-in Improve, Rephrase and Shorten. It is one request outside the chat,
@@ -427,6 +434,13 @@ server, is listed with a note and will not answer from the phone.
   even if the Approvals row shows "Approve for me". A chat saved with a less
   strict mode follows the phone's mode instead. While MCP is on, the phone
   lifts the tool-call limit to its maximum.
+- Messages whose save failed are kept in memory only: quitting the app,
+  signing out or switching servers before they are saved loses them. A
+  live-stream reply (tools, photos) is saved when it ends, not while it
+  streams, so quitting the app mid-reply loses that reply.
+- The model status is not polled while the app is open: a model swapped on
+  another device keeps its old name here until a reply fails, the app
+  returns to the foreground or the model list is opened.
 - Improve writing has only the web app's three built-in choices, not its
   "Describe your change" field or the choices saved in a browser, and the new
   text appears when it is finished instead of streaming into the field.

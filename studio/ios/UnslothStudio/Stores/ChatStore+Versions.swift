@@ -36,6 +36,16 @@ extension ChatStore {
         for message in all where records[message.id] == nil {
             records[message.id] = message
         }
+        // A message whose save failed stays until it is saved again. One the
+        // server lists did reach it (only the answer was lost): its copy wins,
+        // so a later edit is not written over.
+        for message in unsavedMessages.values where message.threadID == threadID {
+            if records[message.id] == nil {
+                records[message.id] = message
+            } else {
+                unsavedMessages[message.id] = nil
+            }
+        }
         for reply in Array(replies.values) + Array(settlingReplies.values) where reply.threadID == threadID {
             if records[reply.assistantID] == nil {
                 guard reply.startedHere else { continue }
@@ -170,7 +180,10 @@ extension ChatStore {
                 "PUT", "/api/chat/threads/\(Self.pathComponent(threadID))/messages",
                 body: ["messages": [Any](), "pruneMissing": true, "deletedMessageIds": removed]
             )
-            guard session == self.session, currentThreadID == threadID else { return }
+            guard session == self.session else { return }
+            // Even with another chat open now, so it is not saved back.
+            for id in removed { unsavedMessages[id] = nil }
+            guard currentThreadID == threadID else { return }
             let all = json["messages"].array.compactMap(ChatMessage.init(json:))
             // A turn sent meanwhile keeps its own branch.
             showStored(all, threadID: threadID, head: messages.last?.id == shownEnd ? head : nil)

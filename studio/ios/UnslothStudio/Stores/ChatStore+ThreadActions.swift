@@ -267,6 +267,8 @@ extension ChatStore {
                 continue
             }
             guard !Task.isCancelled, let revision = json["revision"].int else { continue }
+            // The server can be reached again: saves that failed are made now.
+            if !unsavedMessages.isEmpty { await saveUnsavedMessages() }
             if let historyRevision, historyRevision != revision {
                 await refreshThreads()
             }

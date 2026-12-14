@@ -63,6 +63,8 @@ extension ChatStore {
             query: [URLQueryItem(name: "allowGenerationEdit", value: "true")],
             body: body
         )
+        // A copy kept from a save whose answer was lost must not undo the edit.
+        unsavedMessages[message.id] = nil
         guard var updated = ChatMessage(json: saved) ?? ChatMessage(json: JSONValue(any: body)) else { return }
         updated.errorText = message.errorText
         // This device made the change, so the open chat is not read back.

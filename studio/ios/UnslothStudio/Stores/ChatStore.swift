@@ -70,6 +70,9 @@ final class ChatStore {
     /// Replies of the open chat shown with an error that never reached the
     /// server, so they are not taken as the parent of the next turn.
     @ObservationIgnored var unsavedReplyIDs = Set<String>()
+    /// Messages sent or written here whose save did not reach the server, by
+    /// id. Each is kept on screen and saved again (see saveUnsavedMessages).
+    @ObservationIgnored var unsavedMessages: [String: ChatMessage] = [:]
     let branchHeads = BranchHeads()
 
     /// A user-facing error for the banner; cleared by the view.
@@ -278,6 +281,7 @@ final class ChatStore {
         pendingTitleThreads = []
         deletedThreadIDs = []
         unsyncedThreadIDs = []
+        unsavedMessages = [:]
         resetPins()
         sidebarSections = SidebarSections()
         projects = []
@@ -306,6 +310,8 @@ final class ChatStore {
     func refreshOnForeground() async {
         resumeReplies()
         await refreshStatus()
+        // First, so a chat whose creation failed is in the list read next.
+        await saveUnsavedMessages()
         await refreshThreads()
         await refreshConnections()
         await refreshChatSettings()
@@ -403,6 +409,7 @@ final class ChatStore {
         if showSpinner { isLoadingMessages = true }
         defer { if currentThreadID == threadID { isLoadingMessages = false } }
         let changes = replyChanges[threadID]
+        await saveUnsavedMessages(in: threadID)
         // Opening a chat also reads its own settings: sending waits for both,
         // so a reply never goes out with this device's values in their place.
         async let settingsRead: Void = showSpinner ? loadSettings(ofThread: threadID) : ()
@@ -545,6 +552,7 @@ final class ChatStore {
                 "DELETE", "/api/chat/threads",
                 body: ["ids": ids, "delete_files": deletingFiles]
             )
+            unsavedMessages = unsavedMessages.filter { !idSet.contains($0.value.threadID) }
             for id in ids {
                 drafts.remove(for: id)
                 compaction.forget(id)
@@ -1153,7 +1161,7 @@ final class ChatStore {
             finished.incompleteReason = stats.finishReason
         }
         if let error = outcome.error {
-            finished.errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            finished.errorText = replyFailureText((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
         }
         return (outcome, finished)
     }
@@ -1317,14 +1325,58 @@ final class ChatStore {
 
     // MARK: Persistence
 
+    /// Saves a message, with any earlier one of its chat whose save failed.
     func saveMessage(_ message: ChatMessage) async {
-        await persist {
-            try await self.api.send(
-                "PUT",
-                "/api/chat/threads/\(Self.pathComponent(message.threadID))/messages/\(Self.pathComponent(message.id))",
-                body: message.storagePayload
-            )
+        unsavedMessages[message.id] = message
+        if let error = await saveUnsavedMessages(in: message.threadID) {
+            report(error, prefix: "Couldn't save to chat history. ")
         }
+    }
+
+    /// Saves again the messages whose save failed, of one chat or of all,
+    /// oldest first so a question goes before its reply; a chat whose
+    /// creation failed is created first. Stops at the first that fails on
+    /// the way and returns why; one the server refuses is let go.
+    @discardableResult
+    func saveUnsavedMessages(in threadID: String? = nil) async -> Error? {
+        let session = self.session
+        let pending = unsavedMessages.values
+            .filter { threadID == nil || $0.threadID == threadID }
+            .sorted { $0.createdAt < $1.createdAt }
+        var failure: Error?
+        for message in pending {
+            guard session == self.session, unsavedMessages[message.id] == message,
+                  !deletedThreadIDs.contains(message.threadID) else { continue }
+            // Not cut short when the reply is stopped or the chat left:
+            // history writes still matter.
+            let save = Task { [api] in
+                if self.unsyncedThreadIDs.contains(message.threadID),
+                   let thread = self.threads.first(where: { $0.id == message.threadID }) {
+                    _ = try await self.createOnServer(thread)
+                    self.unsyncedThreadIDs.remove(message.threadID)
+                }
+                guard session == self.session else { return }
+                _ = try await api.send(
+                    "PUT",
+                    "/api/chat/threads/\(Self.pathComponent(message.threadID))/messages/\(Self.pathComponent(message.id))",
+                    body: message.storagePayload
+                )
+            }
+            do {
+                try await save.value
+                guard session == self.session else { return nil }
+                // A newer copy saved meanwhile stays until it is saved itself.
+                if unsavedMessages[message.id] == message { unsavedMessages[message.id] = nil }
+            } catch {
+                guard session == self.session else { return nil }
+                guard case APIError.server(let status, _) = error, (400..<500).contains(status),
+                      status != 408, status != 429 else { return error }
+                // Refused rather than lost on the way: another try would not help.
+                unsavedMessages[message.id] = nil
+                failure = error
+            }
+        }
+        return failure
     }
 
     func touchThread(_ threadID: String) async {
@@ -1467,9 +1519,34 @@ final class ChatStore {
                 break
             }
         }
-        let description = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        let description = Self.plainFailure((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
         banner = prefix + description
         return prefix + description
+    }
+
+    /// The server's refusal when no model is loaded, put plainly.
+    static func plainFailure(_ message: String) -> String {
+        message.hasPrefix("No model loaded") ? "No model is loaded on the server. Load one to continue." : message
+    }
+
+    /// What a failed reply says. When no model was loaded (it was unloaded
+    /// on another device, say), the status is read again, so the top bar
+    /// and the composer show that, and the open chat offers its model to load.
+    func replyFailureText(_ message: String) -> String {
+        let plain = Self.plainFailure(message)
+        guard plain != message else { return message }
+        // A load started here reads the status itself once it ends.
+        guard loadProgress == nil else { return plain }
+        let session = self.session
+        Task {
+            await refreshStatus()
+            // While a model loads (from another device, say), Load is not offered over it.
+            guard session == self.session, !hasModel, loadProgress == nil, status?.loading.isEmpty ?? true,
+                  let thread = currentThread,
+                  !thread.modelID.isEmpty, CloudModel.parseThreadModelID(thread.modelID) == nil else { return }
+            modelHint = ChatModelHint(threadID: thread.id, modelID: thread.modelID, variant: thread.modelGgufVariant)
+        }
+        return plain
     }
 
     static func pathComponent(_ value: String) -> String {
