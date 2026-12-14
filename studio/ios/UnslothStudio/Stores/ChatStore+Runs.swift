@@ -412,7 +412,7 @@ extension ChatStore {
                 + "Wait for it to finish, then try again."
         } else {
             failed.errorText = replyFailureText((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
-            report(error)
+            reportFailure(error, of: failed)
         }
         unsavedReplyIDs.insert(failed.id)
         showUpdate(failed)
@@ -427,21 +427,27 @@ extension ChatStore {
             showUpdate(reply.message)
         }
         if reply.stopRequested { await cancelRun(reply) }
-        guard let finished = await followAndSettle(reply),
-              !deletedThreadIDs.contains(request.thread.id) else { return }
-        await touchThread(request.thread.id)
-        if reply.run?.status == "completed", pendingTitleThreads.contains(request.thread.id) {
-            await generateTitle(for: request.thread.id, question: request.firstQuestion, reply: finished.text)
+        var title: Task<Void, Never>?
+        let finished = await followAndSettle(reply) { finished in
+            guard reply.run?.status == "completed" else { return }
+            title = startTitle(threadID: request.thread.id, question: request.firstQuestion, reply: finished)
         }
+        if finished != nil, !deletedThreadIDs.contains(request.thread.id) {
+            await touchThread(request.thread.id)
+        }
+        await title?.value
     }
 
     /// The live stream: what the app did before chat runs. It cannot be
-    /// picked up again, so it is saved from here when it ends.
+    /// picked up again, so it is saved from here while it streams and when
+    /// it ends.
     func streamLive(_ reply: ReplyFollower, request: ReplyRequest) async {
         reply.isLive = true
         reply.looksUpPictures = Self.mayLookUpPictures(payload: request.payload, history: reply.history)
         let seeded = reply.continuation.map { _ in reply.accumulator.parts(final: true) }
+        let checkpoints = saveWhileStreaming(reply, seeded: seeded)
         let (outcome, streamed) = await runStream(payload: request.payload, reply: reply)
+        checkpoints.cancel()
         guard owns(reply) else { return }
         var finished = streamed
         beginSettling(reply)
@@ -475,21 +481,82 @@ extension ChatStore {
             forgetUnsavedHead(finished.id, threadID: thread.id, fallback: reply.history.last?.id)
         }
         guard !deletedThreadIDs.contains(thread.id) else { return endReply(reply) }
+        let completed = outcome.error == nil && !outcome.cancelled
+        let title = completed ? startTitle(threadID: thread.id, question: request.firstQuestion, reply: finished) : nil
         if !finished.isEmpty {
-            finished = await addingSubjectPictures(to: finished, of: reply, completed: outcome.error == nil && !outcome.cancelled)
+            finished = await addingSubjectPictures(to: finished, of: reply, completed: completed)
             // Sign-out, a server change or deleting the chat during the lookup drops the reply.
             guard owns(reply) else { return }
+            // A copy saved while streaming must not land after this one.
+            await checkpoints.value
             await saveMessage(finished)
+            if unsavedMessages[finished.id] == nil { partlySavedReplyIDs.remove(finished.id) }
         }
         await touchThread(thread.id)
         endReply(reply)
 
-        if let error = outcome.error {
-            report(error)
-        } else if !outcome.cancelled, pendingTitleThreads.contains(thread.id) {
-            await generateTitle(for: thread.id, question: request.firstQuestion, reply: finished.text)
-        }
+        if let error = outcome.error { reportFailure(error, of: finished) }
+        await title?.value
         if !outcome.cancelled { notifyIfAway(reply, finished: finished) }
+    }
+
+    /// Saves a live stream's reply every few seconds while it streams, as
+    /// the web app does, so quitting the app or a crash keeps what was
+    /// written. Each copy is marked interrupted, which is how the reply
+    /// reopens on either app if its final save never comes.
+    private func saveWhileStreaming(_ reply: ReplyFollower, seeded: [MessagePart]?) -> Task<Void, Never> {
+        Task { [weak self] in
+            var saved: [MessagePart]?
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(8))
+                guard !Task.isCancelled, let self, self.replies[reply.assistantID] === reply,
+                      !self.deletedThreadIDs.contains(reply.threadID) else { return }
+                let parts = reply.accumulator.parts(final: true)
+                // A continuation that has added nothing yet is not a new version.
+                guard parts != seeded else { continue }
+                var partial = reply.message
+                partial.parts = reply.continuation.map { $0.merged(parts) } ?? parts
+                guard !partial.isEmpty, partial.parts != saved else { continue }
+                partial.isStreaming = false
+                partial.activity = nil
+                partial.incompleteReason = "interrupted"
+                // The chat and the question go first, through the usual
+                // retry. The copy itself is not queued for a retry: a stale
+                // copy sent late could land after the final save.
+                guard await self.saveUnsavedMessages(in: reply.threadID) == nil,
+                      !self.unsyncedThreadIDs.contains(reply.threadID), !Task.isCancelled else { continue }
+                let path = "/api/chat/threads/\(Self.pathComponent(reply.threadID))/messages/\(Self.pathComponent(reply.assistantID))"
+                // Not cancelled with the loop, so the final save can wait for it.
+                let put = Task { [api = self.api] in
+                    // Sign-out, a server change or deleting the chat while
+                    // the question was saved drops the copy.
+                    guard self.replies[reply.assistantID] === reply else { throw CancellationError() }
+                    return try await api.send("PUT", path, body: partial.storagePayload)
+                }
+                if (try? await put.value) != nil {
+                    saved = partial.parts
+                    self.partlySavedReplyIDs.insert(reply.assistantID)
+                }
+            }
+        }
+    }
+
+    /// Titles a new chat from its first reply as soon as the reply's text
+    /// is final; the picture lookup that may follow adds no text.
+    private func startTitle(threadID: String, question: String?, reply: ChatMessage) -> Task<Void, Never>? {
+        guard pendingTitleThreads.contains(threadID), !deletedThreadIDs.contains(threadID) else { return nil }
+        return Task { await generateTitle(for: threadID, question: question, reply: reply.text) }
+    }
+
+    /// A failed reply shows its error inside the reply, so the banner says
+    /// it only when that reply is not on screen.
+    private func reportFailure(_ error: Error, of reply: ChatMessage) {
+        let endsSession = (error as? APIError).map {
+            [.cloudflareAccessRequired, .passwordChangeRequired, .sessionExpired].contains($0)
+        } ?? false
+        guard endsSession || reply.threadID != currentThreadID
+            || !messages.contains(where: { $0.id == reply.id }) else { return }
+        report(error)
     }
 
     // MARK: Picking up replies
@@ -531,7 +598,11 @@ extension ChatStore {
 
     /// Reads a run to its end, then saves the final reply. Returns the
     /// finished reply, or nil when it could not be followed to the end.
-    private func followAndSettle(_ reply: ReplyFollower) async -> ChatMessage? {
+    /// `whenFinal` gets the reply as soon as its text is final, before any
+    /// picture lookup.
+    private func followAndSettle(
+        _ reply: ReplyFollower, whenFinal: (ChatMessage) -> Void = { _ in }
+    ) async -> ChatMessage? {
         let failure = await readRunEvents(reply)
         guard owns(reply) else { return nil }
         beginSettling(reply)
@@ -541,7 +612,7 @@ extension ChatStore {
                 partial.errorText = "The server no longer has this reply."
             } else {
                 partial.errorText = (failure as? LocalizedError)?.errorDescription ?? failure.localizedDescription
-                report(failure)
+                reportFailure(failure, of: partial)
             }
             // Once signed in again, the next load of the chat follows the run again.
             if let error = failure as? APIError,
@@ -555,6 +626,7 @@ extension ChatStore {
         var finished = finalized(reply)
         reply.message = finished
         showUpdate(finished)
+        whenFinal(finished)
         finished = await addingSubjectPictures(to: finished, of: reply, completed: reply.run?.status == "completed")
         if owns(reply), !deletedThreadIDs.contains(reply.threadID), let saved = await settle(reply, finished: finished) {
             finished = saved

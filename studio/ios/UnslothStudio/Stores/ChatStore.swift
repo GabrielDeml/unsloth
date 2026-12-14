@@ -73,6 +73,9 @@ final class ChatStore {
     /// Messages sent or written here whose save did not reach the server, by
     /// id. Each is kept on screen and saved again (see saveUnsavedMessages).
     @ObservationIgnored var unsavedMessages: [String: ChatMessage] = [:]
+    /// Live-stream replies the server holds only as a copy saved while they
+    /// streamed, so their final copy in `unsavedMessages` still wins.
+    @ObservationIgnored var partlySavedReplyIDs = Set<String>()
     let branchHeads = BranchHeads()
 
     /// A user-facing error for the banner; cleared by the view.
@@ -282,6 +285,7 @@ final class ChatStore {
         deletedThreadIDs = []
         unsyncedThreadIDs = []
         unsavedMessages = [:]
+        partlySavedReplyIDs = []
         resetPins()
         sidebarSections = SidebarSections()
         projects = []

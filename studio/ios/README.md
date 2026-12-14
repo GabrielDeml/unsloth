@@ -210,6 +210,11 @@ Native:
   one saved with the account ("Ask for approval", or "Approve for me" when
   the web app approves or runs automatically); until the account has been
   read, every call asks
+- A reply on the live stream (tools, photos) is saved every 8 seconds while
+  it is written, as in the web app; one cut off by quitting the app reopens
+  as interrupted, with Continue, on the phone and in the web app
+- A failed reply shows its error inside the reply; the banner repeats it only
+  when that reply is not on screen
 - Replies use the sampling values the web app remembers for the model in use
   ("Remember settings per model"), and the account's tool-call limit, tool
   timeout and tool-call recovery settings
@@ -449,17 +454,17 @@ server, is listed with a note and will not answer from the phone.
   and the app is in front: leaving the chat, starting another turn or a
   queued follow-up skips the lookup and the reply is saved without them. As
   in the web app there is none for cloud models, chats with documents,
-  retrieval or pictures, Ask for approval, or a stopped or failed reply. A
-  new chat's title can wait up to 15 seconds behind the lookup.
+  retrieval or pictures, Ask for approval, or a stopped or failed reply.
 - A chat the web app saved as "Run automatically" runs as "Approve for me"
   on the phone, which does not offer running without approval. A chat started
   on the phone has no mode of its own until one is picked in it, and the
   account's default mode cannot be changed from the phone. While MCP is on,
   the phone lifts the tool-call limit to its maximum.
 - Messages whose save failed are kept in memory only: quitting the app,
-  signing out or switching servers before they are saved loses them. A
-  live-stream reply (tools, photos) is saved when it ends, not while it
-  streams, so quitting the app mid-reply loses that reply.
+  signing out or switching servers before they are saved loses them.
+  Quitting the app or a crash during a live-stream reply (tools, photos)
+  loses up to its last 8 seconds; unlike the web app, the phone does not save
+  an extra copy when it leaves the foreground.
 - The model status is not polled while the app is open: a model swapped on
   another device keeps its old name here until a reply fails, the app
   returns to the foreground or the model list is opened.

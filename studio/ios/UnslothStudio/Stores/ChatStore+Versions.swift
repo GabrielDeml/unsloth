@@ -38,9 +38,10 @@ extension ChatStore {
         }
         // A message whose save failed stays until it is saved again. One the
         // server lists did reach it (only the answer was lost): its copy wins,
-        // so a later edit is not written over.
+        // so a later edit is not written over. A reply's copy saved while it
+        // streamed is not its final one.
         for message in unsavedMessages.values where message.threadID == threadID {
-            if records[message.id] == nil {
+            if records[message.id] == nil || partlySavedReplyIDs.contains(message.id) {
                 records[message.id] = message
             } else {
                 unsavedMessages[message.id] = nil
