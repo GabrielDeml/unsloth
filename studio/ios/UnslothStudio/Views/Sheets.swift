@@ -753,6 +753,8 @@ struct SettingsSheet: View {
 
                 GlobalSystemPromptSection()
 
+                CustomInstructionsSection()
+
                 Section {
                     TextField(
                         "You are a helpful assistant.",
@@ -881,6 +883,9 @@ struct SettingsSheet: View {
                 }
             }
         }
+        // On the stack, not the form, so coming back from a page here does
+        // not read again and drop what is being typed.
+        .task { await app.chat.refreshChatMemory() }
     }
 
     private var notifications: ReplyNotifications { app.chat.notifications }

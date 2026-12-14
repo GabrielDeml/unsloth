@@ -14,6 +14,9 @@ struct AccountSettings: Equatable {
     var permissionMode: String?
     /// `nil` until read.
     var research: ResearchLimits?
+    /// Read each time Settings opens (see ChatStore+CustomInstructions);
+    /// `nil` until then, and on a server without them.
+    var chatMemory: ChatMemory?
 }
 
 /// What every Deep Research run of the account is held to.

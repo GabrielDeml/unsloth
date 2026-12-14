@@ -53,6 +53,126 @@ struct GlobalSystemPromptSection: View {
     }
 }
 
+// MARK: - Custom instructions
+
+/// The account's AGENTS.md, which every chat reads; the web app's Settings ›
+/// Custom instructions. Read each time Settings opens.
+struct CustomInstructionsSection: View {
+    @Environment(AppModel.self) private var app
+    /// `nil` while unedited.
+    @State private var draft: String?
+    /// The saved text the draft was started from.
+    @State private var base = ""
+    @State private var saving = false
+    @State private var failure: String?
+    /// The instructions changed elsewhere since the draft was started.
+    @State private var conflict = false
+
+    var body: some View {
+        if let memory = app.chat.accountSettings.chatMemory {
+            let text = draft ?? memory.text
+            let bytes = ChatMemory.bytes(text)
+            Section {
+                Toggle("Use in chats", isOn: Binding(
+                    get: { memory.enabled && !memory.lockedByEnvironment },
+                    set: setEnabled
+                ))
+                .disabled(saving || memory.lockedByEnvironment)
+                TextField(
+                    "For example: I write Python and use uv. Keep answers short.",
+                    text: Binding(get: { text }, set: { value in
+                        if draft == nil { base = memory.text }
+                        draft = value
+                        failure = nil
+                    }),
+                    axis: .vertical
+                )
+                .lineLimit(4...12)
+                .disabled(saving)
+                .accessibilityLabel("Custom instructions")
+                if conflict {
+                    FailureRow(text: "Changed in the web app or on another device since you started. Save replaces that version with yours.")
+                    Button("Discard my changes", role: .destructive) {
+                        draft = nil
+                        conflict = false
+                        failure = nil
+                    }
+                    .disabled(saving)
+                }
+                if let failure { FailureRow(text: failure) }
+                HStack {
+                    Button(saving ? "Saving…" : "Save") { save(text) }
+                        .buttonStyle(.borderless)
+                        .disabled(saving || draft == nil || bytes > memory.maxBytes
+                            || ChatMemory.normalized(text) == ChatMemory.normalized(memory.text))
+                    Spacer()
+                    Text(Self.size(bytes, of: memory.maxBytes))
+                        .font(.footnote.monospacedDigit())
+                        .foregroundStyle(bytes > memory.maxBytes ? Theme.destructive : Theme.mutedForeground)
+                }
+            } header: {
+                Text("Custom instructions")
+            } footer: {
+                Text(Self.footer(memory))
+            }
+        }
+    }
+
+    private func setEnabled(_ enabled: Bool) {
+        saving = true
+        failure = nil
+        Task {
+            defer { saving = false }
+            do {
+                try await app.chat.setChatMemoryEnabled(enabled)
+            } catch {
+                failure = describe(error)
+            }
+        }
+    }
+
+    private func save(_ text: String) {
+        saving = true
+        failure = nil
+        Task {
+            defer { saving = false }
+            do {
+                if try await app.chat.saveChatMemoryText(text, editedFrom: base) {
+                    draft = nil
+                    conflict = false
+                } else {
+                    // A second Save replaces the newer version, now that it was said.
+                    base = app.chat.accountSettings.chatMemory?.text ?? base
+                    conflict = true
+                }
+            } catch {
+                failure = describe(error)
+            }
+        }
+    }
+
+    private func describe(_ error: Error) -> String? {
+        if case APIError.server(403, _) = error {
+            return "Couldn't save. The server doesn't let this account change custom instructions."
+        }
+        return failureText(error, chat: app.chat)
+    }
+
+    /// "1.2 / 32 KB", as the web app counts.
+    private static func size(_ bytes: Int, of maxBytes: Int) -> String {
+        let used = (Double(bytes) / 1024).formatted(.number.precision(.fractionLength(0...1)))
+        return "\(used) / \(Int((Double(maxBytes) / 1024).rounded())) KB"
+    }
+
+    private static func footer(_ memory: ChatMemory) -> String {
+        var text = memory.lockedByEnvironment
+            ? "Turned off for this install by UNSLOTH_STUDIO_AGENTS_MD."
+            : "Notes every chat reads, for every model, local or cloud. Chats in a project also read that project's AGENTS.md."
+        if !memory.path.isEmpty { text += " Saved on the server to \(memory.path)." }
+        return text
+    }
+}
+
 // MARK: - Default approval mode
 
 /// The mode new chats start with; the web app's Settings › Permissions.

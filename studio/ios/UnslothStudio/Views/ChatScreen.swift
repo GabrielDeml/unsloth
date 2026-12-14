@@ -734,7 +734,7 @@ private struct TranscriptView: View {
                         .frame(width: isShort ? 56 : 88, height: isShort ? 56 : 88)
                         .padding(.bottom, isShort ? 8 : 14)
                         .accessibilityHidden(true)
-                    WelcomeLine(name: app.greetingName)
+                    WelcomeLine(name: app.greetingName, custom: app.greetingText)
                         .font(.title2.weight(.semibold))
                         .foregroundStyle(Theme.foreground)
                     // Says where the chat will be kept, so the project's

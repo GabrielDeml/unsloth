@@ -32,6 +32,7 @@ final class AppModel {
             bootstrapDeadline = nil
             // The account may not be the one greeted before.
             greetingName = nil
+            greetingText = nil
             enteredChat()
         }
     }
@@ -64,6 +65,9 @@ final class AppModel {
     /// What the empty chat's greeting calls the account: the web profile's
     /// nickname or first name, if it has one.
     private(set) var greetingName: String?
+    /// The greeting text set in the web app's profile, shown in place of
+    /// the picked line.
+    private(set) var greetingText: String?
 
     let api = APIClient()
     let chat: ChatStore
@@ -310,6 +314,12 @@ final class AppModel {
         let raw = nickname.isEmpty ? firstName : nickname
         let name = raw.count > 20 ? String(raw.prefix(20)) + "…" : raw
         greetingName = name.isEmpty ? nil : name
+        // As the web app's resolveGreeting: a text greeting that is shown and set to custom.
+        let customGreeting = profile["showGreetingSloth"].bool != false
+            && profile["greetingStyle"].string == "text" && profile["greetingIcon"].string == "custom"
+        let custom = String((profile["greetingText"].string ?? "").prefix(100))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        greetingText = customGreeting && !custom.isEmpty ? custom : nil
     }
 
     // MARK: Gates

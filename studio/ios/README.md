@@ -269,7 +269,8 @@ Native:
   file is attached to the composer with the usual checks and never sent
   automatically
 - The empty chat greets by time of day, with the account's name when the web
-  profile has one
+  profile has one, or with the custom greeting text set in the web app's
+  profile; greeting images and icons stay in the web app
 - Select in the chat list has Mark, to mark every chosen chat read or unread
 - Settings > Archived chats has a search field and Restore all (asks first,
   with the count)
@@ -309,6 +310,11 @@ Native:
   finished reply's footer names the model that answered
 - Studio's own image and video tools show as "Made an image" and "Made a
   video" cards with the prompt
+- Settings > Custom instructions edits the account's AGENTS.md, the notes
+  every chat reads, with a "Use in chats" switch, a size count against the
+  server's limit and the file's path on the server. Nothing is sent until
+  Save, and a newer copy saved in the web app or on another device is shown
+  before it is replaced
 - Deleting a chat offers the web app's "Delete files and sandbox folder"
   switch, which starts from the account's "always delete chat files"
   setting
@@ -652,9 +658,9 @@ rather than rebuilt natively.
   speech-to-text use the iOS keyboard's dictation. A recording stops,
   keeping what was recorded, when the app leaves the foreground. Clips in
   formats iOS can't play still go to the model.
-- Knowledge bases, skills, AGENTS.md and the global system prompt's custom
-  variables are created and edited in the web app (Full Studio); the phone
-  uses them.
+- Knowledge bases, skills, a project's AGENTS.md and the global system
+  prompt's custom variables are created and edited in the web app (Full
+  Studio); the phone uses them.
 - A section's sort, Mark all as read, New chat in a section and hiding a
   section are set in the web app. Removing a section on the phone asks
   first; there is no Undo as in the web app. A chat filed in a manual-sort

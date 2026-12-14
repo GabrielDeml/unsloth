@@ -5,15 +5,17 @@ import SwiftUI
 
 /// The empty chat's greeting, picked as the web app picks it (`buildWelcome`
 /// in thread.tsx): by the hour, with the account's name on some lines. The
-/// pick is made once, so the line does not change while it is shown.
+/// pick is made once, so the line does not change while it is shown. A
+/// custom greeting set in the web app shows instead.
 struct WelcomeLine: View {
     var name: String?
+    var custom: String?
 
     @State private var hour = Calendar.current.component(.hour, from: .now)
     @State private var rolls = (Double.random(in: 0..<1), Double.random(in: 0..<1))
 
     var body: some View {
-        Text(Self.line(hour: hour, name: name, rolls: rolls))
+        Text(custom ?? Self.line(hour: hour, name: name, rolls: rolls))
             .multilineTextAlignment(.center)
     }
 

@@ -27,7 +27,7 @@ extension ChatStore {
     }
 
     /// Studio's AGENTS.md; for a project, the server adds the project folder's own.
-    private func refreshAgentsMd(project: String?) async {
+    func refreshAgentsMd(project: String?) async {
         let session = self.session
         let query = project.map { [URLQueryItem(name: "project_id", value: $0)] } ?? []
         guard let json = try? await api.send("GET", "/api/chat/agents-md", query: query, timeout: 20),
