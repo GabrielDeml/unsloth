@@ -22,7 +22,11 @@ extension ChatStore {
         if let saved = resolved.reasoningEffort {
             // "none" is the Off stop where thinking can be turned off.
             if saved == "none", controls.showsToggle { choice.on = false }
-            choice.effort = CloudReasoningRules.clamp(saved, to: levels, modelDefault: controls.defaultLevel)
+            // The web app falls back to a local model's default only; a cloud
+            // model's level moves to the nearest one it offers.
+            choice.effort = CloudReasoningRules.clamp(
+                saved, to: levels, modelDefault: cloudModel == nil ? controls.defaultLevel : nil
+            )
         } else if let cloudModel, let reasoning = cloudModel.reasoning {
             choice.effort = CloudReasoningRules.clamp(
                 CloudReasoningRules.startingEffort(reasoning, providerType: cloudModel.providerType, apiType: cloudModel.apiType),
