@@ -154,6 +154,16 @@ Native:
   Google's own API), or when the chat model uses Studio's tools and an image
   or video model is ready in Studio. Off by default; when on, the model can
   answer with a picture, shown on a "Made an image" card
+- MCP App interactive views (ui:// results): the tool card's "Open
+  interactive view" button shows the view in a sheet. It runs in a sandboxed
+  web view that shares no cookies, storage or sign-in with the app, cannot
+  navigate away, and reaches only the network hosts the view declares (none
+  when it declares none). The view gets its tool's input and result, can
+  read its own server's ui:// resources, and can ask to run its own server's
+  tools; where the chat's approval mode asks, you are asked to Allow or Deny
+  with the tool's name and arguments shown. A link it opens goes to the
+  browser after you agree. "Open in Full Studio" in the sheet opens the chat
+  there instead
 - Deep research in the Tools menu (with a model that runs Studio's tools):
   when the model hands your question to Deep Research, the reply becomes a
   research card. Review the plan, edit it (its title and each step's title
@@ -440,9 +450,9 @@ server, is listed with a note and will not answer from the phone.
   blocked websites, MCP search
   sources, model time limit) are set in Full Studio; the phone uses what is
   saved there.
-- MCP App interactive views (ui:// results) are not drawn in the native chat;
-  the tool card's "Open interactive view" button opens the chat in Full
-  Studio, where the view runs.
+- An MCP App interactive view opens in a sheet, not inline in the chat as
+  on the web. There is no "Always allow" for the tools a view asks to run:
+  each call the chat's approval mode asks about is answered on its own.
 - The web app's "Always allow <app>" for computer use is not offered on the
   phone; every computer-use call that asks is answered on its own.
 - Audio in replies plays only while the app is open. Spoken replies are made

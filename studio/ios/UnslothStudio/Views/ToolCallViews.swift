@@ -18,6 +18,8 @@ struct ToolCallCard: View {
 
     @State private var expanded = false
     @State private var background = BackgroundTaskLookup.loading
+    @State private var showingApp = false
+    @State private var handingOff = false
 
     private enum Phase {
         case waiting, running, done, failed, declined, stopped
@@ -146,32 +148,40 @@ struct ToolCallCard: View {
 
     // MARK: Interactive view
 
-    /// MCP App views run in the web app's sandboxed bridge, so the button
-    /// opens Full Studio at this chat, where the card shows the view.
+    /// The MCP App view opens in a sheet, which can also hand the chat to
+    /// Full Studio, where the card shows the view inline.
     @ViewBuilder
     private var interactiveViewRow: some View {
-        if let threadID, let openChatInStudio {
-            VStack(alignment: .leading, spacing: 4) {
-                Button {
-                    openChatInStudio(threadID)
-                } label: {
-                    Label("Open interactive view", systemImage: "macwindow")
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(Theme.foreground)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .frame(minHeight: 34)
-                        .background(Theme.secondary, in: Capsule())
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint("Opens this chat in Full Studio")
-                Text("Opens in Full Studio.")
-                    .font(.footnote)
-                    .foregroundStyle(Theme.mutedForeground)
-                    // The button's hint says the same.
-                    .accessibilityHidden(true)
+        if let threadID {
+            Button {
+                showingApp = true
+            } label: {
+                Label("Open interactive view", systemImage: "macwindow")
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(Theme.foreground)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .frame(minHeight: 34)
+                    .background(Theme.secondary, in: Capsule())
+                    .contentShape(Capsule())
             }
+            .buttonStyle(.plain)
+            .accessibilityHint("Shows the view this tool returned")
+            // Full Studio opens once the sheet is gone, not over it.
+            .sheet(isPresented: $showingApp, onDismiss: {
+                if handingOff, let openChatInStudio { openChatInStudio(threadID) }
+                handingOff = false
+            }) {
+                MCPAppSheet(
+                    call: call,
+                    threadID: threadID,
+                    openInStudio: openChatInStudio == nil ? nil : {
+                        handingOff = true
+                        showingApp = false
+                    }
+                )
+            }
+            .presentsOverChat(showingApp)
         }
     }
 
