@@ -29,6 +29,14 @@ Native:
 - Preview for HTML code blocks in a finished reply: the page runs in a
   sandboxed view with no network access and no access to the app's sign-in;
   a link opens in Safari only after you confirm the site
+- SVG code blocks in a finished reply get the same Preview: the picture is
+  drawn as an image, so scripts in it never run
+- Replies and messages that start in Arabic, Hebrew, Persian or another
+  right-to-left script read from the right, block by block, as in the web
+  app; code, math and table columns stay left to right
+- HTML in replies: <br> breaks the line (also in table cells), and <b>, <i>,
+  <u>, <sup>, <sub>, <kbd> and <mark> style their text. Footnotes become
+  small numbers with their notes listed at the end of the reply
 - Replies run on the server, as in the web app: a reply keeps going when you
   lock the phone, switch apps or open another chat, and is picked up again
   when you come back. Stop also stops a reply started on another device. The
@@ -441,6 +449,11 @@ server, is listed with a note and will not answer from the phone.
 - The model status is not polled while the app is open: a model swapped on
   another device keeps its old name here until a reply fails, the app
   returns to the foreground or the model list is opened.
+- SVG pictures appear only in the Preview sheet, not under the code block
+  as in the web app. Footnote numbers cannot be tapped. In a list that mixes
+  directions every item follows the list's direction. Copying or sharing a
+  table keeps tags such as <br> in the cell text, and HTML tags with
+  attributes are shown as written.
 - Improve writing has only the web app's three built-in choices, not its
   "Describe your change" field or the choices saved in a browser, and the new
   text appears when it is finished instead of streaming into the field.

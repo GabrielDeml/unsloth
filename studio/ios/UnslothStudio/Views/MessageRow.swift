@@ -79,6 +79,7 @@ private struct UserMessageView: View {
                     .foregroundStyle(Theme.foreground)
                     .lineSpacing(3)
                     .textSelection(.enabled)
+                    .textDirection(TextDirection.of(message.text))
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
                     .background(Theme.userBubble, in: RoundedRectangle(cornerRadius: 20, style: .continuous))

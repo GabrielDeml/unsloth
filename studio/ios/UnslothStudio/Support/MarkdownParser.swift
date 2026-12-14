@@ -46,7 +46,100 @@ enum MarkdownParser {
         let lines = source.replacingOccurrences(of: "\r\n", with: "\n")
             .split(separator: "\n", omittingEmptySubsequences: false)
             .map(String.init)
-        return parse(lines: lines, depth: 0)
+        guard source.contains("[^") else { return parse(lines: lines, depth: 0) }
+        let (body, notes) = takingFootnotes(from: lines)
+        let blocks = parse(lines: body, depth: 0)
+        return notes.isEmpty ? blocks : blocks + [.rule, .list(notes)]
+    }
+
+    // MARK: Footnotes
+
+    /// GFM footnotes, as the web app shows them: each `[^id]` that has a
+    /// `[^id]: text` definition becomes a small number, in the order first
+    /// referenced, and the definitions become a numbered list at the end.
+    /// Definitions nothing refers to are dropped, as in GFM.
+    private static func takingFootnotes(from lines: [String]) -> ([String], [MarkdownListItem]) {
+        var definitions: [String: String] = [:]
+        var body: [String] = []
+        var openFence: String?
+        var index = 0
+        while index < lines.count {
+            let line = lines[index]
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if let marker = openFence {
+                if isFenceClosing(trimmed, marker: marker) { openFence = nil }
+            } else if let fence = fenceOpening(trimmed) {
+                openFence = fence.marker
+            } else if leadingSpaces(line) < 4, let (id, text) = footnoteDefinition(trimmed) {
+                var note = [text]
+                // Lines indented under the definition carry it on.
+                while index + 1 < lines.count, leadingSpaces(lines[index + 1]) >= 4 {
+                    index += 1
+                    note.append(lines[index].trimmingCharacters(in: .whitespaces))
+                }
+                if definitions[id] == nil { definitions[id] = note.joined(separator: "\n") }
+                index += 1
+                continue
+            }
+            body.append(line)
+            index += 1
+        }
+        guard !definitions.isEmpty else { return (lines, []) }
+
+        var numbers: [String: Int] = [:]
+        openFence = nil
+        for position in body.indices {
+            let trimmed = body[position].trimmingCharacters(in: .whitespaces)
+            if let marker = openFence {
+                if isFenceClosing(trimmed, marker: marker) { openFence = nil }
+                continue
+            }
+            if let fence = fenceOpening(trimmed) {
+                openFence = fence.marker
+                continue
+            }
+            guard body[position].contains("[^") else { continue }
+            body[position] = numberingFootnoteReferences(in: body[position], definitions: definitions, numbers: &numbers)
+        }
+        let notes = numbers.sorted { $0.value < $1.value }.map { id, number in
+            MarkdownListItem(depth: 0, marker: "\(number).", text: definitions[id] ?? "", children: [])
+        }
+        return (body, notes)
+    }
+
+    /// `[^id]: text` at the start of a line.
+    private static func footnoteDefinition(_ trimmed: String) -> (id: String, text: String)? {
+        guard trimmed.hasPrefix("[^"), let close = trimmed.firstIndex(of: "]") else { return nil }
+        let id = trimmed[trimmed.index(trimmed.startIndex, offsetBy: 2)..<close]
+        let rest = trimmed[trimmed.index(after: close)...]
+        guard !id.isEmpty, !id.contains(where: \.isWhitespace), rest.hasPrefix(":") else { return nil }
+        return (id.lowercased(), rest.dropFirst().trimmingCharacters(in: .whitespaces))
+    }
+
+    /// The line with each defined `[^id]` outside code spans turned into a
+    /// superscript number.
+    private static func numberingFootnoteReferences(
+        in line: String, definitions: [String: String], numbers: inout [String: Int]
+    ) -> String {
+        var result = ""
+        var rest = Substring(line)
+        var inCode = false
+        while let character = rest.first {
+            if character == "`" { inCode.toggle() }
+            if !inCode, rest.hasPrefix("[^"), let close = rest.firstIndex(of: "]") {
+                let id = rest[rest.index(rest.startIndex, offsetBy: 2)..<close].lowercased()
+                if !id.isEmpty, !id.contains(where: \.isWhitespace), definitions[id] != nil {
+                    let number = numbers[id] ?? numbers.count + 1
+                    numbers[id] = number
+                    result += "<sup>\(number)</sup>"
+                    rest = rest[rest.index(after: close)...]
+                    continue
+                }
+            }
+            result.append(character)
+            rest = rest.dropFirst()
+        }
+        return result
     }
 
     private static func parse(lines: [String], depth: Int) -> [MarkdownBlock] {

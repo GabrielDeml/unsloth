@@ -50,8 +50,9 @@ enum ReplySpeech {
             interpretedSyntax: .inlineOnlyPreservingWhitespace,
             failurePolicy: .returnPartiallyParsedIfPossible
         )
-        // Formulas are left out: their place-holders are private-use characters.
-        let source = InlineMath.prepare(source).text
+        // Formulas are left out: their place-holders are private-use
+        // characters, as are the markers of HTML tags.
+        let source = InlineHTML.prepare(InlineMath.prepare(source).text)
         let shown = (try? AttributedString(markdown: source, options: options)).map { String($0.characters) } ?? source
         let words = shown.filter { !isPictureEmoji($0) && $0.unicodeScalars.first?.properties.generalCategory != .privateUse }
         return words.split(whereSeparator: \.isWhitespace).joined(separator: " ")

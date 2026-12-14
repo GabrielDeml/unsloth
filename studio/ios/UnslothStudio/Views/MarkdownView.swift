@@ -87,6 +87,20 @@ private struct MarkdownBlockView: View {
     @Environment(\.isStreamingTail) private var isStreamingTail
 
     var body: some View {
+        content.textDirection(direction)
+    }
+
+    /// Each block reads the way its own text does, as on the web. Code,
+    /// math and a table's columns always run left to right; a table's cells
+    /// each follow their own text.
+    private var direction: LayoutDirection? {
+        switch block {
+        case .code, .math, .table: return .leftToRight
+        default: return TextDirection.of([block])
+        }
+    }
+
+    @ViewBuilder private var content: some View {
         switch block {
         case .paragraph(let text):
             InlineText(text)
@@ -182,9 +196,11 @@ enum InlineMarkdown {
         )
         // Math is taken out first, so the Markdown parser cannot reach it.
         let prepared = InlineMath.prepare(source)
-        guard var result = try? AttributedString(markdown: prepared.text, options: options) else {
+        let text = InlineHTML.prepare(prepared.text)
+        guard var result = try? AttributedString(markdown: text, options: options) else {
             return AttributedString(source)
         }
+        if text != prepared.text { InlineHTML.apply(in: &result) }
         for run in result.runs {
             guard let intent = run.inlinePresentationIntent, intent.contains(.code) else { continue }
             result[run.range].font = .system(.callout, design: .monospaced)
@@ -263,7 +279,11 @@ struct CodeBlockView: View {
                 .strokeBorder(Theme.border.opacity(0.6), lineWidth: 0.5)
         )
         .sheet(isPresented: $previewing) {
-            HTMLPreviewSheet(html: code)
+            if HTMLPreview.isSVG(language: language, code: code) {
+                HTMLPreviewSheet(html: HTMLPreview.svgPage(code), title: "SVG preview")
+            } else {
+                HTMLPreviewSheet(html: code)
+            }
         }
         .presentsOverChat(previewing)
     }
@@ -366,6 +386,7 @@ struct TableGrid: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .textDirection(TextDirection.of(text))
             .background(isHeader ? Theme.codeHeaderBackground : Color.clear)
             .overlay(alignment: .bottom) {
                 if !isLastRow {

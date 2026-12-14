@@ -5,19 +5,58 @@ import SwiftUI
 import WebKit
 
 /// Which code blocks in a finished reply get a Preview button, as the web
-/// app gives them a preview card: an `html` block that is not an SVG, and a
-/// complete HTML document in a block with no language.
+/// app gives them a preview card or draws them: an `html` block, a complete
+/// HTML document in a block with no language, and an SVG picture.
 enum HTMLPreview {
     static func isPreviewable(language: String, code: String) -> Bool {
-        let start = code.drop(while: \.isWhitespace).prefix(256).lowercased()
+        if isSVG(language: language, code: code) { return true }
         switch language.lowercased() {
         case "html":
-            return !(start.hasPrefix("<svg") || (start.hasPrefix("<?xml") && code.contains("<svg")))
+            return true
         case "":
-            return isDocumentStart(start)
+            return isDocumentStart(code.drop(while: \.isWhitespace).prefix(256).lowercased())
         default:
             return false
         }
+    }
+
+    /// An `svg` block, or an `xml` or `html` block that starts with `<svg`,
+    /// as the web app's `isSvgFence` tells them.
+    static func isSVG(language: String, code: String) -> Bool {
+        switch language.lowercased() {
+        case "svg":
+            return true
+        case "xml", "html":
+            let start = code.drop(while: \.isWhitespace).prefix(5).lowercased()
+            return start.hasPrefix("<svg") || (start.hasPrefix("<?xml") && code.contains("<svg"))
+        default:
+            return false
+        }
+    }
+
+    /// A page showing the picture whole on white, as the web app does. It is
+    /// drawn as an image, so scripts in it never run. An image must name the
+    /// SVG namespaces, which models often leave out as HTML lets them.
+    static func svgPage(_ svg: String) -> String {
+        var svg = svg
+        let missing = [
+            (!svg.contains("xmlns="), " xmlns=\"http://www.w3.org/2000/svg\""),
+            (svg.contains("xlink:") && !svg.contains("xmlns:xlink"), " xmlns:xlink=\"http://www.w3.org/1999/xlink\""),
+        ]
+        for (isMissing, attribute) in missing where isMissing {
+            if let open = svg.range(of: "<svg", options: .caseInsensitive) {
+                svg.insert(contentsOf: attribute, at: open.upperBound)
+            }
+        }
+        let source = Data(svg.utf8).base64EncodedString()
+        return """
+        <!doctype html><html><head>\
+        <meta name="viewport" content="width=device-width, initial-scale=1">\
+        <style>html,body{margin:0;height:100%;background:#fff}\
+        body{display:flex;align-items:center;justify-content:center}\
+        img{max-width:calc(100% - 32px);max-height:calc(100% - 32px)}</style>\
+        </head><body><img alt="SVG preview" src="data:image/svg+xml;base64,\(source)"></body></html>
+        """
     }
 
     /// `<!doctype html…` or `<html…`.
@@ -98,6 +137,7 @@ enum HTMLPreview {
 /// reader agrees.
 struct HTMLPreviewSheet: View {
     let html: String
+    var title = "HTML preview"
 
     @Environment(\.dismiss) private var dismiss
     @State private var rules: WKContentRuleList?
@@ -122,7 +162,7 @@ struct HTMLPreviewSheet: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Theme.background)
-            .navigationTitle("HTML preview")
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
