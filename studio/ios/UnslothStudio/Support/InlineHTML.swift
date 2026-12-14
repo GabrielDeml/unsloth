@@ -104,6 +104,12 @@ enum InlineHTML {
         return (marker, cursor + 1)
     }
 
+    /// Text from `prepare` with the markers dropped: the tags' text, unstyled.
+    static func removingMarkers(from text: String) -> String {
+        guard text.unicodeScalars.contains(where: isMarker) else { return text }
+        return String(String.UnicodeScalarView(text.unicodeScalars.filter { !isMarker($0) }))
+    }
+
     /// Styles the text between each pair of markers and removes the
     /// markers; one left without its partner is dropped.
     static func apply(in text: inout AttributedString) {

@@ -7,7 +7,9 @@ import Foundation
 /// app's table copy and download (Streamdown's `extractTableDataFromElement`,
 /// `tableDataToCSV` and `tableDataToMarkdown`): each cell is the text it
 /// shows, trimmed, so links, emphasis and code marks are dropped from both
-/// formats.
+/// formats. The HTML tags a reply may use are dropped too, leaving their
+/// text (a footnote reference is its plain number), and `<br>` is a line
+/// break.
 struct TableExport: Equatable {
     var headers: [String]
     var rows: [[String]]
@@ -35,8 +37,9 @@ struct TableExport: Equatable {
     /// signs: the drawn version loses its raised and lowered parts as text.
     static func plainText(_ cell: String) -> String {
         let prepared = InlineMath.prepare(cell)
-        var text = (try? AttributedString(markdown: prepared.text, options: inlineOptions))
-            .map { String($0.characters) } ?? cell
+        let source = InlineHTML.prepare(prepared.text)
+        var text = (try? AttributedString(markdown: source, options: inlineOptions))
+            .map { InlineHTML.removingMarkers(from: String($0.characters)) } ?? cell
         for (index, tex) in prepared.math.enumerated() {
             text = text.replacingOccurrences(of: String(InlineMath.placeholder(index)), with: "$\(tex)$")
         }
@@ -87,8 +90,13 @@ struct TableExport: Equatable {
         "| \(cells.joined(separator: " | ")) |"
     }
 
-    /// Backslashes and pipes are escaped, so a cell cannot end early.
+    /// Backslashes and pipes are escaped, so a cell cannot end early, and
+    /// line breaks become spaces, so a row stays on one line.
     static func markdownCell(_ value: String) -> String {
+        let value = value.contains("\n")
+            ? value.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }.joined(separator: " ")
+            : value
         guard value.unicodeScalars.contains(where: { $0 == "\\" || $0 == "|" }) else { return value }
         var result = String.UnicodeScalarView()
         for scalar in value.unicodeScalars {

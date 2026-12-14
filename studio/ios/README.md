@@ -230,7 +230,8 @@ Native:
   the app returns to the foreground or the network comes back
 - Improve writing: the + menu can have the selected model fix, rephrase or
   shorten the draft (or a sent message being edited), with the web app's
-  built-in Improve, Rephrase and Shorten. It is one request outside the chat,
+  built-in Improve, Rephrase and Shorten, or "Describe your change" for an
+  instruction typed once. It is one request outside the chat,
   so nothing is saved and no tools run; it can be cancelled, and the notice
   offers Undo
 - Stop, regenerate, edit and resend a message, copy and share replies
@@ -464,15 +465,15 @@ server, is listed with a note and will not answer from the phone.
   returns to the foreground or the model list is opened.
 - SVG pictures appear only in the Preview sheet, not under the code block
   as in the web app. Footnote numbers cannot be tapped. In a list that mixes
-  directions every item follows the list's direction. Copying or sharing a
-  table keeps tags such as <br> in the cell text, and HTML tags with
-  attributes are shown as written.
+  directions every item follows the list's direction. HTML tags with
+  attributes are shown as written. Copy as Markdown puts a space where a
+  cell had a line break.
 - The Memory switch is per chat; turning memory on or off for the account,
   and viewing or deleting what is remembered, are done in Full Studio. A
   change made there shows in the phone's menu after opening another chat.
-- Improve writing has only the web app's three built-in choices, not its
-  "Describe your change" field or the choices saved in a browser, and the new
-  text appears when it is finished instead of streaming into the field.
+- Improve writing does not keep the custom choices saved in a browser, and
+  the new text appears when it is finished instead of streaming into the
+  field.
 
 ## Layout
 

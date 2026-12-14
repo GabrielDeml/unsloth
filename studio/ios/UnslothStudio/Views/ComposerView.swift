@@ -22,6 +22,9 @@ struct ComposerView: View {
     @State private var showPrompts = false
     /// The "Improve writing" request in progress, if any.
     @State private var rewriting: RunningRewrite?
+    /// The "Describe your change" alert, with what is typed in it.
+    @State private var describingChange = false
+    @State private var describedChange = ""
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -195,7 +198,16 @@ struct ComposerView: View {
         .sheet(isPresented: $showPrompts) {
             SavedPromptsSheet(onPick: insertPrompt)
         }
-        .presentsOverChat(showPhotos || showFiles || showCamera || showPrompts)
+        .alert("Describe your change", isPresented: $describingChange) {
+            TextField("e.g. Translate into English, politely", text: $describedChange)
+            Button("Cancel", role: .cancel) {}
+            Button("Rewrite") {
+                let instruction = describedChange.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !instruction.isEmpty else { return }
+                rewriteDraft(instruction: instruction, verb: "Rewriting")
+            }
+        }
+        .presentsOverChat(showPhotos || showFiles || showCamera || showPrompts || describingChange)
         .onChange(of: pickerItems) { _, items in
             guard !items.isEmpty else { return }
             attachments.addPhotos(items, chat: chat)
@@ -257,7 +269,7 @@ struct ComposerView: View {
             Menu {
                 ForEach(DraftRewriteOption.builtIn) { option in
                     Button {
-                        rewriteDraft(option)
+                        rewriteDraft(instruction: option.instruction, verb: option.verb)
                     } label: {
                         // A menu row draws a second Text as its hint only
                         // when the two sit directly in the button's label.
@@ -265,6 +277,10 @@ struct ComposerView: View {
                         Text(option.name)
                         Text(option.hint)
                     }
+                }
+                Button("Describe your change…", systemImage: "text.cursor") {
+                    describedChange = ""
+                    describingChange = true
                 }
             } label: {
                 Label("Improve writing", systemImage: "wand.and.stars")
@@ -276,7 +292,7 @@ struct ComposerView: View {
     /// Rewrites the draft, or the sent message being edited, with the
     /// selected model. The result goes in only if nothing else changed the
     /// field, the chat or the edit meanwhile; the notice offers to undo it.
-    private func rewriteDraft(_ option: DraftRewriteOption) {
+    private func rewriteDraft(instruction: String, verb: String) {
         guard rewriting == nil, hasText, chat.canRewriteDraft else { return }
         let before = text
         let threadID = chat.currentThreadID
@@ -286,7 +302,7 @@ struct ComposerView: View {
         let task = Task {
             defer { if rewriting?.id == id { rewriting = nil } }
             do {
-                let after = try await chat.rewriteDraft(before, instruction: option.instruction)
+                let after = try await chat.rewriteDraft(before, instruction: instruction)
                 guard !Task.isCancelled, chat.session == session, chat.currentThreadID == threadID,
                       editing?.id == editingID, text == before else { return }
                 text = after
@@ -302,7 +318,7 @@ struct ComposerView: View {
                 chat.report(error, prefix: "Couldn't rewrite the prompt. ")
             }
         }
-        rewriting = RunningRewrite(id: id, verb: option.verb, task: task)
+        rewriting = RunningRewrite(id: id, verb: verb, task: task)
     }
 
     private func cancelRewrite() {
