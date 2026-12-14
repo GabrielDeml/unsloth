@@ -249,11 +249,14 @@ struct SavedPrompt: Identifiable, Equatable {
     var id: String
     var name: String
     var text: String
+    /// Milliseconds, kept so an edit does not move the prompt in the list.
+    var createdAt: Int64?
 
     init?(json: JSONValue) {
         guard let id = json["id"].string, let text = json["text"].string else { return nil }
         self.id = id
         self.text = text
+        createdAt = json["createdAt"].double.flatMap { Int64(exactly: $0.rounded()) }
         let name = json["name"].string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         self.name = name.isEmpty ? "Untitled prompt" : name
     }

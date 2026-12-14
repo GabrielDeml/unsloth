@@ -357,7 +357,9 @@ Native:
   plays when tapped
 - A YouTube link in a message offers to attach the video's transcript, also
   when it is typed while editing a sent message
-- Saved prompts from Studio can be added to a message
+- Saved prompts from Studio can be added to a message. The message being
+  written can be saved as a new prompt, and a prompt can be edited, deleted
+  or read in full before it is inserted
 - The Tools menu's switches (web search, code, images, fetch pages, MCP,
   deep research) are saved with the open chat and shared with the web app; a
   chat that has none of its own uses this device's switches, which new chats
@@ -656,6 +658,9 @@ service.
 - MCP servers and skills are added, edited and deleted in Full Studio; the
   phone only switches them. The offer-skills switch is kept per device, as the
   web app keeps it per browser.
+- Saved prompts: prompt lists, import and export and pins stay in Full Studio.
+  A prompt saved from a message keeps its text only, and when the phone and
+  the web app edit one prompt at once the last save wins.
 - Response length is per device, not per chat. A chat's seed cannot be
   handed back to this device's seed: turning Fixed seed off in This chat
   means a new seed for each reply, as a cleared seed does in the web app. A

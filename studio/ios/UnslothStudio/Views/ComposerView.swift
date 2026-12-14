@@ -222,7 +222,7 @@ struct ComposerView: View {
                 .ignoresSafeArea()
         }
         .sheet(isPresented: $showPrompts) {
-            SavedPromptsSheet(onPick: insertPrompt)
+            SavedPromptsSheet(draft: text, onPick: insertPrompt)
         }
         .sheet(isPresented: $showEditor) {
             ComposerEditorSheet(text: $text, attachments: attachments)
