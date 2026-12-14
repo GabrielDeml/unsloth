@@ -1010,7 +1010,8 @@ final class ChatStore {
         }
         // The chat's images go out again; a chat gone from the list (see
         // below) is followed by a new one without them.
-        guard !refusesImages(in: currentThread == nil ? [] : messages), !refusesAudio(documents) else { return false }
+        guard !refusesImages(in: currentThread == nil ? [] : messages), !refusesAudio(documents),
+              !refusesVideo(documents) else { return false }
         drafts.remove(for: currentThreadID)
 
         // The open chat can vanish from the list (deleted or archived on
@@ -1064,7 +1065,8 @@ final class ChatStore {
     func regenerate() {
         guard canSend, hasModel, let thread = currentThread, let last = messages.last,
               !refusesImages(in: messages),
-              !refusesAudio(messages.last { $0.role == .user }?.attachments ?? []) else { return }
+              !refusesAudio(messages.last { $0.role == .user }?.attachments ?? []),
+              !refusesVideo(messages.last { $0.role == .user }?.attachments ?? []) else { return }
         // A question left without a reply (stopped or failed before any
         // text arrived) is answered again as it stands.
         if last.role == .user {
@@ -1087,7 +1089,8 @@ final class ChatStore {
         guard canSend, hasModel, let thread = currentThread, reply.role == .assistant,
               let index = messages.firstIndex(where: { $0.id == reply.id }),
               index > 0, messages[index - 1].role == .user,
-              !refusesImages(in: Array(messages[..<index])), !refusesAudio(messages[index - 1].attachments) else { return }
+              !refusesImages(in: Array(messages[..<index])), !refusesAudio(messages[index - 1].attachments),
+              !refusesVideo(messages[index - 1].attachments) else { return }
         messages.removeSubrange(index...)
         startGeneration(thread: thread, unsavedUserMessage: nil)
     }
@@ -1120,7 +1123,8 @@ final class ChatStore {
         )
         edited.attachments = attachments
         guard !(edited.isEmpty && attachments.isEmpty),
-              !refusesImages(in: Array(messages[..<index]) + [edited]), !refusesAudio(attachments) else { return false }
+              !refusesImages(in: Array(messages[..<index]) + [edited]), !refusesAudio(attachments),
+              !refusesVideo(attachments) else { return false }
         messages.removeSubrange(index...)
         messages.append(edited)
         startGeneration(thread: thread, unsavedUserMessage: edited)
@@ -1223,9 +1227,10 @@ final class ChatStore {
             // Built again once what the server adds to the reply has been
             // read (see produceReply).
             payload: completionPayload(history: history, cancelID: runID, threadID: thread.id),
-            // Photos and audio clips in this turn go out on the live stream,
-            // as in the web app.
-            carriesImages: !(history.last?.imageSources.isEmpty ?? true) || !(history.last?.audioClips.isEmpty ?? true),
+            // Photos, audio clips and videos in this turn go out on the live
+            // stream, as in the web app.
+            carriesImages: !(history.last?.imageSources.isEmpty ?? true) || !(history.last?.audioClips.isEmpty ?? true)
+                || !(history.last?.videoClips.isEmpty ?? true),
             firstQuestion: history.first { $0.role == .user }?.text
         )
         register(reply)
@@ -1364,6 +1369,7 @@ final class ChatStore {
         let pythonInStudio = codeToolNames(threadID: threadID).local.contains("python")
         let sandbox = pythonInStudio ? SandboxAttachments(messages: kept.map { history[$0] }) : SandboxAttachments()
         let replayedAudio = audioReplay(in: kept.map { history[$0] })
+        let replayedVideo = videoReplay(in: kept.map { history[$0] })
 
         for index in kept {
             let message = history[index]
@@ -1379,9 +1385,11 @@ final class ChatStore {
                 let text = ([message.text] + documents).filter { !$0.isEmpty }.joined(separator: "\n")
                 let images = message.imageSources
                 let replayedClips = message.id == replayedAudio?.id ? replayedAudio?.clips ?? [] : []
-                if images.isEmpty, replayedClips.isEmpty {
-                    // A turn of clips alone is kept, its clips going out apart.
-                    guard !text.isEmpty || (cloudModel == nil && !message.audioClips.isEmpty) else { continue }
+                let replayedVideoURL = message.id == replayedVideo?.id ? replayedVideo?.url : nil
+                if images.isEmpty, replayedClips.isEmpty, replayedVideoURL == nil {
+                    // A turn of clips or a video alone is kept, its media going out apart.
+                    guard !text.isEmpty || (cloudModel == nil && !message.audioClips.isEmpty)
+                        || (canAttachVideo && !message.videoClips.isEmpty) else { continue }
                     apiMessages.append(["role": "user", "content": text])
                 } else {
                     var parts: [[String: Any]] = []
@@ -1391,6 +1399,9 @@ final class ChatStore {
                     }
                     for clip in replayedClips {
                         parts.append(["type": "input_audio", "input_audio": ["data": clip], "studio_replay": true])
+                    }
+                    if let replayedVideoURL {
+                        parts.append(["type": "video_url", "video_url": ["url": replayedVideoURL]])
                     }
                     apiMessages.append(["role": "user", "content": parts])
                 }
@@ -1430,6 +1441,7 @@ final class ChatStore {
         // the model's own recommended defaults.
         applyRunSettings(resolved, to: &payload)
         applyCompactionRequest(to: &payload, runID: cancelID, threadID: threadID)
+        applyVideoClip(history: history, to: &payload)
 
         if let cloudModel {
             payload.merge(cloudModel.routingFields) { _, new in new }

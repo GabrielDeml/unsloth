@@ -322,6 +322,10 @@ Native:
   opens Full Studio instead
 - Tools menu > MCP servers offers the "Unsloth Decisions" preset while the
   server has Decisions switched on
+- Video, for a model that reads video: Attach > Choose video picks one from
+  the photo library, and Choose files also takes video files. One video per
+  message, up to 100 MB. It is stored as the web app stores it, and a sent
+  video shows as a named chip with its size
 - Deleting a chat offers the web app's "Delete files and sandbox folder"
   switch, which starts from the account's "always delete chat files"
   setting
@@ -695,7 +699,7 @@ service.
 - There is no push service. The reply-finished notification only works during
   the short time iOS lets the app run after you leave it; a reply that takes
   longer keeps running on the server and is waiting when you come back.
-- Turns with photos or audio clips, and servers or connections that refuse server-owned
+- Turns with photos, audio clips or a video, and servers or connections that refuse server-owned
   replies, use a live stream instead. Those stop if iOS suspends the app; the
   part received so far is kept.
 - Replies that use tools also run on a live stream, as the server requires,
@@ -803,6 +807,10 @@ service.
   allowed and blocked apps). The server offers it only when Studio runs on the
   computer it serves, so many phone setups show no Computer use row. Its
   status is read at launch and on return to the app.
+- A video attached from the phone is limited to 100 MB (the server takes 256
+  MB), because it is held in memory while it is sent. A sent video does not
+  play in the app, and the composer cannot record one. Whether a connection
+  takes video follows its provider type, as on the server.
 - Response length is per device, not per chat. A chat's seed cannot be
   handed back to this device's seed: turning Fixed seed off in This chat
   means a new seed for each reply, as a cleared seed does in the web app. A

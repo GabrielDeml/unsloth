@@ -262,11 +262,16 @@ final class ComposerAttachments {
     // MARK: Files
 
     /// Files picked in the Files app: pictures join the images, audio
-    /// becomes a clip, everything else is read as a document.
+    /// becomes a clip, a video is sent as it is, everything else is read
+    /// as a document.
     func addFiles(_ urls: [URL], chat: ChatStore) {
         var pictures: [ImageSource] = []
         for url in urls {
             let name = url.lastPathComponent
+            if VideoClip.isVideo(name) {
+                addVideoFile(url, chat: chat)
+                continue
+            }
             if AudioClip.isAudio(name) {
                 addAudioFile(url, chat: chat)
                 continue
@@ -584,6 +589,136 @@ final class ComposerAttachments {
         }
     }
 
+    // MARK: Videos
+
+    /// Videos being read or ready, by document id.
+    @ObservationIgnored private var videoIDs = Set<String>()
+
+    /// One video per message, as in the web app: an edited message's own
+    /// counts, and so does one still being read.
+    var hasVideo: Bool {
+        kept.contains { item in
+            if case .attachment(let attachment) = item { return attachment.videoClipData != nil }
+            return false
+        } || documents.contains { document in
+            // A queued message's video put back is counted by its state.
+            if case .video = document.state { return true }
+            return videoIDs.contains(document.id)
+        }
+    }
+
+    /// A video from the photo library.
+    func addVideo(_ item: PhotosPickerItem, chat: ChatStore) {
+        importVideo(name: "Video", ownsFile: true, chat: chat) {
+            (try? await item.loadTransferable(type: PickedVideo.self))?.url
+        }
+    }
+
+    private func addVideoFile(_ url: URL, chat: ChatStore) {
+        importVideo(name: url.lastPathComponent, ownsFile: false, chat: chat) { url }
+    }
+
+    /// A video is sent as it is, as the web app sends one; the server reads
+    /// its container. `ownsFile`: the file is the app's own copy, removed
+    /// once read.
+    private func importVideo(
+        name: String, ownsFile: Bool, chat: ChatStore, file: @escaping @MainActor () async -> URL?
+    ) {
+        guard chat.canAttachVideo else {
+            chat.banner = "The selected model can't read video, so \(name) wasn't attached."
+            return
+        }
+        guard !hasVideo else {
+            chat.banner = "Only one video can be attached per message."
+            return
+        }
+        // Shown as being read, so Send waits for it.
+        let reading = PendingDocument(name: name, contentType: VideoClip.contentType(of: name))
+        documents.append(reading)
+        videoIDs.insert(reading.id)
+        run(reading.id) { [weak self] in
+            let url = await file()
+            var read = VideoRead.failed
+            if let url { read = await Self.readBase64(url, limit: VideoClip.maxBytes) }
+            if ownsFile, let url { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+            guard let self, !Task.isCancelled,
+                  let index = self.documents.firstIndex(where: { $0.id == reading.id }) else { return }
+            let name = url?.lastPathComponent ?? name
+            var refusal: String?
+            switch read {
+            case .tooLarge:
+                refusal = "\(name) wasn't attached. Videos from the phone can be up to \(VideoClip.maxBytesLabel): "
+                    + "a larger one doesn't fit in the phone's memory while it is sent. "
+                    + "Trim it, or attach it in Full Studio, which takes up to \(VideoClip.serverMaxBytesLabel)."
+            case .failed:
+                refusal = url == nil ? "Couldn't add that video." : "Couldn't open \(name)."
+            case .empty:
+                refusal = "\(name) has no video."
+            case .base64(let base64):
+                let contentType = VideoClip.contentType(of: name)
+                self.documents[index].name = name
+                self.documents[index].contentType = contentType
+                self.documents[index].state = .video(
+                    VideoClip.attachment(id: reading.id, name: name, contentType: contentType, base64: base64)
+                )
+            }
+            if let refusal {
+                self.documents.remove(at: index)
+                chat.banner = refusal
+            }
+        }
+    }
+
+    private enum VideoRead {
+        case base64(String)
+        case tooLarge
+        case empty
+        case failed
+    }
+
+    /// Reads a video as base64 a few megabytes at a time, so the file and
+    /// its base64 are never in memory together. Its size is checked first.
+    private nonisolated static func readBase64(_ url: URL, limit: Int) async -> VideoRead {
+        await Task.detached(priority: .userInitiated) {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            var result = VideoRead.failed
+            var coordinationError: NSError?
+            NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinationError) { readable in
+                let size = (try? readable.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+                guard size <= limit else {
+                    result = .tooLarge
+                    return
+                }
+                guard let handle = try? FileHandle(forReadingFrom: readable) else { return }
+                defer { try? handle.close() }
+                var base64 = ""
+                base64.reserveCapacity((size + 2) / 3 * 4)
+                // Bytes past the last whole group of three, encoded with the next chunk.
+                var pending = Data()
+                var total = 0
+                do {
+                    while let chunk = try handle.read(upToCount: 3 << 20), !chunk.isEmpty {
+                        total += chunk.count
+                        guard total <= limit else {
+                            result = .tooLarge
+                            return
+                        }
+                        pending.append(chunk)
+                        let whole = pending.count - pending.count % 3
+                        base64 += pending.prefix(whole).base64EncodedString()
+                        pending.removeFirst(whole)
+                    }
+                } catch {
+                    return
+                }
+                base64 += pending.base64EncodedString()
+                result = total == 0 ? .empty : .base64(base64)
+            }
+            return result
+        }.value
+    }
+
     // MARK: YouTube transcripts
 
     /// The link to offer a transcript for: the one being fetched or that
@@ -648,6 +783,24 @@ final class ComposerAttachments {
         if transcript?.url == url {
             tasks.removeValue(forKey: "transcript")?.cancel()
             transcript = nil
+        }
+    }
+}
+
+/// A video from the photo library, copied to a file of the app's own, since
+/// the one the system hands over is deleted once the import returns.
+private struct PickedVideo: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .movie) { received in
+            let folder = FileManager.default.temporaryDirectory
+                .appendingPathComponent("Videos", isDirectory: true)
+                .appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let copy = folder.appendingPathComponent(received.file.lastPathComponent)
+            try FileManager.default.copyItem(at: received.file, to: copy)
+            return PickedVideo(url: copy)
         }
     }
 }

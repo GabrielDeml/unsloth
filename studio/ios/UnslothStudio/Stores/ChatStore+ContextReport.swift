@@ -64,6 +64,9 @@ extension ChatStore {
         if messages.contains(where: { !$0.audioClips.isEmpty }) {
             return "Cannot count tokens for messages containing audio."
         }
+        if messages.last(where: { $0.role == .user })?.videoClips.isEmpty == false || videoReplay(in: messages) != nil {
+            return "Cannot count tokens for messages containing video."
+        }
         if status?.isGGUF != true, messages.contains(where: { $0.contextTruncation != nil }) {
             return "Cannot count tokens for a compacted chat on this model."
         }

@@ -27,6 +27,8 @@ struct PendingDocument: Identifiable, Equatable {
         case failed(String)
         /// An audio clip for a model that takes audio, as it is stored.
         case audio(MessageAttachment)
+        /// A video for a model that reads video, as it is stored.
+        case video(MessageAttachment)
     }
 
     let id = UUID().uuidString.lowercased()
@@ -41,6 +43,7 @@ struct PendingDocument: Identifiable, Equatable {
 
     var attachment: MessageAttachment? {
         if case .audio(let clip) = state { return clip }
+        if case .video(let video) = state { return video }
         guard case .ready(let text) = state else { return nil }
         return MessageAttachment(id: id, name: name, contentType: contentType, text: text, original: freshOriginal)
     }

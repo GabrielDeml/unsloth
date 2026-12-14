@@ -17,6 +17,8 @@ struct ComposerView: View {
     @State private var attachmentsByChat = ComposerAttachmentsByChat()
     @State private var pickerItems: [PhotosPickerItem] = []
     @State private var showPhotos = false
+    @State private var videoItem: PhotosPickerItem?
+    @State private var showVideos = false
     @State private var showCamera = false
     @State private var showFiles = false
     @State private var showPrompts = false
@@ -211,6 +213,7 @@ struct ComposerView: View {
             isPresented: $showPhotos, selection: $pickerItems, maxSelectionCount: nil,
             matching: .images, preferredItemEncoding: .current
         )
+        .photosPicker(isPresented: $showVideos, selection: $videoItem, matching: .videos, preferredItemEncoding: .current)
         .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             switch result {
             case .success(let urls): attachments.addFiles(urls, chat: chat)
@@ -243,11 +246,17 @@ struct ComposerView: View {
         }
         .presentsOverChat(
             showPhotos || showFiles || showCamera || showPrompts || describingChange || showRecorder || showEditor
+                || showVideos
         )
         .onChange(of: pickerItems) { _, items in
             guard !items.isEmpty else { return }
             attachments.addPhotos(items, chat: chat)
             pickerItems = []
+        }
+        .onChange(of: videoItem) { _, item in
+            guard let item else { return }
+            attachments.addVideo(item, chat: chat)
+            videoItem = nil
         }
         .onChange(of: chat.canAttachImages) { _, allowed in
             if !allowed { discardImages() }
@@ -310,6 +319,10 @@ struct ComposerView: View {
         if chat.canAttachAudio {
             Button("Record audio", systemImage: "waveform", action: recordAudio)
         }
+        // Only a model that reads video, one video per message.
+        if chat.canAttachVideo {
+            Button("Choose video", systemImage: "film", action: chooseVideo)
+        }
         // Always offered: nothing tells the app when another app beside it
         // (Split View, Stage Manager) copies an image.
         if chat.canAttachImages {
@@ -338,6 +351,14 @@ struct ComposerView: View {
                 Label("Improve writing", systemImage: "wand.and.stars")
             }
             .disabled(rewriting != nil)
+        }
+    }
+
+    private func chooseVideo() {
+        if attachments.hasVideo {
+            chat.banner = "Only one video can be attached per message."
+        } else {
+            showVideos = true
         }
     }
 

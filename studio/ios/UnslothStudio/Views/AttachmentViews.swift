@@ -84,12 +84,17 @@ struct ComposerAttachmentStrip: View {
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .accessibilityLabel("Image")
         } else if case .attachment(let attachment) = item {
-            DocumentChip(
-                name: attachment.name,
-                detail: attachment.audioClipData != nil ? "Audio" : DocumentText.kind(name: attachment.name, storedText: attachment.text),
-                state: attachment.audioClipData != nil ? .audio : attachment.text == nil ? .fixed : .ready
-            )
-            .frame(minHeight: 64)
+            if attachment.videoClipData != nil {
+                DocumentChip(name: attachment.name, detail: DocumentChip.videoDetail(attachment), state: .video)
+                    .frame(minHeight: 64)
+            } else {
+                DocumentChip(
+                    name: attachment.name,
+                    detail: attachment.audioClipData != nil ? "Audio" : DocumentText.kind(name: attachment.name, storedText: attachment.text),
+                    state: attachment.audioClipData != nil ? .audio : attachment.text == nil ? .fixed : .ready
+                )
+                .frame(minHeight: 64)
+            }
         }
     }
 
@@ -104,6 +109,7 @@ struct ComposerAttachmentStrip: View {
         case .ready: return document.kind
         case .failed(let reason): return reason
         case .audio: return "Audio"
+        case .video(let video): return DocumentChip.videoDetail(video)
         }
     }
 
@@ -113,6 +119,7 @@ struct ComposerAttachmentStrip: View {
         case .ready: return .ready
         case .failed: return .failed
         case .audio: return .audio
+        case .video: return .video
         }
     }
 }
@@ -136,7 +143,7 @@ private struct RemoveBadge: View {
 /// A document's name and type, in the composer or in a sent message.
 struct DocumentChip: View {
     /// `fixed`: kept as it was sent, without text the phone can show.
-    enum State { case reading, ready, failed, fixed, audio }
+    enum State { case reading, ready, failed, fixed, audio, video }
 
     let name: String
     let detail: String
@@ -166,6 +173,10 @@ struct DocumentChip: View {
                     Image(systemName: "waveform")
                         .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(Theme.primary)
+                case .video:
+                    Image(systemName: "film")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Theme.primary)
                 }
             }
             .frame(width: 34, height: 34)
@@ -187,6 +198,11 @@ struct DocumentChip: View {
         .frame(maxWidth: 230, alignment: .leading)
         .background(Theme.secondary, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .accessibilityElement(children: .combine)
+    }
+
+    /// "Video · 12.3 MB", from the size of what is stored.
+    static func videoDetail(_ attachment: MessageAttachment) -> String {
+        "Video · " + Int64(attachment.videoClipBytes).formatted(.byteCount(style: .file))
     }
 }
 
@@ -270,6 +286,7 @@ struct SentDocumentsView: View {
     private var chips: some View {
         ForEach(attachments) { attachment in
             let clip = attachment.audioClipData
+            let isVideo = clip == nil && attachment.videoClipData != nil
             Button {
                 if let clip {
                     if !ReplyAudioPlayer.shared.toggle(attachment.id, source: "data:\(attachment.contentType);base64,\(clip)", title: attachment.name) {
@@ -279,11 +296,15 @@ struct SentDocumentsView: View {
                     shown = attachment
                 }
             } label: {
-                DocumentChip(
-                    name: attachment.name,
-                    detail: clip == nil ? DocumentText.kind(name: attachment.name, storedText: attachment.text) : clipDetail(attachment),
-                    state: clip == nil ? .ready : .audio
-                )
+                if isVideo {
+                    DocumentChip(name: attachment.name, detail: DocumentChip.videoDetail(attachment), state: .video)
+                } else {
+                    DocumentChip(
+                        name: attachment.name,
+                        detail: clip == nil ? DocumentText.kind(name: attachment.name, storedText: attachment.text) : clipDetail(attachment),
+                        state: clip == nil ? .ready : .audio
+                    )
+                }
             }
             .buttonStyle(.plain)
             .disabled(attachment.text == nil && clip == nil)
