@@ -98,6 +98,10 @@ Native:
 - Search that looks inside chats: titles match at once, messages of the
   newest 200 chats follow with a one-line snippet
 - Share a chat as Markdown (row menu, or the "…" menu of the open chat)
+- The open chat's "…" menu also has Pin, Rename, Move to, Sleep, Archive and
+  Delete, the same as its row in the drawer
+- Select several chats: "Select" in the drawer puts a circle on every row; a
+  bar then archives or deletes all the chosen chats at once, asking once
 - Unsent text stays with its chat and survives a relaunch
 - Changes made on other devices (new chats, renames, new messages in the open
   chat) show up within a few seconds while the app is open
@@ -386,6 +390,8 @@ server, is listed with a note and will not answer from the phone.
   launch, on return to the app and after a model is loaded from the phone,
   so a model loaded elsewhere shows up at the next of these. Editing an
   earlier generated image is not available.
+- Selecting several chats is not offered in Settings > Archived chats, and
+  Select all takes only the chats on screen (not folded groups).
 - Skill suggestions follow the end of the message, not the cursor: an @ typed
   in the middle of the text gets none. Text or links dragged onto the
   composer are not attached, only images and files.

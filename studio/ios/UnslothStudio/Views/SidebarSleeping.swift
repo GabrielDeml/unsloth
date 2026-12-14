@@ -9,6 +9,8 @@ struct SleepingChatRow: View {
     /// Nil while it sleeps until its reply ends.
     let wakesAt: Date?
     let selected: Bool
+    /// Whether it is picked, while chats are being selected.
+    var checked: Bool?
     let onOpen: () -> Void
 
     private var wakeText: String {
@@ -18,6 +20,9 @@ struct SleepingChatRow: View {
     var body: some View {
         Button(action: onOpen) {
             HStack(spacing: 8) {
+                if let checked {
+                    SelectionMark(checked: checked)
+                }
                 Text(title)
                     .font(.subheadline)
                     .foregroundStyle(Theme.foreground)
@@ -36,7 +41,7 @@ struct SleepingChatRow: View {
             .padding(.vertical, 8)
             .frame(minHeight: 40)
             .background(
-                selected ? Theme.accent : Color.clear,
+                (checked ?? selected) ? Theme.accent : Color.clear,
                 in: RoundedRectangle(cornerRadius: 10, style: .continuous)
             )
             .contentShape(Rectangle())
@@ -46,7 +51,7 @@ struct SleepingChatRow: View {
         .buttonStyle(.plain)
         .accessibilityLabel(title)
         .accessibilityValue(wakesAt == nil ? "Sleeping until it finishes" : "Wakes \(wakeText)")
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityAddTraits((checked ?? selected) ? .isSelected : [])
     }
 }
 

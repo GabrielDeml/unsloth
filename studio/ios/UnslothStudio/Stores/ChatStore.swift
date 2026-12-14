@@ -446,20 +446,39 @@ final class ChatStore {
 
     /// Hides a chat from the list; Settings › Archived chats restores it.
     func archive(_ thread: ChatThread) async {
-        if thread.id == currentThreadID {
+        await archive([thread])
+    }
+
+    /// Hides chats from the list at once. The server has no bulk archive, so
+    /// each is written on its own, as the web app does; any it refuses come back.
+    func archive(_ chosen: [ChatThread]) async {
+        let ids = Set(chosen.map(\.id))
+        if let currentThreadID, ids.contains(currentThreadID) {
             clearOpenChat()
         }
-        let snapshot = threads
-        threads.removeAll { $0.id == thread.id }
-        unsyncedThreadIDs.remove(thread.id)
-        do {
-            try await api.send(
-                "PATCH", "/api/chat/threads/\(Self.pathComponent(thread.id))",
-                body: ["archived": true]
-            )
-        } catch {
-            threads = snapshot
-            report(error)
+        let removed = threads.filter { ids.contains($0.id) }
+        threads.removeAll { ids.contains($0.id) }
+        unsyncedThreadIDs.subtract(ids)
+        var refused: [ChatThread] = []
+        var failure: Error?
+        // A sign-out or server change ends the loop: these chats are not its.
+        let session = self.session
+        for thread in removed where session == self.session {
+            do {
+                try await api.send(
+                    "PATCH", "/api/chat/threads/\(Self.pathComponent(thread.id))",
+                    body: ["archived": true]
+                )
+            } catch {
+                refused.append(thread)
+                failure = error
+            }
+        }
+        if let failure, session == self.session {
+            // A list read meanwhile may already have them back.
+            let listed = Set(threads.map(\.id))
+            threads = (threads + refused.filter { !listed.contains($0.id) }).sorted { $0.updatedAt > $1.updatedAt }
+            report(failure)
         }
     }
 
@@ -499,30 +518,40 @@ final class ChatStore {
     /// also removes the chat's own sandbox folder, as the web app offers.
     @discardableResult
     func delete(_ thread: ChatThread, deletingFiles: Bool = false) async -> Bool {
-        // Marked first, so a reply still streaming into this chat is dropped
-        // rather than saved into a thread that is about to be gone.
-        deletedThreadIDs.insert(thread.id)
-        unsyncedThreadIDs.remove(thread.id)
-        // The server stops the chat's replies when it deletes the chat.
-        abandonReplies(in: thread.id)
-        if thread.id == currentThreadID {
+        await delete([thread], deletingFiles: deletingFiles)
+    }
+
+    /// Deletes chats in one request, as the web app does for a selection.
+    @discardableResult
+    func delete(_ chosen: [ChatThread], deletingFiles: Bool = false) async -> Bool {
+        let ids = chosen.map(\.id)
+        let idSet = Set(ids)
+        // Marked first, so a reply still streaming into these chats is
+        // dropped rather than saved into a thread that is about to be gone.
+        deletedThreadIDs.formUnion(idSet)
+        unsyncedThreadIDs.subtract(idSet)
+        // The server stops the chats' replies when it deletes them.
+        for id in ids { abandonReplies(in: id) }
+        if let currentThreadID, idSet.contains(currentThreadID) {
             clearOpenChat()
         }
         let snapshot = threads
-        threads.removeAll { $0.id == thread.id }
+        threads.removeAll { idSet.contains($0.id) }
         do {
             try await api.send(
                 "DELETE", "/api/chat/threads",
-                body: ["ids": [thread.id], "delete_files": deletingFiles]
+                body: ["ids": ids, "delete_files": deletingFiles]
             )
-            drafts.remove(for: thread.id)
-            compaction.forget(thread.id)
-            forgetUnread(keeping: unreadThreadIDs.subtracting([thread.id]))
-            _ = followUps.take(thread.id)
-            branchHeads.remove(for: thread.id)
+            for id in ids {
+                drafts.remove(for: id)
+                compaction.forget(id)
+                _ = followUps.take(id)
+                branchHeads.remove(for: id)
+            }
+            forgetUnread(keeping: unreadThreadIDs.subtracting(idSet))
             return true
         } catch {
-            deletedThreadIDs.remove(thread.id)
+            deletedThreadIDs.subtract(idSet)
             threads = snapshot
             report(error)
             return false

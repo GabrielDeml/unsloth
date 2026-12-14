@@ -5,16 +5,19 @@ import SwiftUI
 
 /// Confirms deleting a chat, with the web app's switch for the chat's own
 /// sandbox files: every delete offers keeping them, and the switch starts
-/// from the account's "always delete chat files" setting.
+/// from the account's "always delete chat files" setting. With `count`
+/// above one it confirms a selection of chats, asked once for all of them.
 struct DeleteChatSheet: View {
     let title: String
+    let count: Int
     let onDelete: (_ deleteFiles: Bool) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var deleteFiles: Bool
 
-    init(title: String, deletesFiles: Bool, onDelete: @escaping (_ deleteFiles: Bool) -> Void) {
+    init(title: String, count: Int = 1, deletesFiles: Bool, onDelete: @escaping (_ deleteFiles: Bool) -> Void) {
         self.title = title
+        self.count = count
         self.onDelete = onDelete
         _deleteFiles = State(initialValue: deletesFiles)
     }
@@ -22,11 +25,15 @@ struct DeleteChatSheet: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("Delete chat")
+                Text(count > 1 ? "Delete \(count) chats" : "Delete chat")
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(Theme.foreground)
                     .accessibilityAddTraits(.isHeader)
-                Text("This permanently deletes “\(title)” and its messages. This cannot be undone.")
+                Text(
+                    count > 1
+                        ? "This permanently deletes \(count) chats and their messages. This cannot be undone."
+                        : "This permanently deletes “\(title)” and its messages. This cannot be undone."
+                )
                     .font(.subheadline)
                     .foregroundStyle(Theme.mutedForeground)
                     .fixedSize(horizontal: false, vertical: true)
@@ -36,7 +43,11 @@ struct DeleteChatSheet: View {
                         Text("Delete files and sandbox folder")
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(Theme.foreground)
-                        Text("This chat's own sandbox folder is removed from disk. Files it wrote inside a project stay in that project's workspace.")
+                        Text(
+                            count > 1
+                                ? "Each chat's own sandbox folder is removed from disk. Files they wrote inside a project stay in that project's workspace."
+                                : "This chat's own sandbox folder is removed from disk. Files it wrote inside a project stay in that project's workspace."
+                        )
                             .font(.caption)
                             .foregroundStyle(Theme.mutedForeground)
                             .fixedSize(horizontal: false, vertical: true)

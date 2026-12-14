@@ -18,9 +18,8 @@ struct SidebarView: View {
 
     @State private var query = ""
     @FocusState private var searchFocused: Bool
-    @State private var renaming: SidebarRow?
-    @State private var renameText = ""
-    @State private var deleting: SidebarRow?
+    @State private var renaming: ChatRename?
+    @State private var deleting: ChatDeletion?
     /// The row whose custom sleep time is being picked.
     @State private var choosingSleepTime: SidebarRow?
     /// The Sleeping group starts folded, as in the web app.
@@ -31,6 +30,8 @@ struct SidebarView: View {
     /// Projects showing all their chats, not only the newest few.
     @State private var expandedProjects = Set<String>()
     @State private var showsAllProjects = false
+    /// The rows picked after Select, by row id; nil while not selecting.
+    @State private var selection: Set<String>?
     @ScaledMetric(relativeTo: .caption) private var unreadDotSize: CGFloat = 8
 
     private var chat: ChatStore { app.chat }
@@ -113,15 +114,25 @@ struct SidebarView: View {
     var body: some View {
         VStack(spacing: 0) {
             if !isShort { header }
-            newChatButton
+            HStack(spacing: 0) {
+                newChatButton
+                selectButton
+            }
             searchField
             threadList
-            footer
+            if let selection {
+                selectionBar(selection)
+            } else {
+                footer
+            }
         }
         .background(Theme.sidebar.ignoresSafeArea())
         .onChange(of: isOpen) { _, open in
             // However the drawer closes, the keyboard goes with it.
-            if !open { searchFocused = false }
+            if !open {
+                searchFocused = false
+                selection = nil
+            }
             if open { Task { await chat.refreshReplyingThreads() } }
         }
         .onChange(of: searchFocused) { _, focused in
@@ -141,31 +152,10 @@ struct SidebarView: View {
         .onChange(of: focusSearch) { _, _ in
             searchFocused = true
         }
-        .alert("Rename chat", isPresented: renamePresented) {
-            TextField("Title", text: $renameText)
-            Button("Cancel", role: .cancel) { renaming = nil }
-            Button("Save") {
-                if let row = renaming {
-                    let title = renameText
-                    // Both panes of a compare chat carry its name.
-                    Task {
-                        for pane in row.panes { await chat.rename(pane, to: title) }
-                    }
-                }
-                renaming = nil
-            }
-        }
-        .sheet(item: $deleting) { row in
-            DeleteChatSheet(title: row.thread.title, deletesFiles: chat.deletesChatFilesByDefault) { deleteFiles in
-                Task {
-                    for pane in row.panes { await chat.delete(pane, deletingFiles: deleteFiles) }
-                }
-            }
-        }
-        .sheet(item: $choosingSleepTime) { row in
-            SleepUntilSheet { date in chat.sleep(row, .until(date)) }
-        }
-        .presentsOverChat(renaming != nil || deleting != nil || choosingSleepTime != nil)
+        .chatRowDialogs(
+            chat: chat, renaming: $renaming, deleting: $deleting, choosingSleepTime: $choosingSleepTime,
+            onDelete: { selection = nil }
+        )
     }
 
     private var header: some View {
@@ -207,6 +197,80 @@ struct SidebarView: View {
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 8)
+    }
+
+    /// Starts picking chats to archive or delete together, or stops.
+    @ViewBuilder
+    private var selectButton: some View {
+        if selection != nil || !chat.threads.isEmpty {
+            Button {
+                withAnimation(.snappy(duration: 0.2)) { selection = selection == nil ? [] : nil }
+            } label: {
+                Text(selection == nil ? "Select" : "Cancel")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Theme.primary)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.trailing, 8)
+            .accessibilityLabel(selection == nil ? "Select chats" : "Cancel selection")
+        }
+    }
+
+    private func selectionBar(_ selection: Set<String>) -> some View {
+        let chosen = selectedRows(selection)
+        let shown = shownRows
+        let allSelected = !shown.isEmpty && shown.allSatisfy { selection.contains($0.id) }
+        return SidebarSelectionBar(
+            count: chosen.count,
+            allSelected: allSelected,
+            onSelectAll: {
+                self.selection = allSelected
+                    ? selection.subtracting(shown.map(\.id))
+                    : selection.union(shown.map(\.id))
+            },
+            onArchive: {
+                self.selection = nil
+                Task { await chat.archive(chosen.flatMap(\.panes)) }
+            },
+            onDelete: {
+                deleting = ChatDeletion(rows: chosen)
+            }
+        )
+    }
+
+    /// The selected rows still in the list, in list order.
+    private func selectedRows(_ selection: Set<String>) -> [SidebarRow] {
+        SidebarRow.rows(from: chat.threads).filter { selection.contains($0.id) }
+    }
+
+    /// The chats on screen, for Select all: those in folded groups and
+    /// past "Show more" are left out.
+    private var shownRows: [SidebarRow] {
+        if isSearching { return searchRows.map(\.row) }
+        let groups = self.groups
+        var rows: [SidebarRow] = []
+        for group in groups.leading where !(group.sectionID.map(collapsedSections.contains) ?? false) {
+            rows += group.rows
+        }
+        if !collapsedSections.contains(Self.projectsGroupID) {
+            let folders = showsAllProjects ? groups.projects : Array(groups.projects.prefix(Self.projectLimit))
+            for folder in folders where !collapsedProjects.contains(folder.project.id) {
+                rows += expandedProjects.contains(folder.project.id)
+                    ? folder.rows : Array(folder.rows.prefix(Self.projectChatLimit))
+            }
+        }
+        rows += groups.dated.flatMap(\.rows)
+        if showsSleeping { rows += groups.sleeping }
+        return rows
+    }
+
+    private func toggleSelected(_ row: SidebarRow) {
+        guard var picked = selection else { return }
+        if picked.contains(row.id) { picked.remove(row.id) } else { picked.insert(row.id) }
+        selection = picked
     }
 
     private var searchField: some View {
@@ -336,44 +400,34 @@ struct SidebarView: View {
         SleepingChatRow(
             title: row.thread.title,
             wakesAt: row.wakesAt,
-            selected: row.panes.contains { $0.id == chat.currentThreadID }
+            selected: row.panes.contains { $0.id == chat.currentThreadID },
+            checked: selection.map { $0.contains(row.id) }
         ) {
-            chat.open(row.thread)
-            onSelect()
+            if selection != nil {
+                toggleSelected(row)
+            } else {
+                chat.open(row.thread)
+                onSelect()
+            }
         }
         .listRowInsets(EdgeInsets(top: 1, leading: 8, bottom: 1, trailing: 8))
         .listRowSeparator(.hidden)
         .listRowBackground(Color.clear)
         .swipeActions(edge: .trailing) {
-            wakeButton(row)
-                .tint(Theme.primary)
+            if selection == nil {
+                wakeButton(row)
+                    .tint(Theme.primary)
+            }
         }
         .contextMenu {
-            wakeButton(row)
+            if selection == nil {
+                wakeButton(row)
+            }
         }
     }
 
     private func wakeButton(_ row: SidebarRow) -> some View {
-        Button {
-            chat.wake(row)
-        } label: {
-            Label("Wake", systemImage: "sun.max")
-        }
-    }
-
-    /// Wake for a sleeping chat (found by search), else the Sleep submenu
-    /// on a server that can put chats to sleep.
-    @ViewBuilder
-    private func sleepItems(for row: SidebarRow, replying: Bool) -> some View {
-        if row.isAsleep(at: Date()) {
-            wakeButton(row)
-        } else if chat.canSleep(row) {
-            SleepMenu(
-                offersReplyEnd: replying && !row.isCompare,
-                onSleep: { chat.sleep(row, $0) },
-                onCustom: { choosingSleepTime = row }
-            )
-        }
+        ChatWakeButton(chat: chat, row: row)
     }
 
     private func groupSection(_ group: ChatGroup) -> some View {
@@ -503,11 +557,19 @@ struct SidebarView: View {
         let waiting = chat.approvalWaitingThreadIDs
         let isWaiting = row.panes.contains { waiting.contains($0.id) }
         let isUnread = chat.isUnread(row.panes)
+        let checked = selection.map { $0.contains(row.id) }
         return Button {
-            chat.open(thread)
-            onSelect()
+            if selection != nil {
+                toggleSelected(row)
+            } else {
+                chat.open(thread)
+                onSelect()
+            }
         } label: {
             HStack(spacing: 8) {
+                if let checked {
+                    SelectionMark(checked: checked)
+                }
                 if row.panes.contains(where: { chat.isCharacterChat($0) }) {
                     Image(systemName: "theatermasks")
                         .font(.caption)
@@ -549,7 +611,7 @@ struct SidebarView: View {
             .padding(.vertical, snippet == nil ? 8 : 7)
             .frame(minHeight: 40)
             .background(
-                selected ? Theme.accent : Color.clear,
+                (checked ?? selected) ? Theme.accent : Color.clear,
                 in: RoundedRectangle(cornerRadius: 10, style: .continuous)
             )
             .contentShape(Rectangle())
@@ -557,161 +619,100 @@ struct SidebarView: View {
             .hoverEffect(.highlight)
         }
         .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityAddTraits((checked ?? selected) ? .isSelected : [])
         .padding(.leading, indented ? ProjectFolderRow.indent : 0)
         .listRowInsets(EdgeInsets(top: 1, leading: 8, bottom: 1, trailing: 8))
         .listRowSeparator(.hidden)
         .listRowBackground(Color.clear)
         .swipeActions(edge: .leading) {
-            Button {
-                chat.setPinned(thread, !pinned)
-            } label: {
-                Label(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin")
+            if selection == nil {
+                Button {
+                    chat.setPinned(thread, !pinned)
+                } label: {
+                    Label(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin")
+                }
+                .tint(Theme.primary)
+                .disabled(!chat.canPin(thread))
             }
-            .tint(Theme.primary)
-            .disabled(!chat.canPin(thread))
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button(role: .destructive) {
-                deleting = row
-            } label: {
-                Label("Delete", systemImage: "trash")
+            if selection == nil {
+                Button(role: .destructive) {
+                    deleting = ChatDeletion(rows: [row])
+                } label: {
+                    Label("Delete", systemImage: "trash")
+                }
+                Button {
+                    archive(row)
+                } label: {
+                    Label("Archive", systemImage: "archivebox")
+                }
+                .tint(Theme.mutedForeground)
             }
-            Button {
-                archive(row)
-            } label: {
-                Label("Archive", systemImage: "archivebox")
-            }
-            .tint(Theme.mutedForeground)
         }
         .contextMenu {
-            Button {
-                chat.setPinned(thread, !pinned)
-            } label: {
-                Label(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin")
-            }
-            .disabled(!chat.canPin(thread))
-            Button {
-                chat.setUnread(row.panes, !isUnread)
-            } label: {
-                if isUnread {
-                    Label("Mark as read", systemImage: "eye")
-                } else {
-                    Label("Mark as unread", systemImage: "eye.slash")
-                }
-            }
-            sleepItems(for: row, replying: isReplying)
-            moveMenu(for: row)
-            Button {
-                beginRename(row)
-            } label: {
-                Label("Rename", systemImage: "pencil")
-            }
-            if !row.isCompare {
+            if selection == nil {
                 Button {
-                    Task { await chat.regenerateTitle(thread) }
+                    chat.setPinned(thread, !pinned)
                 } label: {
-                    Label("Regenerate title", systemImage: "sparkles")
+                    Label(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin")
                 }
-            }
-            ShareLink(
-                item: ChatShareItem { [chat] in try await chat.markdown(for: thread) },
-                preview: SharePreview(thread.title)
-            ) {
-                Label("Share", systemImage: "square.and.arrow.up")
-            }
-            if !row.isCompare {
+                .disabled(!chat.canPin(thread))
                 Button {
-                    Task { await chat.fork(thread) }
-                    onSelect()
+                    chat.setUnread(row.panes, !isUnread)
                 } label: {
-                    Label("Fork", systemImage: "arrow.triangle.branch")
-                }
-                .disabled(!chat.canFork(thread))
-            }
-            Divider()
-            Button {
-                archive(row)
-            } label: {
-                Label("Archive", systemImage: "archivebox")
-            }
-            Button(role: .destructive) {
-                deleting = row
-            } label: {
-                Label("Delete", systemImage: "trash")
-            }
-        }
-    }
-
-    /// Moves the row into a project or out of it, and files it in one of
-    /// the web app's sections or takes it out, as the web app's "Move to".
-    @ViewBuilder
-    private func moveMenu(for row: SidebarRow) -> some View {
-        let thread = row.thread
-        let sections = chat.sidebarSections.sections
-        let currentProject = thread.projectID
-        // The most recently used projects, as many as the web app offers.
-        let projects = ChatProject.byActivity(chat.projects, threads: chat.threads)
-            .filter { $0.id != currentProject }
-            .prefix(12)
-        let canMove = chat.canMoveToProject(thread)
-        if !sections.isEmpty || (!chat.projects.isEmpty && canMove) {
-            let currentSection = chat.sidebarSections.sectionID(forRow: thread.rowID)
-            Menu {
-                if !chat.projects.isEmpty, canMove {
-                    Section("Projects") {
-                        ForEach(projects) { project in
-                            Button {
-                                chat.move(row.panes, toProject: project.id)
-                            } label: {
-                                Label(project.name, systemImage: "folder")
-                            }
-                        }
-                        if currentProject != nil {
-                            Button {
-                                chat.move(row.panes, toProject: nil)
-                            } label: {
-                                let name = chat.project(id: currentProject)?.name
-                                Label(
-                                    name.map { "Remove from \($0)" } ?? "Remove from project",
-                                    systemImage: "folder.badge.minus"
-                                )
-                            }
-                        }
+                    if isUnread {
+                        Label("Mark as read", systemImage: "eye")
+                    } else {
+                        Label("Mark as unread", systemImage: "eye.slash")
                     }
                 }
-                if !sections.isEmpty {
-                    Section("Sections") {
-                        ForEach(sections) { section in
-                            Button {
-                                chat.move(thread, toSection: section.id)
-                            } label: {
-                                if section.id == currentSection {
-                                    Label(section.name, systemImage: "checkmark")
-                                } else {
-                                    Text(section.name)
-                                }
-                            }
-                        }
-                        if currentSection != nil {
-                            Button {
-                                chat.move(thread, toSection: nil)
-                            } label: {
-                                Label("Remove from section", systemImage: "folder.badge.minus")
-                            }
-                        }
+                ChatSleepItems(chat: chat, row: row, replying: isReplying) { choosingSleepTime = row }
+                ChatMoveMenu(chat: chat, row: row)
+                Button {
+                    renaming = ChatRename(row)
+                } label: {
+                    Label("Rename", systemImage: "pencil")
+                }
+                if !row.isCompare {
+                    Button {
+                        Task { await chat.regenerateTitle(thread) }
+                    } label: {
+                        Label("Regenerate title", systemImage: "sparkles")
                     }
                 }
-            } label: {
-                Label("Move to", systemImage: "folder")
+                ShareLink(
+                    item: ChatShareItem { [chat] in try await chat.markdown(for: thread) },
+                    preview: SharePreview(thread.title)
+                ) {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                }
+                if !row.isCompare {
+                    Button {
+                        Task { await chat.fork(thread) }
+                        onSelect()
+                    } label: {
+                        Label("Fork", systemImage: "arrow.triangle.branch")
+                    }
+                    .disabled(!chat.canFork(thread))
+                }
+                Divider()
+                Button {
+                    archive(row)
+                } label: {
+                    Label("Archive", systemImage: "archivebox")
+                }
+                Button(role: .destructive) {
+                    deleting = ChatDeletion(rows: [row])
+                } label: {
+                    Label("Delete", systemImage: "trash")
+                }
             }
         }
     }
 
     private func archive(_ row: SidebarRow) {
-        Task {
-            for pane in row.panes { await chat.archive(pane) }
-        }
+        Task { await chat.archive(row.panes) }
     }
 
     /// A phone on its side: the logo goes and the footer becomes one row,
@@ -804,14 +805,6 @@ struct SidebarView: View {
         .buttonStyle(.plain)
     }
 
-    private func beginRename(_ row: SidebarRow) {
-        renameText = row.thread.title
-        renaming = row
-    }
-
-    private var renamePresented: Binding<Bool> {
-        Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })
-    }
 }
 
 /// The chat list's groups in the order they show: Pinned and the custom
