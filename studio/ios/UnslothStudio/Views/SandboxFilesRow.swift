@@ -83,7 +83,7 @@ private struct SandboxFileChip: View {
         let chat = app.chat
         // The file is held in memory on its way to disk.
         if let size = file.size, size > SandboxFileDownloads.sizeLimit {
-            chat.banner = "\(file.fileName) is too large to open here. Download it from Full Studio."
+            chat.banner = SandboxFileDownloads.tooLarge(file)
             return
         }
         download = Task {
@@ -129,6 +129,15 @@ enum SandboxFileDownloads {
     static func open(_ file: SandboxFile, for chat: ChatStore) async -> URL? {
         let session = chat.session
         do {
+            // A link in a reply carries no size, so the server is asked.
+            if file.size == nil {
+                let route = ToolEnvelope.sandboxRoute(session: file.session, file: file.path)
+                if let size = await chat.api.contentLength(route.path, query: route.query), size > sizeLimit {
+                    guard !Task.isCancelled, chat.session == session else { return nil }
+                    chat.banner = tooLarge(file)
+                    return nil
+                }
+            }
             let url = try await fetch(file, api: chat.api)
             guard !Task.isCancelled, chat.session == session else {
                 discard(url)
@@ -137,12 +146,16 @@ enum SandboxFileDownloads {
             return url
         } catch APIError.server(404, _) {
             guard chat.session == session else { return nil }
-            chat.banner = "\(file.fileName) is no longer on the server."
+            chat.banner = "Couldn't find \(file.fileName) on the server."
         } catch {
             guard !Task.isCancelled, chat.session == session else { return nil }
             chat.report(error, prefix: "Couldn't open \(file.fileName). ")
         }
         return nil
+    }
+
+    static func tooLarge(_ file: SandboxFile) -> String {
+        "\(file.fileName) is too large to open here. Download it from Full Studio."
     }
 
     static func discard(_ file: URL) {

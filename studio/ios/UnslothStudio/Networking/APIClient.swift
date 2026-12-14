@@ -373,6 +373,16 @@ actor APIClient {
         }
     }
 
+    /// The size the server reports for a file it serves, without fetching
+    /// it. Nil when the server does not say.
+    func contentLength(_ path: String, query: [URLQueryItem] = []) async -> Int64? {
+        guard let request = try? makeRequest("HEAD", path, query: query, body: nil, authenticated: true, timeout: 15),
+              let (_, response) = try? await session.data(for: request, delegate: redirectGuard),
+              let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+              http.expectedContentLength >= 0 else { return nil }
+        return http.expectedContentLength
+    }
+
     /// Opens a streaming POST and yields its server-sent events. `timeout` is
     /// how long the stream may stay silent before it counts as dropped.
     nonisolated func events(

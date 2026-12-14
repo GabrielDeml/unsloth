@@ -1196,7 +1196,8 @@ final class ChatStore {
         // Calls the server's own tool loop made are marked as such, so the
         // server does not read them as a client's tool contract.
         let replayedCalls = kept.flatMap { history[$0].parts }.compactMap { part -> ToolCall? in
-            guard case .toolCall(let call) = part, call.isReplayed else { return nil }
+            // A skill-load card is never sent back, so it does not count.
+            guard case .toolCall(let call) = part, call.name != "studio_load_skill", call.isReplayed else { return nil }
             return call
         }
         if !replayedCalls.isEmpty, replayedCalls.allSatisfy(\.isLocal) {

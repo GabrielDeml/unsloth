@@ -148,6 +148,10 @@ struct ModelPickerSheet: View {
                 guard failure != nil else { return }
                 withAnimation { proxy.scrollTo(Self.failureID, anchor: .top) }
             }
+            .onChange(of: variantChoice?.id) { _, id in
+                // The chooser opens from the model's row, which may have been scrolled away.
+                if let id { proxy.scrollTo(id) }
+            }
             }
             .refreshable { await refresh() }
             .task { await refresh() }
