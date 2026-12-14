@@ -67,6 +67,11 @@ struct ToolCallCard: View {
             if !files.isEmpty {
                 SandboxFilesRow(files: files)
             }
+            if call.name.hasPrefix("mcp__"), call.resultObject?["ui"]["resourceUri"].string != nil {
+                Text("This tool has an interactive view. Open the chat in Full Studio to use it.")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.mutedForeground)
+            }
         }
         // A new call in this place starts with nothing known about its task.
         .onChange(of: call.id) { background = .loading }
@@ -224,6 +229,15 @@ struct ToolSummary {
                 ? tense("Reading a skill", "Read a skill", "Skill")
                 : tense("Writing a skill", "Wrote a skill", "Skill")
             detail = call.argument("name")
+        case "studio_load_skill":
+            icon = "book"
+            let loaded = call.result?.hasPrefix("Complete SKILL.md read") ?? false
+            title = inProgress ? "Loading a skill" : loaded ? "Loaded a skill" : "Skill not loaded"
+            detail = call.argument("name")
+        case "image_generation":
+            icon = "photo"
+            title = tense("Making an image", "Made an image", "Image")
+            detail = Self.firstLine(Self.imagePrompt(of: call))
         default:
             if let mcp = ToolEnvelope.mcpTitle(toolName: call.name, provenance: call.provenance) {
                 icon = "server.rack"
@@ -249,11 +263,23 @@ struct ToolSummary {
         return line.map { String($0.trimmingCharacters(in: .whitespaces).prefix(80)) }
     }
 
+    /// A finished image call keeps its prompt in the result: its arguments
+    /// can hold Gemini's copy of the picture, too large to parse for a label.
+    private static func imagePrompt(of call: ToolCall) -> String? {
+        if let object = call.resultObject { return object["prompt"].string }
+        return call.argument("prompt")
+    }
+
     /// What the call was given, in the most readable form for its tool.
     static func input(of call: ToolCall) -> String {
         switch call.name {
         case "python": return call.argument("code") ?? call.formattedArguments
         case "terminal": return call.argument("command") ?? call.formattedArguments
+        // Their arguments can hold Gemini's own copy of the code or picture.
+        case "code_execution": return call.argument("code") ?? call.argument("command") ?? ""
+        case "image_generation": return imagePrompt(of: call) ?? ""
+        // The card names the skill; the arguments are the server's bookkeeping.
+        case "studio_load_skill": return ""
         case "web_search", "web_fetch":
             return call.argument("url") ?? call.argument("query") ?? call.formattedArguments
         case "search_knowledge_base": return call.argument("query") ?? call.formattedArguments
@@ -290,6 +316,7 @@ struct ToolSummary {
         case "view_image": return call.argument("path").map { "Look at \($0)?" } ?? "Look at an image?"
         case "search_knowledge_base": return "Search your documents?"
         case "deep_research": return "Start deep research on this question?"
+        case "studio_load_skill": return call.argument("name").map { "Load the skill @\($0)?" } ?? "Load a skill?"
         default:
             if let mcp = ToolEnvelope.mcpTitle(toolName: call.name, provenance: call.provenance) { return "Use \(mcp)?" }
             return "Use \(readableName(call.name).lowercased())?"
@@ -312,6 +339,10 @@ private struct ToolApprovalCard: View {
                 .foregroundStyle(Theme.foreground)
             if let disclosure = call.imageDisclosure {
                 Text(disclosure)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.mutedForeground)
+            } else if call.name == "computer" {
+                Text(call.computerUseNote ?? ToolCall.computerUseDefaultNote)
                     .font(.footnote)
                     .foregroundStyle(Theme.mutedForeground)
             } else if let note = call.sandboxNote {
@@ -346,7 +377,8 @@ private struct ToolApprovalCard: View {
         } label: {
             capsule(call.imageDisclosure == nil ? "Allow" : "Share once", primary: true)
         }
-        if call.imageDisclosure == nil {
+        // A computer-use call is answered one at a time.
+        if call.imageDisclosure == nil, call.name != "computer" {
             Button {
                 app.chat.decide(call, allow: true, always: true)
                 Haptics.tap()

@@ -118,6 +118,8 @@ struct ToolCall: Equatable, Identifiable {
     /// What a call waiting for approval could reach inside the server's OS
     /// sandbox once allowed. Transient.
     var sandboxNote: String?
+    /// Why the server asks before a computer-use call. Transient.
+    var computerUseNote: String?
 }
 
 enum MessagePart: Equatable {
@@ -282,7 +284,9 @@ struct ChatMessage: Identifiable, Equatable {
                     id: part["toolCallId"].string ?? UUID().uuidString,
                     name: part["toolName"].string ?? "tool",
                     arguments: arguments,
-                    result: result.string ?? result["text"].string ?? Self.compactJSON(result)
+                    // A generated image has no text; the card shows the picture.
+                    result: result.string ?? result["text"].string
+                        ?? (result["image_b64"].string != nil ? "" : Self.compactJSON(result))
                 )
                 if result.object != nil { call.resultObject = result }
                 if !part["provenance"].isNull { call.provenance = part["provenance"] }

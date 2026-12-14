@@ -50,6 +50,15 @@ Native:
   and waits in a folded "Sleeping" group at the bottom with the time it
   wakes; swipe or long-press it to wake it now. When its time passes, or
   its reply ends, it comes back to the top of the list marked unread
+- Skill @mentions show a skill card (Loading a skill, Loaded a skill, or Skill
+  not loaded); when approvals are set to Ask, the card first asks to allow or
+  deny loading the skill
+- Pictures from provider image models (Gemini image models, OpenAI hosted
+  image generation) and Gemini code-execution plots show on the tool card and
+  stay when the chat is reopened on the phone or the web
+- Computer-use approvals say why the server is asking (its risks, and apps not
+  yet used in the chat) and never offer Always allow, so each computer call is
+  answered on its own
 - Deleting a chat offers the web app's "Delete files and sandbox folder"
   switch, which starts from the account's "always delete chat files"
   setting
@@ -307,6 +316,10 @@ server, is listed with a note and will not answer from the phone.
   phone. Research settings (allowed and blocked websites, MCP search
   sources, model time limit) are set in Full Studio; the phone uses what is
   saved there.
+- MCP App interactive views (ui:// results) are not shown on the phone; the
+  tool card says to open the chat in Full Studio to use them.
+- The web app's "Always allow <app>" for computer use is not offered on the
+  phone; every computer-use call that asks is answered on its own.
 - Compare mode, temporary chats and audio input have no native screen; use
   Full Studio for those. The app is in English only.
 

@@ -72,8 +72,20 @@ extension ToolCall {
     /// Images the call produced, shown under its card.
     var images: [ToolImage] {
         guard let object = resultObject else { return [] }
+        // A provider's generated image.
+        if let data = object["image_b64"].string, !data.isEmpty {
+            return [.inline(data: data, mimeType: object["image_mime"].string ?? "image/png")]
+        }
         if let session = object["sessionId"].string {
-            return object["images"].stringArray.filter { !$0.isEmpty }.map { .sandbox(session: session, file: $0) }
+            return object["images"].stringArray.filter { !$0.isEmpty }.map { file in
+                // Gemini's code puts its plots in the result itself.
+                if file.hasPrefix("data:image/"), let comma = file.firstIndex(of: ","),
+                   file[..<comma].hasSuffix(";base64") {
+                    let mimeType = file.dropFirst("data:".count).prefix { $0 != ";" }
+                    return .inline(data: String(file[file.index(after: comma)...]), mimeType: String(mimeType))
+                }
+                return .sandbox(session: session, file: file)
+            }
         }
         return object["images"].array.compactMap { item in
             guard let data = item["data"].string, let mimeType = item["mimeType"].string,
@@ -129,9 +141,37 @@ extension ToolCall {
 
     private var hasNativePart: Bool { googleArguments?["native_part"].object != nil }
 
-    fileprivate var isProviderBuiltin: Bool {
+    var isProviderBuiltin: Bool {
         Self.providerBuiltinTools.contains(name.lowercased())
             && (argumentValues["_server_tool"] == .bool(true) || hasNativePart)
+    }
+
+    /// Adds the Gemini parts a finished call's frame carries to the ones in
+    /// its arguments, where the web app keeps them, so the call goes back to
+    /// Gemini as it came.
+    mutating func addGoogleNativeParts(from google: JSONValue) {
+        guard google["native_part"].object != nil, case .object(var values) = argumentValues else { return }
+        var stored = values["google"]?.object ?? [:]
+        let parts = Self.nativeParts(stored["native_part"] ?? .null) + Self.nativeParts(google["native_part"])
+        stored["native_part"] = .object(["parts": .array(parts)])
+        values["google"] = .object(stored)
+        guard let data = try? JSONSerialization.data(
+            withJSONObject: JSONValue.object(values).any, options: [.sortedKeys, .withoutEscapingSlashes]
+        ) else { return }
+        arguments = String(decoding: data, as: UTF8.self)
+    }
+
+    /// A native part's list of parts; an older single part is read as one.
+    private static func nativeParts(_ native: JSONValue) -> [JSONValue] {
+        guard let object = native.object else { return [] }
+        if case .array(let parts) = object["parts"] { return parts.filter { $0.object != nil } }
+        let signature = object["thoughtSignature"]?.string ?? object["thought_signature"]?.string
+        return ["executableCode", "codeExecutionResult", "inlineData"].compactMap { key in
+            guard let part = object[key], part.object != nil else { return nil }
+            var entry: [String: JSONValue] = [key: part]
+            if key == "executableCode", let signature, !signature.isEmpty { entry["thoughtSignature"] = .string(signature) }
+            return .object(entry)
+        }
     }
 
     fileprivate var hasResult: Bool { result != nil || resultObject != nil }
@@ -647,5 +687,6 @@ extension StreamAccumulator {
             call.imageDisclosure = "Send your attached image\(size) to \(server)\(tool)\(destination)? The server may keep it."
         }
         if let note = ToolCall.sandboxNote(frame["sandbox_paths"]) { call.sandboxNote = note }
+        if let note = ToolCall.computerUseNote(frame["computer_use"]) { call.computerUseNote = note }
     }
 }

@@ -214,11 +214,13 @@ extension ChatStore {
     // MARK: Approvals
 
     /// Answers approvals for tools the user chose to always allow in this
-    /// chat. A call that would share the user's image always asks.
+    /// chat. A call that would share the user's image, or use the computer,
+    /// always asks.
     func allowRemembered(in message: ChatMessage) {
         guard let allowed = tools.alwaysAllowed[message.threadID], !allowed.isEmpty else { return }
         for case .toolCall(let call) in message.parts {
             guard let approvalID = call.approvalID, call.result == nil, call.imageDisclosure == nil,
+                  call.name != "computer",
                   allowed.contains(call.name), !decidedApprovals.contains(approvalID) else { continue }
             decide(call, allow: true)
         }

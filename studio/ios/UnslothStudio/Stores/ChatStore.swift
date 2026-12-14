@@ -949,7 +949,7 @@ final class ChatStore {
                     timeout: 20
                 )
                 guard session == self.session else { return }
-                if always, allow, let threadID, call.imageDisclosure == nil {
+                if always, allow, let threadID, call.imageDisclosure == nil, call.name != "computer" {
                     self.tools.alwaysAllowed[threadID, default: []].insert(call.name)
                     // Other calls of the tool already waiting are answered too.
                     if let last = self.messages.last { self.allowRemembered(in: last) }
@@ -1471,6 +1471,11 @@ struct StreamAccumulator {
             consumeControlFrame("context_truncated", chunk["context_truncated"], at: now)
             return
         }
+        // A provider's own tools (web search, code, images) send their calls this way.
+        if let type = chunk["_toolEvent"]["type"].string {
+            consumeControlFrame(type, chunk["_toolEvent"], at: now)
+            return
+        }
         if !chunk["usage"].isNull { usage = chunk["usage"] }
         timingSelection.consume(chunk)
 
@@ -1658,7 +1663,16 @@ struct StreamAccumulator {
             let fallback = segments.indices.last {
                 if case .tool(let call) = segments[$0] { return call.result == nil } else { return false }
             }
-            guard let index = open ?? (serverID.isEmpty ? fallback : nil),
+            // A provider can end its own call again with more: a web search's
+            // sources, or a picture Gemini's code drew.
+            func ended() -> Int? {
+                segments.indices.last {
+                    guard case .tool(let call) = segments[$0],
+                          call.id == serverID || call.id.hasPrefix(serverID + ":") else { return false }
+                    return call.isProviderBuiltin
+                }
+            }
+            guard let index = open ?? (serverID.isEmpty ? fallback : ended()),
                   case .tool(var call) = segments[index] else { return }
             openTools[serverID] = nil
             streamingArguments[index] = nil
@@ -1667,12 +1681,25 @@ struct StreamAccumulator {
             )
             call.result = parsed.text
             call.resultObject = parsed.stored.string == nil ? parsed.stored : nil
+            if call.name == "image_generation", let image = frame["image_b64"].string, !image.isEmpty {
+                // Stored as the web app stores it.
+                var stored: [String: JSONValue] = [
+                    "image_b64": .string(image),
+                    "image_mime": .string(frame["image_mime"].string ?? "image/png"),
+                ]
+                for key in ["size", "quality", "background", "prompt"] where !frame[key].isNull {
+                    stored[key] = frame[key]
+                }
+                call.result = ""
+                call.resultObject = .object(stored)
+            }
             call.approvalID = nil
             call.imageDisclosure = nil
             call.liveOutput = ""
             if ToolCall.isEmptyArguments(call.arguments), frame["arguments"].object?.isEmpty == false {
                 call.arguments = Self.argumentsText(frame)
             }
+            call.addGoogleNativeParts(from: frame["google"])
             Self.merge(frame, into: &call)
             segments[index] = .tool(call)
             activity = nil
@@ -1695,9 +1722,35 @@ struct StreamAccumulator {
             provenance["model_suffix"] = .string(previous + suffix)
             call.provenance = .object(provenance)
             segments[index] = .tool(call)
+        case "skill_load":
+            let card = Self.skillLoadCard(frame)
+            consumeControlFrame(card.type, card.frame, at: now)
         default:
             break
         }
+    }
+
+    /// The server loading a skill the message @mentioned, as the call the
+    /// web app shows for it: asked about first in Ask mode, then loaded or
+    /// not.
+    private static func skillLoadCard(_ frame: JSONValue) -> (type: String, frame: JSONValue) {
+        let status = frame["status"].string
+        let pending = status == "loading" || status == "awaiting_approval"
+        var card: [String: JSONValue] = [
+            "tool_name": .string("studio_load_skill"),
+            "tool_call_id": frame["load_id"],
+            "arguments": .object([
+                "name": frame["name"],
+                "resource": .string("SKILL.md"),
+                "_studio_skill_load": .bool(true),
+            ]),
+        ]
+        if status == "awaiting_approval" {
+            card["awaiting_confirmation"] = .bool(true)
+            card["approval_id"] = frame["approval_id"]
+        }
+        if !pending { card["result"] = .string(frame["detail"].string ?? "Skill loading unavailable.") }
+        return (pending ? "tool_start" : "tool_end", .object(card))
     }
 
     private var lastToolCallID: String? {

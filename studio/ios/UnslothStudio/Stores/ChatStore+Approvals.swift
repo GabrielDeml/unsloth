@@ -22,6 +22,19 @@ extension ToolCall {
             ? "Stays in the OS sandbox. The paths it names stay hidden from it."
             : "Stays in the OS sandbox. It can see only: \(grants.joined(separator: ", "))."
     }
+
+    /// Why the server asks before a computer-use call, from its
+    /// `computer_use` risks and the apps not used in the chat yet. `nil`
+    /// when the frame names none.
+    static func computerUseNote(_ value: JSONValue) -> String? {
+        let risks = value["risks"].stringArray.prefix(8)
+        let apps = value["apps"].stringArray.prefix(8).map { "\($0) has not been used in this chat" }
+        let reasons = Array(risks) + apps
+        return reasons.isEmpty ? nil : "Asking first because: \(reasons.joined(separator: "; "))."
+    }
+
+    static let computerUseDefaultNote =
+        "Allowing lets the model use the mouse and keyboard on this computer in this chat."
 }
 
 extension ChatStore {
