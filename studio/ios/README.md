@@ -284,6 +284,10 @@ Native:
   Recommended sampling for Qwen models follows thinking on or off
 - Settings > Memory lists the memories saved from the open chat and how many
   the context limit leaves out
+- Above 85% of the model's context, the Context sheet says the chat is close
+  to the limit and offers Compact now (where the chat menu offers it, and not
+  for archived chats). Afterwards it says the chat compacts with the next
+  message
 - Deleting a chat offers the web app's "Delete files and sandbox folder"
   switch, which starts from the account's "always delete chat files"
   setting
@@ -749,6 +753,8 @@ service.
   rows and Show prompt. There is no automatic continue when a reply stops at
   the response length (the web app continues up to three times); use Continue
   response.
+- The Context sheet's near-limit advice is one general line; the web app's
+  model-specific advice is left out.
 - Response length is per device, not per chat. A chat's seed cannot be
   handed back to this device's seed: turning Fixed seed off in This chat
   means a new seed for each reply, as a cleared seed does in the web app. A

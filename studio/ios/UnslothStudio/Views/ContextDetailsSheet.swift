@@ -25,10 +25,12 @@ struct ContextDetailsSheet: View {
             List {
                 if case .done(let breakdown) = count {
                     Section { summary(used: breakdown.used, window: breakdown.window) }
+                    compactionSection(used: breakdown.used, window: breakdown.window)
                     breakdownSection(breakdown)
                 } else {
                     if let usage = chat.openChatContextUsage {
                         Section { summary(used: usage.used, window: usage.window) }
+                        compactionSection(used: usage.used, window: usage.window)
                     }
                     countStatusSection
                 }
@@ -66,6 +68,42 @@ struct ContextDetailsSheet: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(used.formatted()) of \(window.formatted()) tokens used")
         .accessibilityValue(fraction.formatted(.percent.precision(.fractionLength(0))))
+    }
+
+    /// Near the limit, the chat menu's "Compact now" offered here too.
+    @ViewBuilder
+    private func compactionSection(used: Int, window: Int) -> some View {
+        let chat = app.chat
+        if Double(used) / Double(max(window, 1)) > 0.85, let thread = chat.currentThread,
+           chat.offersCompaction(thread), !chat.openChatIsArchived {
+            let pending = "This chat compacts with your next message."
+            if chat.openChatCompactionPending {
+                // A local model's count already says so below.
+                if chat.contextBreakdownUnavailable != pending {
+                    Section { note(pending) }
+                }
+            } else {
+                Section {
+                    note("Close to the context limit. Older messages will be left out or the reply may stop.")
+                    Button("Compact now", systemImage: "arrow.down.right.and.arrow.up.left") {
+                        guard chat.requestCompaction(of: thread) else { return }
+                        let summarizes = chat.cloudModel != nil
+                        // After the sheet has closed: VoiceOver reads the
+                        // control it returns to first and would cut this off.
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(700))
+                            AccessibilityNotification.Announcement(
+                                summarizes
+                                    ? "Your next message will be sent with a summary of the older messages."
+                                    : "Your next message will start a fresh context."
+                            ).post()
+                        }
+                        dismiss()
+                    }
+                    .disabled(!chat.canCompact(thread))
+                }
+            }
+        }
     }
 
     @ViewBuilder
