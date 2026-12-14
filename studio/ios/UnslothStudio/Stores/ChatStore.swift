@@ -26,7 +26,7 @@ final class ChatStore {
 
     /// `nil` means a fresh chat that has not been saved yet.
     private(set) var currentThreadID: String? {
-        didSet { if currentThreadID != oldValue { rewindUndo = nil; cancelPictureLookups() } }
+        didSet { if currentThreadID != oldValue { rewindUndo = nil; cancelPictureLookups(); rememberOpenChat() } }
     }
     var messages: [ChatMessage] = []
     private(set) var isLoadingMessages = false
@@ -278,12 +278,14 @@ final class ChatStore {
         // Hidden before the list loads; deleted once the account is known.
         temporaryThreadIDs.formUnion(TemporaryChats.all)
         Task { await restoreTemporaryChats() }
+        // The server and account the chat to reopen is kept under.
+        async let scope = temporaryChatScope()
         async let threads: Void = refreshThreads()
         async let models = refreshModels()
         async let connections: Void = refreshConnections()
         async let chatSettings: Void = refreshChatSettings()
         async let mcpServers: Void = refreshMCPServers()
-        _ = await (threads, models, connections, chatSettings, mcpServers)
+        _ = await (threads, models, connections, chatSettings, mcpServers, scope)
     }
 
     func reset() {
@@ -415,6 +417,7 @@ final class ChatStore {
     func newChat() {
         leaveTemporaryChat()
         clearOpenChat()
+        rememberNewChat()
     }
 
     private func clearOpenChat() {

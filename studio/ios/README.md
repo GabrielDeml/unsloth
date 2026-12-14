@@ -178,6 +178,13 @@ Native:
   height editor
 - Tap a photo waiting in the composer to see it full screen, or a document to
   see the text that will be sent
+- The chat that was open comes back after iOS ends the app or after signing in
+  again, per server and account
+- Home-screen quick actions (long press on the app icon): New chat and
+  Temporary chat
+- The sign-in screen shows the web app's hints for a server with several
+  accounts, and its warning when a server reachable on the network still has
+  its default password and will shut itself down
 - Deleting a chat offers the web app's "Delete files and sandbox folder"
   switch, which starts from the account's "always delete chat files"
   setting
@@ -590,6 +597,8 @@ service.
   rebuilt (after scrolling far away), and there is no wrap-by-default setting.
 - The follow-up behavior (Queue or Steer) is set in the web app only; the
   phone reads it when the chat screen opens.
+- A home-screen quick action changes the open chat but does not close a sheet,
+  Full Studio or the drawer.
 - Response length is per device, not per chat. A chat's seed cannot be
   handed back to this device's seed: turning Fixed seed off in This chat
   means a new seed for each reply, as a cleared seed does in the web app. A

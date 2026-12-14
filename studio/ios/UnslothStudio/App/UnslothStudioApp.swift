@@ -5,6 +5,7 @@ import SwiftUI
 
 @main
 struct UnslothStudioApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var app = AppModel()
 
     var body: some Scene {
@@ -56,6 +57,9 @@ struct RootView: View {
                 }
             }
         }
+        .onChange(of: QuickActionInbox.shared.pending) {
+            app.runQuickAction()
+        }
         .task(id: app.phase == .ready && scenePhase == .active) {
             // Other devices' changes are followed only while the app is in front.
             guard app.phase == .ready, scenePhase == .active else { return }
@@ -70,6 +74,7 @@ struct RootView: View {
             // A window opened later (iPad) picks up the chosen appearance too.
             app.chat.settings.appearance.apply()
             if app.phase == .unreachable { Task { await app.retryConnection() } }
+            if app.bootstrapDeadline != nil { Task { await app.refreshBootstrapDeadline() } }
             guard app.phase == .ready else { return }
             Task { await app.chat.refreshOnForeground() }
         }

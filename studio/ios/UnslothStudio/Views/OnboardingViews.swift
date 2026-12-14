@@ -101,6 +101,43 @@ private struct ErrorText: View {
     }
 }
 
+/// The web sign-in's warning for a server reachable on the network that
+/// still uses its default password: it shuts itself down at the deadline.
+private struct ShutdownWarning: View {
+    let deadline: Date
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            Label(message(remaining: deadline.timeIntervalSince(context.date)), systemImage: "exclamationmark.triangle.fill")
+                .font(.footnote)
+                .foregroundStyle(Theme.destructive)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(12)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Theme.destructive.opacity(0.35), lineWidth: 1)
+                )
+        }
+    }
+
+    private func message(remaining: TimeInterval) -> String {
+        guard remaining > 0 else {
+            return "This instance is shutting down: it was reachable on the network and its default password was never changed."
+        }
+        return "This instance is reachable on the network and still uses its default password, so it shuts down in "
+            + "\(Self.countdown(remaining)). Setting a password here keeps it running."
+    }
+
+    /// Whole minutes, or seconds in the last minute, as the web app counts.
+    private static func countdown(_ remaining: TimeInterval) -> String {
+        let seconds = max(0, Int(remaining.rounded()))
+        if seconds < 60 { return "\(seconds) second\(seconds == 1 ? "" : "s")" }
+        let minutes = Int((Double(seconds) / 60).rounded())
+        return "\(minutes) minute\(minutes == 1 ? "" : "s")"
+    }
+}
+
 // MARK: - Server
 
 struct ServerSetupView: View {
@@ -245,6 +282,7 @@ struct LoginView: View {
     var body: some View {
         GateLayout(title: "Welcome back", subtitle: "Sign in to \(app.serverHost)") {
             VStack(spacing: 14) {
+                if let deadline = app.bootstrapDeadline { ShutdownWarning(deadline: deadline) }
                 if app.loginMode == "multi" {
                     TextField("Username", text: $username)
                         .textContentType(.username)
@@ -254,6 +292,14 @@ struct LoginView: View {
                         .focused($focus, equals: .username)
                         .onSubmit { focus = .password }
                         .gateField()
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("First sign in? Paste the setup code your administrator gave you as the password.")
+                        Text("Installation owner? Sign in as \(app.defaultUsername), or the sign-in name shown in Settings > Accounts.")
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(Theme.mutedForeground)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
                 SecureField("Password", text: $password)
                     .textContentType(.password)
@@ -310,6 +356,7 @@ struct ChangePasswordView: View {
             subtitle: "This server asks you to replace its setup password before you continue."
         ) {
             VStack(spacing: 14) {
+                if let deadline = app.bootstrapDeadline { ShutdownWarning(deadline: deadline) }
                 SecureField("Current password", text: $current)
                     .textContentType(.password)
                     .gateField()

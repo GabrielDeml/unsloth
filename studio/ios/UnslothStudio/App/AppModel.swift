@@ -25,7 +25,14 @@ final class AppModel {
         static let accessClientSecret = "server.cloudflare.clientSecret"
     }
 
-    private(set) var phase: Phase = .launching
+    private(set) var phase: Phase = .launching {
+        didSet {
+            guard phase == .ready, oldValue != .ready else { return }
+            // Signing in got past any change of the default password.
+            bootstrapDeadline = nil
+            enteredChat()
+        }
+    }
     private(set) var isBusy = false
     var errorMessage: String?
 
@@ -38,6 +45,9 @@ final class AppModel {
     /// The account of the current sign-in; only kept in memory.
     private(set) var sessionUsername: String?
     private(set) var serverVersion: String?
+    /// When a network-reachable server still on its default password shuts
+    /// itself down; `nil` when it will not (or the server is too old to say).
+    private(set) var bootstrapDeadline: Date?
 
     var accessClientID: String
     var accessClientSecret: String
@@ -138,6 +148,7 @@ final class AppModel {
             guard status["initialized"].bool != nil else { throw APIError.invalidResponse }
             loginMode = status["login_mode"].string ?? "single"
             defaultUsername = status["default_username"].string ?? "unsloth"
+            bootstrapDeadline = status["bootstrap_deadline_seconds"].double.map { Date(timeIntervalSinceNow: $0) }
             if let health = try? await api.health() {
                 serverVersion = health["studio_version"].string ?? health["version"].string
             }
@@ -177,6 +188,16 @@ final class AppModel {
     func retryConnection() async {
         guard phase == .unreachable, !isBusy else { return }
         await establish()
+    }
+
+    /// Back on a sign-in screen that warns of the default-password shutdown:
+    /// the password may have been changed elsewhere since it was read.
+    func refreshBootstrapDeadline() async {
+        let server = serverURL
+        guard phase == .login || phase == .changePassword, bootstrapDeadline != nil,
+              let status = try? await api.authStatus(),
+              phase == .login || phase == .changePassword, server == serverURL else { return }
+        bootstrapDeadline = status["bootstrap_deadline_seconds"].double.map { Date(timeIntervalSinceNow: $0) }
     }
 
     // MARK: Auth
