@@ -55,8 +55,30 @@ final class ReplyNotifications: NSObject, UNUserNotificationCenterDelegate {
         content.sound = .default
         content.threadIdentifier = threadID
         content.userInfo = ["threadID": threadID]
-        let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(request)
+        post(content)
+    }
+
+    /// Posts a moment later instead of at once. While the app is being
+    /// reopened iOS still reports it as away, so a reply read then would be
+    /// announced to someone already looking at it; `appBecameActive()`
+    /// withdraws it first.
+    func post(_ content: UNNotificationContent, identifier: String = UUID().uuidString) {
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false)
+        UNUserNotificationCenter.current().add(
+            UNNotificationRequest(identifier: identifier, content: content, trigger: trigger)
+        )
+    }
+
+    /// Nothing still waiting to be posted needs announcing: the app is in front.
+    func appBecameActive() {
+        UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
+    }
+
+    /// Takes notifications off the lock screen, posted or about to be.
+    func withdraw(_ identifiers: [String]) {
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: identifiers)
+        center.removeDeliveredNotifications(withIdentifiers: identifiers)
     }
 
     /// Takes this app's notifications off the lock screen and out of

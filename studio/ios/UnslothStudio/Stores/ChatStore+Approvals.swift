@@ -67,9 +67,7 @@ extension ChatStore {
             tools.waitingApprovals = all
             // A prompt that is no longer waiting comes off the lock screen.
             let gone = previous.subtracting(waiting).map(Self.approvalNotificationID)
-            if !gone.isEmpty {
-                UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: gone)
-            }
+            if !gone.isEmpty { notifications.withdraw(gone) }
         }
         if let fresh { announceApproval(fresh, threadID: message.threadID) }
     }
@@ -78,9 +76,7 @@ extension ChatStore {
     /// its prompts come off the lock screen.
     func withdrawApprovals(ofReply assistantID: String) {
         guard let waiting = tools.waitingApprovals.removeValue(forKey: assistantID) else { return }
-        UNUserNotificationCenter.current().removeDeliveredNotifications(
-            withIdentifiers: waiting.map(Self.approvalNotificationID)
-        )
+        notifications.withdraw(waiting.map(Self.approvalNotificationID))
     }
 
     /// Uses the "reply finished" setting: both say a chat needs a look.
@@ -94,10 +90,7 @@ extension ChatStore {
         content.sound = .default
         content.threadIdentifier = threadID
         content.userInfo = ["threadID": threadID]
-        let request = UNNotificationRequest(
-            identifier: Self.approvalNotificationID(approvalID), content: content, trigger: nil
-        )
-        UNUserNotificationCenter.current().add(request)
+        notifications.post(content, identifier: Self.approvalNotificationID(approvalID))
     }
 
     private static func approvalNotificationID(_ approvalID: String) -> String {

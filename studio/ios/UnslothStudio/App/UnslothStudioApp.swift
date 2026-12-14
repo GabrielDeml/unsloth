@@ -61,6 +61,7 @@ struct RootView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { app.chat.drafts.flush() }
             guard phase == .active else { return }
+            app.chat.notifications.appBecameActive()
             // A window opened later (iPad) picks up the chosen appearance too.
             app.chat.settings.appearance.apply()
             guard app.phase == .ready else { return }
