@@ -453,22 +453,38 @@ server, is listed with a note and will not answer from the phone.
 
 ## Limits
 
-- There is no push service. The reply-finished notification only works during
-  the short time iOS lets the app run after you leave it; a reply that takes
-  longer keeps running on the server and is waiting when you come back.
-- Turns with photos or audio clips, and servers or connections that refuse server-owned
-  replies, use a live stream instead. Those stop if iOS suspends the app; the
-  part received so far is kept.
-- Replies that use tools also run on a live stream, as the server requires,
-  so they stop if iOS suspends the app.
+### Left to Full Studio
+
+The app's Full Studio tab is the web app itself, so these are one tap away
+rather than rebuilt natively.
+
+- Compare mode has no native screen; use Full Studio for it. The app is in
+  English only.
+- Chats made in the web app with compare mode open read-write, but new
+  chats from the phone are single chats.
+- Character chats can be read but not continued: their replies are written
+  from character cards, persona and lorebook, which only the web app builds.
 - A tool call waiting for approval is denied by the server a few minutes
   after no device is following the reply. "Run automatically" and Full
   access are left to the web app (Full Studio).
-- Chats made in the web app with compare mode open read-write, but new
-  chats from the phone are single chats.
-- A sleeping chat wakes on its own only while the app is open (the server
-  keeps it hidden until a device shows it as woken, as with the web app).
-  Sleep is not offered on a server that cannot put chats to sleep.
+- The web app's "Always allow <app>" for computer use is not offered on the
+  phone; every computer-use call that asks is answered on its own.
+- Spoken replies are made in Full Studio; the phone plays the ones saved
+  there but cannot ask a model to speak.
+- A model that can answer in speech answers a clip from the phone in text.
+  Voice settings and the web's dictation engines are in Full Studio; for
+  speech-to-text use the iOS keyboard's dictation. A recording stops,
+  keeping what was recorded, when the app leaves the foreground. Clips in
+  formats iOS can't play still go to the model.
+- Knowledge bases, skills, AGENTS.md and the global system prompt's custom
+  variables are created and edited in the web app (Full Studio); the phone
+  uses them.
+- The phone lists only sections that hold a chat, so an empty section is
+  renamed or removed in the web app. A section's sort, Mark all as read,
+  New chat in a section and hiding a section are set there too. Removing a
+  section on the phone asks first; there is no Undo as in the web app.
+- Deep Research's MCP search sources are chosen in Full Studio; the phone
+  uses what is saved there.
 - Project details on the phone covers a project's instructions and
   sources. Its MCP servers, working folder, folder sandbox and linked
   source folders are set in the web app (Full Studio), the workspace Files
@@ -481,6 +497,42 @@ server, is listed with a note and will not answer from the phone.
   between "When they fit" and "Always" is done in Full Studio, and turning
   it on from the phone does not also turn on "Switch model by request" as
   Full Studio does.
+
+### What iOS allows
+
+iOS suspends an app shortly after you leave it, and the app has no push
+service.
+
+- There is no push service. The reply-finished notification only works during
+  the short time iOS lets the app run after you leave it; a reply that takes
+  longer keeps running on the server and is waiting when you come back.
+- Turns with photos or audio clips, and servers or connections that refuse server-owned
+  replies, use a live stream instead. Those stop if iOS suspends the app; the
+  part received so far is kept.
+- Replies that use tools also run on a live stream, as the server requires,
+  so they stop if iOS suspends the app.
+- A sleeping chat wakes on its own only while the app is open (the server
+  keeps it hidden until a device shows it as woken, as with the web app).
+  Sleep is not offered on a server that cannot put chats to sleep.
+- Messages whose save failed are kept in memory only: quitting the app,
+  signing out or switching servers before they are saved loses them.
+  A crash during a live-stream reply (tools, photos) loses up to its last
+  8 seconds; leaving the app saves what has been written so far.
+- One queued message per chat. Its photos and documents are kept in memory
+  only: after a relaunch only its text is back in the field, unsent.
+- Pictures for listed names are looked up only while the chat stays open
+  and the app is in front: leaving the chat, starting another turn or a
+  queued follow-up skips the lookup and the reply is saved without them. As
+  in the web app there is none for cloud models, chats with documents,
+  retrieval or pictures, Ask for approval, or a stopped or failed reply.
+- Reading aloud uses the device's voices. It and audio in replies have no
+  lock-screen or Now Playing controls.
+- On iOS 17, skill suggestions follow the end of the message, not the
+  cursor: an @ typed in the middle of the text gets none. Text or links
+  dragged onto the composer are not attached, only images and files.
+
+### Smaller differences from the web app
+
 - Response length is per device, not per chat. A chat's seed cannot be
   handed back to this device's seed: turning Fixed seed off in This chat
   means a new seed for each reply, as a cleared seed does in the web app. A
@@ -496,19 +548,6 @@ server, is listed with a note and will not answer from the phone.
 - Markdown images that point at other websites are not loaded, as in the web
   app. HTML previews cannot load anything from the network, and React or JSX
   blocks and Mermaid diagrams have no preview.
-- Reading aloud uses the device's voices. It and audio in replies have no
-  lock-screen or Now Playing controls.
-- Character chats can be read but not continued: their replies are written
-  from character cards, persona and lorebook, which only the web app builds.
-- Knowledge bases, skills, AGENTS.md and the global system prompt's custom
-  variables are created and edited in the web app (Full Studio); the phone
-  uses them.
-- The phone lists only sections that hold a chat, so an empty section is
-  renamed or removed in the web app. A section's sort, Mark all as read,
-  New chat in a section and hiding a section are set there too. Removing a
-  section on the phone asks first; there is no Undo as in the web app.
-- One queued message per chat. Its photos and documents are kept in memory
-  only: after a relaunch only its text is back in the field, unsent.
 - An attached file reaches python only if it finished uploading before you
   sent the message and was attached within the last half hour; otherwise
   the model gets its text, as before. Files over 50 MB (200 MB for formats
@@ -527,14 +566,8 @@ server, is listed with a note and will not answer from the phone.
   that can compact on demand or a local model that supports tools, and not
   while a reply is running. The request is kept for the current session
   only.
-- Deep Research's MCP search sources are chosen in Full Studio; the phone
-  uses what is saved there.
 - An MCP App interactive view opens in a sheet, not inline in the chat as
   on the web.
-- The web app's "Always allow <app>" for computer use is not offered on the
-  phone; every computer-use call that asks is answered on its own.
-- Spoken replies are made in Full Studio; the phone plays the ones saved
-  there but cannot ask a model to speak.
 - A reply with a single block of thinking shows it above the reply even when
   that thinking came after some answer text (for example during Continue).
 - While editing a sent message, attachments the phone can't show (files
@@ -545,13 +578,6 @@ server, is listed with a note and will not answer from the phone.
 - Rewind needs a server that has it; on an older server the item is hidden
   after the first try. File changes made in turns sent from an older version
   of the app were not recorded and cannot be rewound.
-- Compare mode has no native screen; use Full Studio for it. The app is in
-  English only.
-- A model that can answer in speech answers a clip from the phone in text.
-  Voice settings and the web's dictation engines are in Full Studio; for
-  speech-to-text use the iOS keyboard's dictation. A recording stops,
-  keeping what was recorded, when the app leaves the foreground. Clips in
-  formats iOS can't play still go to the model.
 - Unlike the web app's temporary chat, which is never written to the
   server, the phone's is stored on the server while it is open and shows in
   the web app's chat list until the phone deletes it. On a server without a
@@ -561,14 +587,6 @@ server, is listed with a note and will not answer from the phone.
   launch, on return to the app and after a model is loaded from the phone,
   so a model loaded elsewhere shows up at the next of these. Editing an
   earlier generated image is not available.
-- On iOS 17, skill suggestions follow the end of the message, not the
-  cursor: an @ typed in the middle of the text gets none. Text or links
-  dragged onto the composer are not attached, only images and files.
-- Pictures for listed names are looked up only while the chat stays open
-  and the app is in front: leaving the chat, starting another turn or a
-  queued follow-up skips the lookup and the reply is saved without them. As
-  in the web app there is none for cloud models, chats with documents,
-  retrieval or pictures, Ask for approval, or a stopped or failed reply.
 - A chat the web app saved as "Run automatically" runs as "Approve for me"
   on the phone, which does not offer running without approval. A chat started
   on the phone has no mode of its own until one is picked in it. Picking
@@ -576,10 +594,6 @@ server, is listed with a note and will not answer from the phone.
   the Tools menu with no chat open; one picked there afterwards applies to
   this phone only. While MCP is on,
   the phone lifts the tool-call limit to its maximum.
-- Messages whose save failed are kept in memory only: quitting the app,
-  signing out or switching servers before they are saved loses them.
-  A crash during a live-stream reply (tools, photos) loses up to its last
-  8 seconds; leaving the app saves what has been written so far.
 - The picture under an SVG code block sits in a card of fixed height rather
   than at its own size. As in the web app, an SVG with scripts, event
   handlers, foreignObject, iframe, embed or object gets no picture there,
@@ -594,6 +608,21 @@ server, is listed with a note and will not answer from the phone.
 - Improve writing does not keep the custom choices saved in a browser, and
   the new text appears when it is finished instead of streaming into the
   field.
+
+### Not yet tested
+
+Testing was done on iPhone simulators with iOS 18 against a local Studio
+server. These have not been run:
+
+- iPad and other regular-width layouts, iOS 17 (the oldest supported
+  version) and iOS 26.
+- A real cloud provider. Connections were checked against a mock provider
+  only, so a provider's own code sandbox, computer use and compaction have
+  not been seen working.
+- The camera (the simulator has none), drag and drop from another app, and
+  recording from a microphone. An attached audio file was sent and stored
+  correctly, but the test model's runtime refused audio, so no answer to a
+  clip was seen.
 
 ## Layout
 
