@@ -57,10 +57,11 @@ extension ChatStore {
     // MARK: Resolving
 
     /// What a reply in `thread` is sent with; `nil` for a chat not started yet.
+    /// The account's values are the ones the web app keeps for the model in use.
     func resolvedSettings(for thread: ChatThread?) -> ResolvedChatSettings {
         let own = thread?.settings
         let device = settings
-        let account = accountChatDefaults
+        let account = modelRecord.map { accountChatDefaults.forModel($0.id, variant: $0.variant) } ?? accountChatDefaults
         var resolved = ResolvedChatSettings()
 
         if let prompt = own?.systemPrompt {

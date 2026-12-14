@@ -131,6 +131,17 @@ struct AccountChatDefaults: Equatable {
     var retrieval: [String: JSONValue] = [:]
     /// The web app's "Search images" setting, kept for the whole install.
     var searchImages = false
+    /// The web app's tool-loop settings, where the account has them.
+    var maxToolCalls: Int?
+    /// Minutes; 9999 is no limit.
+    var toolCallTimeout: Int?
+    var autoHealToolCalls: Bool?
+    var nudgeToolCalls: Bool?
+    var deduplicateToolCalls: Bool?
+    private var settings = JSONValue.null
+    /// What the web app remembers per model ("Remember settings per model",
+    /// on unless turned off), by model id.
+    private var paramsByModel: [String: JSONValue] = [:]
 
     init() {}
 
@@ -140,7 +151,43 @@ struct AccountChatDefaults: Equatable {
         searchImages = settings["searchImages"] == .bool(true)
         reasoningEnabled = settings["reasoningEnabled"].bool
         reasoningEffort = settings["reasoningEffort"].string
-        let params = settings["inferenceParams"]
+        maxToolCalls = settings["maxToolCallsPerMessage"].int.flatMap { $0 >= 0 ? $0 : nil }
+        toolCallTimeout = settings["toolCallTimeout"].int.flatMap { $0 >= 1 ? $0 : nil }
+        autoHealToolCalls = settings["autoHealToolCalls"].bool
+        nudgeToolCalls = settings["nudgeToolCalls"].bool
+        deduplicateToolCalls = settings["deduplicateToolCalls"].bool
+        if settings["rememberParamsPerModel"].bool != false {
+            paramsByModel = settings["inferenceParamsByModel"].object ?? [:]
+        }
+        self.settings = settings
+        readParams(settings["inferenceParams"])
+    }
+
+    /// These defaults with what the web app remembers for a model over the
+    /// account's own values, as it replays them when that model is loaded.
+    func forModel(_ modelID: String, variant: String?) -> AccountChatDefaults {
+        guard !paramsByModel.isEmpty else { return self }
+        var ids = [modelID]
+        // The web app files a model under its repo id, without the quantization.
+        if let variant, modelID.lowercased().hasSuffix(":" + variant.lowercased()) {
+            ids.append(String(modelID.dropLast(variant.count + 1)))
+        }
+        let entry = ids.lazy.compactMap { id in
+            self.paramsByModel[id] ?? self.paramsByModel.first { ChatStore.sameModel($0.key, id) }?.value
+        }.first
+        guard let remembered = entry?.object, !remembered.isEmpty else { return self }
+        var params = settings["inferenceParams"].object ?? [:]
+        params.merge(remembered) { _, new in new }
+        // A remembered min-p without a mode is one the user set.
+        if remembered["minPMode"] == nil, remembered["minP"] != nil { params.removeValue(forKey: "minPMode") }
+        var defaults = self
+        defaults.readParams(.object(params))
+        return defaults
+    }
+
+    private mutating func readParams(_ params: JSONValue) {
+        systemPrompt = nil
+        systemVariables = nil
         if let prompt = params["systemPrompt"].string,
            !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             systemPrompt = prompt
@@ -154,6 +201,7 @@ struct AccountChatDefaults: Equatable {
             guard source == "modified" else { return false }
             return edited[key].bool == true || edited.stringArray.contains(key)
         }
+        sampling = [:]
         for key in SamplingKey.allCases {
             guard let value = params[key.rawValue].double, key.bounds.contains(value) else { continue }
             switch key {
@@ -166,8 +214,9 @@ struct AccountChatDefaults: Equatable {
                 if userChose(key.rawValue) { sampling[key] = value }
             }
         }
-        if let tokens = params["maxTokens"].int, tokens > 0, userChose("maxTokens") { maxTokens = tokens }
-        if let seed = params["seed"].int, SamplingKey.seedRange.contains(seed) { self.seed = seed }
+        // A model's remembered "Max" is stored as 2^31 - 1: its whole window, not a cap.
+        maxTokens = params["maxTokens"].int.flatMap { $0 > 0 && $0 < Int(Int32.max) && userChose("maxTokens") ? $0 : nil }
+        seed = params["seed"].int.flatMap { SamplingKey.seedRange.contains($0) ? $0 : nil }
     }
 }
 

@@ -20,6 +20,18 @@ enum ToolPermissionMode: String, CaseIterable, Identifiable {
         case .auto: return "Approve for me"
         }
     }
+
+    /// The account's mode as the web app saves it (`permissionMode`, or the
+    /// older `confirmToolCalls`). Its "Run automatically" is not offered
+    /// here, so the phone approves for the user instead. A mode this app
+    /// does not know asks, as the server treats it.
+    init(accountSettings settings: JSONValue) {
+        switch settings["permissionMode"].string {
+        case "auto", "off": self = .auto
+        case .some: self = .ask
+        case nil: self = settings["confirmToolCalls"].bool == true ? .ask : .auto
+        }
+    }
 }
 
 /// The server's tools as this device uses them: which are switched on (kept
@@ -46,9 +58,16 @@ final class ChatTools {
     /// The model makes pictures: the provider's own image generation, or
     /// the image or video model loaded in Studio.
     var imagesEnabled: Bool { didSet { defaults.set(imagesEnabled, forKey: Keys.images) } }
+    /// The approval mode picked on this device, else the account's.
     var permissionMode: ToolPermissionMode {
-        didSet { defaults.set(permissionMode.rawValue, forKey: Keys.permission) }
+        get { chosenPermissionMode ?? accountPermissionMode }
+        set { chosenPermissionMode = newValue }
     }
+    private var chosenPermissionMode: ToolPermissionMode? {
+        didSet { defaults.set(chosenPermissionMode?.rawValue, forKey: Keys.permission) }
+    }
+    /// Every call asks until the account's mode has been read.
+    var accountPermissionMode = ToolPermissionMode.ask
 
     /// MCP servers switched on for the account; MCP is offered only with one.
     var enabledMCPServers = 0
@@ -80,7 +99,7 @@ final class ChatTools {
         mcpEnabled = defaults.bool(forKey: Keys.mcp)
         webFetchEnabled = defaults.bool(forKey: Keys.webFetch)
         imagesEnabled = defaults.bool(forKey: Keys.images)
-        permissionMode = defaults.string(forKey: Keys.permission).flatMap(ToolPermissionMode.init(rawValue:)) ?? .auto
+        chosenPermissionMode = defaults.string(forKey: Keys.permission).flatMap(ToolPermissionMode.init(rawValue:))
     }
 }
 
@@ -170,7 +189,8 @@ extension ChatStore {
     }
 
     /// The approval mode for a chat: every call asks when either this device
-    /// or the chat itself (as set in the web app) says so.
+    /// (the account, until a mode is picked here) or the chat itself (as set
+    /// in the web app) says so.
     func permissionMode(threadID: String) -> ToolPermissionMode {
         let stored = threads.first { $0.id == threadID }?.settings?.values["permissionMode"]?.string
         return stored == ToolPermissionMode.ask.rawValue ? .ask : tools.permissionMode
@@ -200,6 +220,7 @@ extension ChatStore {
             + (images && makesImagesHosted ? ["image_generation"] : [])
         let mcp = tools.mcpEnabled && canUseMCP
         let mode = permissionMode(threadID: threadID)
+        let account = accountChatDefaults
         guard !names.isEmpty || mcp else {
             // Only the provider's tools: the request goes to the provider as is.
             if !hosted.isEmpty { return ["enable_tools": true, "enabled_tools": hosted] }
@@ -225,11 +246,13 @@ extension ChatStore {
             "bypass_permissions": false,
             "session_id": sandboxSessionID(for: threadID),
             // MCP chains run long, so the web app lifts the cap while MCP is on.
-            "max_tool_calls_per_message": mcp ? 9999 : 50,
-            "tool_call_timeout": 600,
+            "max_tool_calls_per_message": mcp ? 9999 : account.maxToolCalls ?? 50,
+            "tool_call_timeout": account.toolCallTimeout.map { $0 >= 9999 ? 9999 : $0 * 60 } ?? 600,
             "background_tool_calls": true,
-            "nudge_tool_calls": cloudModel == nil,
+            "nudge_tool_calls": cloudModel == nil && account.nudgeToolCalls != false,
         ]
+        if let heal = account.autoHealToolCalls { fields["auto_heal_tool_calls"] = heal }
+        if let dedupe = account.deduplicateToolCalls { fields["deduplicate_tool_calls"] = dedupe }
         // "auto" leaves it out, so the server still runs safe calls without asking.
         if mode == .ask { fields["confirm_tool_calls"] = true }
         if let retrieval { fields["rag_scope"] = retrieval }
@@ -305,6 +328,7 @@ extension ChatStore {
         tools.toolCallsPaused = false
         tools.localImageModelReady = false
         tools.localVideoModelReady = false
+        tools.accountPermissionMode = .ask
         ToolImageLoader.clear()
     }
 }

@@ -21,6 +21,7 @@ extension ChatStore {
               pins.session == session else { return }
         autoTitle = json["settings"]["autoTitle"].bool ?? false
         accountChatDefaults = AccountChatDefaults(json: json["settings"])
+        tools.accountPermissionMode = ToolPermissionMode(accountSettings: json["settings"])
     }
 
     // MARK: Fork

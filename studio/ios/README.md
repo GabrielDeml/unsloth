@@ -195,6 +195,13 @@ Native:
   dragged from another app onto the composer are attached the same way
 - A YouTube link in a message offers to attach the video's transcript
 - Saved prompts from Studio can be added to a message
+- Tool approvals follow the mode saved with the account in the web app
+  ("Ask for approval", or "Approve for me" when the web app approves or runs
+  automatically) until a mode is picked on this device; until the account has
+  been read, every call asks
+- Replies use the sampling values the web app remembers for the model in use
+  ("Remember settings per model"), and the account's tool-call limit, tool
+  timeout and tool-call recovery settings
 - Improve writing: the + menu can have the selected model fix, rephrase or
   shorten the draft (or a sent message being edited), with the web app's
   built-in Improve, Rephrase and Shorten. It is one request outside the chat,
@@ -416,6 +423,10 @@ server, is listed with a note and will not answer from the phone.
   in the web app there is none for cloud models, chats with documents,
   retrieval or pictures, Ask for approval, or a stopped or failed reply. A
   new chat's title can wait up to 15 seconds behind the lookup.
+- A chat the web app saved as "Ask for approval" always asks on the phone,
+  even if the Approvals row shows "Approve for me". A chat saved with a less
+  strict mode follows the phone's mode instead. While MCP is on, the phone
+  lifts the tool-call limit to its maximum.
 - Improve writing has only the web app's three built-in choices, not its
   "Describe your change" field or the choices saved in a browser, and the new
   text appears when it is finished instead of streaming into the field.
