@@ -215,6 +215,13 @@ Native:
 - Find in chat, in the chat's menu: a bar searches the open chat's messages
   and replies, ignoring case and accents, with a count, previous and next.
   Each step scrolls to the message and marks it
+- Settings > Preset picks one of the account's saved inference presets,
+  applied as the web app applies it
+- Cloud models get the sampling values the web app sends for their provider,
+  and This chat hides the ones a provider does not take. Fast mode is a switch
+  for the Anthropic models that have it
+- Context usage shows for cloud chats when the server's catalog knows the
+  model's context window, with the percentage at any level
 - Deleting a chat offers the web app's "Delete files and sandbox folder"
   switch, which starts from the account's "always delete chat files"
   setting
@@ -641,6 +648,8 @@ service.
 - Find in chat marks the whole message holding a match rather than the words,
   and searches replies as Markdown source. Thinking, tool calls and attachment
   names are not searched.
+- A preset's load settings are not applied from the phone, and Preserve
+  thinking is not offered. Self-hosted connections show no context usage.
 - Response length is per device, not per chat. A chat's seed cannot be
   handed back to this device's seed: turning Fixed seed off in This chat
   means a new seed for each reply, as a cleared seed does in the web app. A

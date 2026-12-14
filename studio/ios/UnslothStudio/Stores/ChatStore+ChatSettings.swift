@@ -92,6 +92,7 @@ extension ChatStore {
         resolved.maxTokens = device.maxTokens ?? account.maxTokens
         resolved.reasoningEnabled = own?.reasoningEnabled ?? device.reasoningEnabled ?? account.reasoningEnabled ?? true
         resolved.reasoningEffort = own?.reasoningEffort ?? device.reasoningEffort ?? account.reasoningEffort
+        resolved.fastMode = account.fastMode
         return resolved
     }
 
@@ -132,23 +133,25 @@ extension ChatStore {
 
     /// Sampling, length and context fields under the web app's names, sent
     /// only when set so the server applies the model's recommended values
-    /// otherwise. Values beyond temperature go only to models on the
-    /// server: providers reject settings they do not take.
+    /// otherwise. A cloud model gets only the values its provider takes, as
+    /// the web app sends them: providers reject settings they do not take.
     func applyRunSettings(_ resolved: ResolvedChatSettings, to payload: inout [String: Any]) {
-        if let temperature = resolved.sampling[.temperature] { payload["temperature"] = temperature }
         if let maxTokens = resolved.maxTokens { payload["max_tokens"] = maxTokens }
+        for key in SamplingKey.allCases where cloudModel?.takesSampling(key) ?? true {
+            guard let value = resolved.sampling[key] else { continue }
+            // The web app leaves a Top P of 1 out for a cloud model.
+            if cloudModel != nil, key == .topP, value >= 1 { continue }
+            payload[key.requestField] = key == .topK ? Int(value.rounded()) : value
+        }
 
         let autoCompact = accountChatDefaults.autoCompactEnabled
         if let cloudModel {
+            if resolved.fastMode, cloudModel.offersFastMode { payload["fast_mode"] = true }
             // A long chat is shortened by the server instead of failing.
             if let connection = connections.first(where: { $0.id == cloudModel.providerID }) {
                 payload.merge(connection.compactionFields(for: cloudModel.modelID, autoCompact: autoCompact)) { _, new in new }
             }
             return
-        }
-        for key in SamplingKey.allCases where key != .temperature {
-            guard let value = resolved.sampling[key] else { continue }
-            payload[key.requestField] = key == .topK ? Int(value.rounded()) : value
         }
         guard let status else { return }
         // Engines that do not read a seed would keep a stale one around.

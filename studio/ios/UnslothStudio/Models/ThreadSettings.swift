@@ -142,7 +142,9 @@ struct AccountChatDefaults: Equatable {
     var autoHealToolCalls: Bool?
     var nudgeToolCalls: Bool?
     var deduplicateToolCalls: Bool?
-    private var settings = JSONValue.null
+    /// Anthropic's fast mode, where the model has it.
+    var fastMode = false
+    private(set) var settings = JSONValue.null
     /// What the web app remembers per model ("Remember settings per model",
     /// on unless turned off), by model id.
     private var paramsByModel: [String: JSONValue] = [:]
@@ -221,6 +223,7 @@ struct AccountChatDefaults: Equatable {
         // A model's remembered "Max" is stored as 2^31 - 1: its whole window, not a cap.
         maxTokens = params["maxTokens"].int.flatMap { $0 > 0 && $0 < Int(Int32.max) && userChose("maxTokens") ? $0 : nil }
         seed = params["seed"].int.flatMap { SamplingKey.seedRange.contains($0) ? $0 : nil }
+        fastMode = params["fastMode"] == .bool(true)
     }
 }
 
@@ -237,6 +240,7 @@ struct ResolvedChatSettings: Equatable {
     var maxTokens: Int?
     var reasoningEnabled = true
     var reasoningEffort: String?
+    var fastMode = false
 }
 
 // MARK: - System prompt variables

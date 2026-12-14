@@ -179,10 +179,17 @@ extension ChatStore {
 
     // MARK: Context usage
 
-    /// How full the loaded model's context was after the open chat's latest
-    /// reply, when the server reports the model's window.
+    /// How full the model's context was after the open chat's latest reply,
+    /// when the model's window is known: from the server for its own model,
+    /// from the server's model catalog for a cloud model.
     var openChatContextUsage: (used: Int, window: Int)? {
-        guard cloudModel == nil, let status, status.hasModel, statusDescribesAnsweringModel,
+        if let cloudModel {
+            guard let window = cloudModel.contextWindow, window > 0,
+                  let usage = messages.last(where: { $0.role == .assistant && $0.contextUsage != nil })?.contextUsage,
+                  usage.modelID == cloudModel.id, usage.usedTokens <= window else { return nil }
+            return (usage.usedTokens, window)
+        }
+        guard let status, status.hasModel, statusDescribesAnsweringModel,
               let window = status.contextLength, window > 0,
               let usage = messages.last(where: { $0.role == .assistant && $0.contextUsage != nil })?.contextUsage,
               usage.usedTokens <= window else { return nil }

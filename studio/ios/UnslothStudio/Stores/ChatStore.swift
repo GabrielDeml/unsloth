@@ -944,7 +944,10 @@ final class ChatStore {
             apiType: connection.apiType
         )
         selectCloudModel(model)
-        Task { await loadReasoningOptions(for: model) }
+        Task {
+            await loadReasoningOptions(for: model)
+            await loadCloudContextWindow()
+        }
     }
 
     /// Goes back to the model loaded on the server.

@@ -236,9 +236,13 @@ struct ModelPickerSheet: View {
                         Text(cloud.providerName)
                             .font(.caption)
                             .foregroundStyle(Theme.mutedForeground)
+                        if let usage = chat.openChatContextUsage {
+                            ContextUsageLabel(used: usage.used, window: usage.window)
+                        }
                     }
                 }
             }
+            .task(id: cloud.id) { await chat.loadCloudContextWindow() }
         }
         if chat.choosesAmongLoadedModels {
             loadedModelsSection
@@ -656,6 +660,10 @@ struct SettingsSheet: View {
                     .pickerStyle(.segmented)
                     .labelsHidden()
                 }
+
+                PresetSection()
+
+                FastModeSection()
 
                 ThisChatSettingsSection()
 

@@ -29,11 +29,13 @@ struct ThisChatSettingsSection: View {
                 .lineLimit(3...8)
                 .accessibilityLabel("System prompt for this chat")
 
-                Toggle("Use the model's default temperature", isOn: Binding(
-                    get: { chat.resolvedSettings(for: chat.currentThread).sampling[.temperature] == nil },
-                    set: { chat.setTemperature($0 ? nil : recommendedTemperature, ofThread: thread.id) }
-                ))
-                if let temperature = resolved.sampling[.temperature] {
+                if takes(.temperature) {
+                    Toggle("Use the model's default temperature", isOn: Binding(
+                        get: { chat.resolvedSettings(for: chat.currentThread).sampling[.temperature] == nil },
+                        set: { chat.setTemperature($0 ? nil : recommendedTemperature, ofThread: thread.id) }
+                    ))
+                }
+                if takes(.temperature), let temperature = resolved.sampling[.temperature] {
                     SliderRow(
                         title: "Temperature",
                         value: Binding(
@@ -53,7 +55,7 @@ struct ThisChatSettingsSection: View {
                 }
 
                 DisclosureGroup("Sampling for this chat", isExpanded: $samplingExpanded) {
-                    ForEach(AdvancedSamplingSection.rows) { row in
+                    ForEach(AdvancedSamplingSection.rows.filter { takes($0.key) }) { row in
                         samplingRow(row, threadID: thread.id)
                     }
                     Toggle("Fixed seed", isOn: Binding(
@@ -85,6 +87,11 @@ struct ThisChatSettingsSection: View {
 
     private var recommendedTemperature: Double {
         chat.status?.recommendedSampling["temperature"].double ?? 0.7
+    }
+
+    /// As in the web app, a cloud model shows only what its provider takes.
+    private func takes(_ key: SamplingKey) -> Bool {
+        chat.cloudModel?.takesSampling(key) ?? true
     }
 
     /// One sampling value, showing what replies use; moving the slider makes
@@ -188,7 +195,7 @@ struct AdvancedSamplingSection: View {
                 }
             }
         } footer: {
-            Text("Used by models on your server, not cloud models. Settings that are off keep each model's recommended values.")
+            Text("A cloud model gets only the values its provider takes, and no seed. Settings that are off keep each model's recommended values.")
         }
     }
 
@@ -412,13 +419,14 @@ struct ContextUsageRing: View {
     }
 }
 
-/// "12K of 32K tokens used", for the model picker.
+/// "12K of 32K tokens used in this chat (38%)", for the model picker.
 struct ContextUsageLabel: View {
     let used: Int
     let window: Int
 
     var body: some View {
-        Text("\(Self.count(used)) of \(Self.count(window)) tokens used in this chat")
+        let share = (Double(used) / Double(max(window, 1))).formatted(.percent.precision(.fractionLength(0)))
+        Text("\(Self.count(used)) of \(Self.count(window)) tokens used in this chat (\(share))")
             .font(.caption)
             .monospacedDigit()
             .foregroundStyle(Double(used) / Double(max(window, 1)) > 0.85 ? Theme.destructive : Theme.mutedForeground)

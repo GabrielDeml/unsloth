@@ -137,6 +137,8 @@ struct CloudModel: Identifiable, Equatable, Codable {
     /// The most the model writes in one answer, as the provider's catalog
     /// lists it. Only OpenRouter's catalog says.
     var maxOutputTokens: Int?
+    /// The model's context window, from the server's model catalog.
+    var contextWindow: Int?
     /// The connection's base URL and API type, as `ProviderConnection` has them.
     var baseURL: String?
     var apiType: String?
@@ -267,7 +269,7 @@ extension CloudModel {
     ]
 
     /// OpenAI's own cloud (or Azure's) through the Responses API.
-    private var usesOpenAIHostedResponses: Bool {
+    var usesOpenAIHostedResponses: Bool {
         if providerType == "openai" { return Self.isOpenAICloud(baseURL) }
         let base = baseURL?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return providerType == "custom" && apiType == "responses" && !base.isEmpty && Self.isOpenAICloud(baseURL)
