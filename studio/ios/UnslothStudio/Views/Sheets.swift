@@ -18,6 +18,7 @@ struct ModelPickerSheet: View {
     @State private var resolvingVariants: String?
     @State private var optionsModel: LocalModel?
     @State private var infoModel: CloudModelChoice?
+    @State private var showsContextDetails = false
     /// Image, video, dictation and embedding models in memory on the server.
     @State private var otherModels: [OtherLoadedModel] = []
     @State private var unloadingOther: String?
@@ -233,6 +234,8 @@ struct ModelPickerSheet: View {
             .sheet(item: $infoModel) { choice in
                 CloudModelInfoSheet(modelID: choice.model, connection: choice.connection)
             }
+            .sheet(isPresented: $showsContextDetails) { ContextDetailsSheet() }
+            .environment(\.showContextDetails) { showsContextDetails = true }
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)

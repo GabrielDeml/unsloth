@@ -414,17 +414,31 @@ struct ContextUsageRing: View {
     }
 }
 
+/// Opens the context details. The sheet hangs off the model picker, not
+/// off the label: a sheet presented from a list row is rebuilt whenever
+/// the row is, which would start its count again each time.
+private struct ShowContextDetailsKey: EnvironmentKey {
+    static let defaultValue: (() -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    var showContextDetails: (() -> Void)? {
+        get { self[ShowContextDetailsKey.self] }
+        set { self[ShowContextDetailsKey.self] = newValue }
+    }
+}
+
 /// "12K of 32K tokens used in this chat (38%)", for the model picker. Tap
 /// for what fills the context.
 struct ContextUsageLabel: View {
     let used: Int
     let window: Int
-    @State private var showsDetails = false
+    @Environment(\.showContextDetails) private var showDetails
 
     var body: some View {
         let share = (Double(used) / Double(max(window, 1))).formatted(.percent.precision(.fractionLength(0)))
         Button {
-            showsDetails = true
+            showDetails?()
         } label: {
             HStack(spacing: 4) {
                 Text("\(Self.count(used)) of \(Self.count(window)) tokens used in this chat (\(share))")
@@ -437,7 +451,6 @@ struct ContextUsageLabel: View {
         }
         .buttonStyle(.borderless)
         .accessibilityHint("Shows what fills the context")
-        .sheet(isPresented: $showsDetails) { ContextDetailsSheet() }
     }
 
     private static func count(_ value: Int) -> String {

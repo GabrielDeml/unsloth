@@ -78,7 +78,12 @@ extension ChatStore {
     /// rebuild of that same request (same run id) keeps the fields. An
     /// older server that refuses the field gets the message without it.
     func applyCompactionRequest(to payload: inout [String: Any], runID: String, threadID: String) {
-        if compaction.requested.remove(threadID) != nil { compaction.takenBy[threadID] = runID }
+        // Checked first: removing a chat that is not there still counts as a
+        // change, and redraws every view that reads the compaction state.
+        if compaction.requested.contains(threadID) {
+            compaction.requested.remove(threadID)
+            compaction.takenBy[threadID] = runID
+        }
         guard compaction.takenBy[threadID] == runID, !runFieldsRefused.contains(Self.compactField) else { return }
         if let cloudModel {
             // Asked for by the user, so it applies with Auto-compact off too.
