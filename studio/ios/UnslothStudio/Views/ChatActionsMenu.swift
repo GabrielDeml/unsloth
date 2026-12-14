@@ -12,6 +12,8 @@ struct ChatActionsMenu: View {
     @Environment(AppModel.self) private var app
     /// Scrolls the transcript to the message with this ID.
     let onJump: (String) -> Void
+    /// Opens "Find in chat".
+    let onFind: () -> Void
 
     @State private var showJump = false
     @State private var renaming: ChatRename?
@@ -121,6 +123,11 @@ struct ChatActionsMenu: View {
                         Label("Compact now", systemImage: "arrow.down.right.and.arrow.up.left")
                     }
                     .disabled(!chat.canCompact(thread))
+                }
+                if !chat.messages.isEmpty {
+                    Button(action: onFind) {
+                        Label("Find in chat", systemImage: "magnifyingglass")
+                    }
                 }
                 if MessageJumpSheet.messages(in: chat.messages).count > 3 {
                     Button {

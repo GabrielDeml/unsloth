@@ -31,6 +31,10 @@ struct ChatScreen: View {
     @State private var editing: ChatMessage?
     /// A message chosen in "Jump to a message", until the transcript scrolls to it.
     @State private var jumpTarget: String?
+    /// "Find in chat" is open, and the message holding its current match.
+    @State private var finding = false
+    @State private var findMark: FindMark?
+    @State private var findFocusRequest = 0
     @FocusState private var composerFocused: Bool
 
     private var chat: ChatStore { app.chat }
@@ -122,6 +126,7 @@ struct ChatScreen: View {
         }
         .onChange(of: chat.currentThreadID) { _, threadID in
             editing = nil
+            closeFind()
             // Each chat keeps its own unsent text.
             draft = chat.drafts.text(for: threadID)
         }
@@ -179,10 +184,17 @@ struct ChatScreen: View {
             topBar
             ComparePaneBar()
             ChatModelHintBar(onChooseModel: { showModels = true })
+            if finding {
+                FindInChatBar(focusRequest: findFocusRequest, onMark: { mark, scroll in
+                    findMark = mark
+                    if scroll, let mark { jumpTarget = mark.messageID }
+                }, onClose: closeFind)
+            }
             ZStack(alignment: .top) {
                 TranscriptView(
                     draft: $draft,
                     jumpTarget: $jumpTarget,
+                    findMark: findMark,
                     onChooseModel: { showModels = true },
                     onEdit: { message in
                         editing = message
@@ -321,7 +333,11 @@ struct ChatScreen: View {
 
             Spacer(minLength: 4)
 
-            ChatActionsMenu(onJump: { jumpTarget = $0 })
+            ChatActionsMenu(onJump: { jumpTarget = $0 }, onFind: {
+                composerFocused = false
+                finding = true
+                findFocusRequest += 1
+            })
 
             BarButton(systemImage: "square.and.pencil", label: "New chat") {
                 chat.newChat()
@@ -339,6 +355,11 @@ struct ChatScreen: View {
         .padding(.horizontal, 8)
         .frame(minHeight: 48)
         .clearingWindowControls()
+    }
+
+    private func closeFind() {
+        finding = false
+        findMark = nil
     }
 
     // MARK: Drawer
@@ -411,6 +432,7 @@ private struct TranscriptView: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Binding var draft: String
     @Binding var jumpTarget: String?
+    var findMark: FindMark?
     var onChooseModel: () -> Void
     var onEdit: (ChatMessage) -> Void
 
@@ -479,6 +501,11 @@ private struct TranscriptView: View {
                                     onEdit: message.role == .user && chat.canSend ? { onEdit(message) } : nil
                                 )
                                 .equatable()
+                                .background {
+                                    if let findMark, findMark.messageID == message.id {
+                                        FindMatchOutline().id(findMark.serial)
+                                    }
+                                }
                                 .id(message.id)
                                 if let research, research.canRetry {
                                     ResearchRetryButton(run: research)

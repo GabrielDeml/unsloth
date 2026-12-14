@@ -212,6 +212,9 @@ Native:
   sent
 - The open chat's menu is headed by the chat's title and project, and has Mark
   as unread
+- Find in chat, in the chat's menu: a bar searches the open chat's messages
+  and replies, ignoring case and accents, with a count, previous and next.
+  Each step scrolls to the message and marks it
 - Deleting a chat offers the web app's "Delete files and sandbox folder"
   switch, which starts from the account's "always delete chat files"
   setting
@@ -635,6 +638,9 @@ service.
   voices, pitch, volume and model-based engines are not used.
 - An archived chat being read stays read-only even while a reply still runs in
   it: Stop and tool approvals need Restore first.
+- Find in chat marks the whole message holding a match rather than the words,
+  and searches replies as Markdown source. Thinking, tool calls and attachment
+  names are not searched.
 - Response length is per device, not per chat. A chat's seed cannot be
   handed back to this device's seed: turning Fixed seed off in This chat
   means a new seed for each reply, as a cleared seed does in the web app. A
