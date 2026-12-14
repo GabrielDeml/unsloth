@@ -62,6 +62,7 @@ final class ChatTools {
         static let webFetch = "chat.webFetchEnabled"
         static let images = "chat.imageToolsEnabled"
         static let permission = "chat.toolPermissionMode"
+        static let skills = "chat.skillsOn"
     }
 
     private let defaults = UserDefaults.standard
@@ -91,10 +92,18 @@ final class ChatTools {
         chosenPermissionMode = nil
     }
 
+    /// The account's MCP servers; `nil` until read, and on a server without MCP.
+    var mcpServers: [MCPServer]?
     /// MCP servers switched on for the account; MCP is offered only with one.
-    var enabledMCPServers = 0
-    /// Skills the model can read, and with Code on also create.
+    var enabledMCPServers: Int { mcpServers?.filter(\.isEnabled).count ?? 0 }
+    /// The server's usable skills, switched on or off for the account.
     var skills: [UsableSkill] = []
+    /// The web app's Skills switch, kept on this device as the web app keeps
+    /// it in the browser; `nil` follows whether any skill is switched on.
+    var skillsSwitch: Bool? { didSet { defaults.set(skillsSwitch, forKey: Keys.skills) } }
+    var skillsOn: Bool { skillsSwitch ?? skills.contains(where: \.enabled) }
+    /// Skills the model can read, and with Code on also create.
+    var offeredSkills: [UsableSkill] { skillsOn ? skills.filter(\.enabled) : [] }
     /// The account's knowledge bases; `nil` until read.
     var knowledgeBases: [KnowledgeBase]?
     /// Knowledge bases chats chose that a later read found deleted.
@@ -122,6 +131,7 @@ final class ChatTools {
         webFetchEnabled = defaults.bool(forKey: Keys.webFetch)
         imagesEnabled = defaults.bool(forKey: Keys.images)
         chosenPermissionMode = defaults.string(forKey: Keys.permission).flatMap(ToolPermissionMode.init(rawValue:))
+        skillsSwitch = defaults.object(forKey: Keys.skills) as? Bool
     }
 }
 
@@ -193,7 +203,7 @@ extension ChatStore {
 
     /// Skills an @mention reaches; none while the model can't use Studio's
     /// tools, as messages then offer no skill tools.
-    var mentionableSkills: [UsableSkill] { canSearchWeb ? tools.skills.filter(\.mentionable) : [] }
+    var mentionableSkills: [UsableSkill] { canSearchWeb ? tools.offeredSkills.filter(\.mentionable) : [] }
 
     /// How many tools the next message can use.
     var activeToolCount: Int {
@@ -302,7 +312,7 @@ extension ChatStore {
         if isToolOn(.webSearch, threadID: threadID), canSearchWeb { names.append("web_search") }
         if canSearchWeb {
             let texts = history.filter { $0.role == .user }.map(\.text)
-            names += UsableSkill.toolNames(tools.skills, codeOn: codeOn, userTexts: texts)
+            names += UsableSkill.toolNames(tools.offeredSkills, codeOn: codeOn, userTexts: texts)
         }
         names += code.local
         let images = isToolOn(.images, threadID: threadID) && canMakeImages
@@ -356,14 +366,14 @@ extension ChatStore {
 
     // MARK: MCP servers
 
-    /// Counts the MCP servers switched on for the account. Quiet on failure:
-    /// a server without MCP support offers none.
+    /// Reads the account's MCP servers. Quiet on failure: a server without
+    /// MCP support offers none.
     func refreshMCPServers() async {
         let session = self.session
         guard let json = try? await api.send("GET", "/api/mcp/servers/", timeout: 20),
               session == self.session else { return }
-        let count = json.array.filter { $0["is_enabled"].bool ?? true }.count
-        if count != tools.enabledMCPServers { tools.enabledMCPServers = count }
+        let servers = json.array.compactMap(MCPServer.init(json:))
+        if servers != tools.mcpServers { tools.mcpServers = servers }
     }
 
     // MARK: Image and video models
@@ -411,7 +421,7 @@ extension ChatStore {
 
     /// Forgets the account's tool state on sign-out or a server change.
     func resetTools() {
-        tools.enabledMCPServers = 0
+        tools.mcpServers = nil
         tools.skills = []
         tools.knowledgeBases = nil
         tools.deletedKnowledgeBases = []

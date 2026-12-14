@@ -8,6 +8,8 @@ import SwiftUI
 /// Lit, with a count, while any tool is on.
 struct ComposerToolsMenu: View {
     @Environment(AppModel.self) private var app
+    @State private var showMCPServers = false
+    @State private var showSkills = false
 
     var body: some View {
         let chat = app.chat
@@ -18,6 +20,14 @@ struct ComposerToolsMenu: View {
                 if chat.canSearchWeb {
                     Toggle(isOn: toolBinding(.webSearch)) {
                         Label("Web search", systemImage: "globe")
+                    }
+                    if chat.isToolOnHere(.webSearch) {
+                        Toggle(isOn: Binding(
+                            get: { chat.accountChatDefaults.searchImages },
+                            set: { on in Task { await chat.setSearchImages(on) } }
+                        )) {
+                            Label("Images from web search", systemImage: "photo.on.rectangle")
+                        }
                     }
                 }
                 if chat.canRunCode {
@@ -37,7 +47,7 @@ struct ComposerToolsMenu: View {
                 }
                 if chat.canUseMCP {
                     Toggle(isOn: toolBinding(.mcp)) {
-                        Label("MCP servers", systemImage: "server.rack")
+                        Label("MCP", systemImage: "server.rack")
                     }
                 }
                 if chat.canDeepResearchHere {
@@ -56,6 +66,20 @@ struct ComposerToolsMenu: View {
                         Label("Retrieval", systemImage: "doc.text.magnifyingglass")
                     }
                     .pickerStyle(.menu)
+                }
+            }
+            if chat.canSearchWeb, tools.mcpServers != nil || !tools.skills.isEmpty {
+                Section {
+                    if tools.mcpServers != nil {
+                        Button { showMCPServers = true } label: {
+                            Label("MCP servers", systemImage: "slider.horizontal.3")
+                        }
+                    }
+                    if !tools.skills.isEmpty {
+                        Button { showSkills = true } label: {
+                            Label("Skills", systemImage: "scroll")
+                        }
+                    }
                 }
             }
             Picker(selection: Binding(get: { chat.openChatPermissionMode }, set: { chat.setPermissionMode($0) })) {
@@ -83,6 +107,8 @@ struct ComposerToolsMenu: View {
         .menuOrder(.fixed)
         .accessibilityLabel("Tools")
         .accessibilityValue(count == 0 ? "Off" : "\(count) on")
+        .sheet(isPresented: $showMCPServers) { MCPServersSheet() }
+        .sheet(isPresented: $showSkills) { SkillsSheet() }
     }
 
     /// The open chat's switch, or this device's when no chat is open.

@@ -142,20 +142,23 @@ struct RetrievalTuning: Equatable {
 
 // MARK: - Skills
 
-/// A skill the server can hand the model: valid, enabled and not shadowed
-/// by another of the same name.
+/// A skill the server can hand the model when it is switched on: valid and
+/// not shadowed by another of the same name.
 struct UsableSkill: Equatable {
     let name: String
     let description: String
     /// False for skills only the model may pick, which an @mention does not reach.
     let mentionable: Bool
+    /// Switched on for the account, as in the web app's Skills menu.
+    var enabled: Bool
 
     init?(json: JSONValue) {
         guard let name = json["name"].string, json["valid"].bool == true,
-              json["shadowed"].bool != true, json["enabled"].bool == true else { return nil }
+              json["shadowed"].bool != true else { return nil }
         self.name = name
         description = json["description"].string ?? ""
         mentionable = json["user_invocable"].bool != false
+        enabled = json["enabled"].bool == true
     }
 
     /// What follows the "@" up to `caret` when the word there starts with

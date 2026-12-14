@@ -222,6 +222,9 @@ Native:
   for the Anthropic models that have it
 - Context usage shows for cloud chats when the server's catalog knows the
   model's context window, with the percentage at any level
+- Tools menu: MCP servers lists the web app's presets and the account's
+  servers with a switch each, Skills has the offer-skills switch and a switch
+  per skill, and Images from web search sits under Web search
 - Deleting a chat offers the web app's "Delete files and sandbox folder"
   switch, which starts from the account's "always delete chat files"
   setting
@@ -650,6 +653,9 @@ service.
   names are not searched.
 - A preset's load settings are not applied from the phone, and Preserve
   thinking is not offered. Self-hosted connections show no context usage.
+- MCP servers and skills are added, edited and deleted in Full Studio; the
+  phone only switches them. The offer-skills switch is kept per device, as the
+  web app keeps it per browser.
 - Response length is per device, not per chat. A chat's seed cannot be
   handed back to this device's seed: turning Fixed seed off in This chat
   means a new seed for each reply, as a cleared seed does in the web app. A
