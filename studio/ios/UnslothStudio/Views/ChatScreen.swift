@@ -177,6 +177,7 @@ struct ChatScreen: View {
     private var mainColumn: some View {
         VStack(spacing: 0) {
             topBar
+            ComparePaneBar()
             ChatModelHintBar(onChooseModel: { showModels = true })
             ZStack(alignment: .top) {
                 TranscriptView(

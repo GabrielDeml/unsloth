@@ -92,7 +92,9 @@ Native:
   so, the chat is never listed on this phone, memory is off for it and it
   gets no title. If the app is killed first, or the delete does not reach
   the server, it is deleted the next time the app opens or comes back to
-  the front. Only chats this device created as temporary are deleted
+  the front. Only chats this device created as temporary are deleted. Its
+  menu has Save chat to history, which keeps it as an ordinary chat, and
+  Copy as Markdown
 - A chat whose reply finished while another chat was open is marked with a
   dot until you open it; its menu also offers Mark as unread / Mark as
   read. Marks are kept on this device and cleared on sign-out
@@ -154,6 +156,9 @@ Native:
   Favorites section
 - When a chat's cloud model is no longer offered or not enabled on its
   connection, a note above the chat says so, with Choose to pick another
+- Compare chats made in the web app are marked in the chat list and in search,
+  and an open one has a switch between its two sides, to read either. Sending
+  goes to the side on screen
 - Deleting a chat offers the web app's "Delete files and sandbox folder"
   switch, which starts from the account's "always delete chat files"
   setting
@@ -474,10 +479,10 @@ server, is listed with a note and will not answer from the phone.
 The app's Full Studio tab is the web app itself, so these are one tap away
 rather than rebuilt natively.
 
-- Compare mode has no native screen; use Full Studio for it. The app is in
-  English only.
-- Chats made in the web app with compare mode open read-write, but new
-  chats from the phone are single chats.
+- Compare mode: the phone reads a compare chat one side at a time. It
+  cannot start one or send to both sides together; use Full Studio for
+  that.
+- The app is in English only.
 - Character chats can be read but not continued: their replies are written
   from character cards, persona and lorebook, which only the web app builds.
 - A tool call waiting for approval is denied by the server a few minutes
@@ -556,6 +561,8 @@ service.
   quantization.
 - Cancel loading is only in the model list. For a model the engine downloads
   itself, the download may still finish in the background, as in the web app.
+- Saving a temporary chat asks no confirmation: the temporary banner goes
+  away.
 - Response length is per device, not per chat. A chat's seed cannot be
   handed back to this device's seed: turning Fixed seed off in This chat
   means a new seed for each reply, as a cleared seed does in the web app. A

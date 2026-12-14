@@ -37,9 +37,10 @@ enum TemporaryChats {
 
 /// Temporary chats. Unlike the web app's, which is never written to the
 /// server, this is an ordinary chat that the phone deletes as soon as it is
-/// left; it is hidden from this device's lists, has memory off and gets no
-/// title. Its id is noted on the device before the server has the chat, so
-/// one left by a killed app, or whose delete failed, is deleted later.
+/// left, unless it is saved to history; until then it is hidden from this
+/// device's lists, has memory off and gets no title. Its id is noted on the
+/// device before the server has the chat, so one left by a killed app, or
+/// whose delete failed, is deleted later.
 extension ChatStore {
     var openChatIsTemporary: Bool {
         startingTemporaryChat != nil || currentThreadID.map(temporaryThreadIDs.contains) == true
@@ -116,6 +117,39 @@ extension ChatStore {
         _ = followUps.take(id)
         branchHeads.remove(for: id)
         return Task { await purgeTemporaryChats([id], scope: scope) }
+    }
+
+    /// Keeps the open temporary chat, as the web app's Save chat to history:
+    /// from then on it is an ordinary chat, listed, with memory as any chat
+    /// has it, and titled as a new chat is.
+    func saveTemporaryChat(_ thread: ChatThread) async {
+        guard thread.id == currentThreadID, isTemporary(thread), let scope = temporaryScope,
+              TemporaryChats.ids(in: scope).contains(thread.id) else { return }
+        let question = messages.first { $0.role == .user }?.text ?? ""
+        let reply = messages.first { $0.role == .assistant }?.text
+        // Kept from here on: leaving it, or a relaunch, no longer deletes it.
+        TemporaryChats.update(scope) { $0.remove(thread.id) }
+        Haptics.success()
+        // Best effort: on failure the chat's Memory switch shows it is still off.
+        _ = try? await api.send(
+            "PUT", "/api/settings/learned-memory",
+            query: [URLQueryItem(name: "thread_id", value: thread.id)],
+            body: ["thread_enabled": true], timeout: 20
+        )
+        // Listed only now, so the menu reads the Memory switch as just set.
+        guard scope == temporaryScope else { return }
+        temporaryThreadIDs.remove(thread.id)
+        guard !deletedThreadIDs.contains(thread.id),
+              let index = threads.firstIndex(where: { $0.id == thread.id }) else { return }
+
+        let previous = threads[index].title
+        let title = Self.provisionalTitle(from: question)
+        threads[index].title = title
+        _ = try? await api.send(
+            "PATCH", "/api/chat/threads/\(Self.pathComponent(thread.id))",
+            body: ["title": title, "expectedTitle": previous]
+        )
+        if let reply { await generateTitle(for: thread.id, question: question, reply: reply) }
     }
 
     /// At launch and on return to the app: deletes this account's temporary

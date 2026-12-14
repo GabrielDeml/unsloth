@@ -33,7 +33,8 @@ struct ChatActionsMenu: View {
         }
         .chatRowDialogs(chat: chat, renaming: $renaming, deleting: $deleting, choosingSleepTime: $choosingSleepTime)
         .sectionDialogs(chat: chat, naming: $namingSection)
-        .task(id: [chat.currentThread?.id, String(chat.accountMemoryChanges)]) {
+        // Read again when a temporary chat is saved, which turns its memory on.
+        .task(id: [chat.currentThread?.id, String(chat.accountMemoryChanges), String(chat.openChatIsTemporary)]) {
             memoryOn = nil
             guard let id = chat.currentThread?.id else { return }
             let state = await chat.chatMemory(id)
@@ -57,7 +58,8 @@ struct ChatActionsMenu: View {
         // A chat whose first message is still being saved is not on the
         // server yet, so a rename or archive of it would be refused.
         let onServer = !row.panes.contains { chat.unsyncedThreadIDs.contains($0.id) }
-        // A temporary chat is deleted when it is left, so only Delete is offered for it.
+        // A temporary chat is deleted when it is left, so it offers only to
+        // be kept, copied or deleted.
         let temporary = chat.isTemporary(thread)
         return Menu {
             if !temporary {
@@ -75,6 +77,23 @@ struct ChatActionsMenu: View {
                     }
                     .disabled(!chat.canFork(thread))
                 }
+            } else {
+                Button {
+                    Task { await chat.saveTemporaryChat(thread) }
+                } label: {
+                    Label("Save chat to history", systemImage: "bookmark")
+                }
+                .disabled(chat.messages.isEmpty || replying.contains(thread.id))
+                Button {
+                    Task {
+                        guard let text = try? await chat.markdown(for: thread) else { return }
+                        UIPasteboard.general.string = text
+                        Haptics.success()
+                    }
+                } label: {
+                    Label("Copy as Markdown", systemImage: "doc.on.doc")
+                }
+                .disabled(chat.messages.isEmpty)
             }
             if chat.offersCompaction(thread) {
                 Button {

@@ -15,6 +15,8 @@ struct ChatThread: Identifiable, Equatable {
     var updatedAt: Date
     /// Compare-mode chats come from the web UI; they are listed read-write.
     var pairID: String?
+    /// A compare chat's side: "base" or "model1" on the left, "lora" or "model2" on the right.
+    var modelType: String?
     /// The project the chat belongs to, which adds its instructions and documents.
     var projectID: String?
     /// Snoozed in the web app: hidden until this time, or until a run ends.
@@ -58,6 +60,7 @@ struct ChatThread: Identifiable, Equatable {
         // (`modifiedAt`) does not bring a chat to the top.
         let activity = Date(milliseconds: json["updatedAt"].double) ?? createdAt
         pairID = json["pairId"].string.flatMap { $0.isEmpty ? nil : $0 }
+        modelType = json["modelType"].string
         projectID = json["projectId"].string.flatMap { $0.isEmpty ? nil : $0 }
         let sleepUntil = Date(milliseconds: json["sleepUntil"].double)
         let sleepsUntilRunEnds = json["sleepEvent"].string != nil

@@ -674,6 +674,9 @@ struct SidebarView: View {
                         .foregroundStyle(Theme.mutedForeground)
                         .accessibilityLabel("Character chat")
                 }
+                if row.isCompare {
+                    CompareChatMark()
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(thread.title)
                         .font(.subheadline)
