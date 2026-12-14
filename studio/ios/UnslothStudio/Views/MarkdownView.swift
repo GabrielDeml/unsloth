@@ -159,9 +159,8 @@ private struct MarkdownBlockView: View {
         case .paragraph(let text):
             InlineText(text)
         case .heading(let level, let text):
-            InlineText(text)
+            InlineText(text, semibold: true)
                 .font(headingFont(level))
-                .fontWeight(.semibold)
                 .padding(.top, level <= 2 ? 6 : 2)
         case .code(let language, let text):
             CodeBlockView(language: language, code: text)
@@ -225,24 +224,41 @@ private struct ListItemView: View {
 
 /// A run of inline Markdown rendered as a single selectable `Text`.
 struct InlineText: View {
-    private let attributed: AttributedString
+    private let source: String
+    /// Set as headings are; formulas in it are drawn bold.
+    private let semibold: Bool
 
-    init(_ source: String) {
-        attributed = InlineMarkdown.render(source)
+    init(_ source: String, semibold: Bool = false) {
+        self.source = source
+        self.semibold = semibold
     }
 
+    @Environment(\.isStreamingTail) private var isStreamingTail
+    @Environment(\.font) private var font
+    @Environment(\.displayScale) private var displayScale
+    /// Read so formulas are drawn again when the text size changes.
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var width: CGFloat?
+
     var body: some View {
-        Text(attributed)
+        // A formula still streaming in stays styled text until the reply
+        // moves past it.
+        (isStreamingTail ? Text(InlineMarkdown.render(source))
+            : InlineFormulaText.text(source, size: InlineFormulaText.pointSize(of: font), bold: semibold,
+                                     scale: displayScale, maxWidth: width ?? .infinity))
+            .fontWeight(semibold ? .semibold : nil)
             .textSelection(.enabled)
             .lineSpacing(3)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .tint(Theme.link)
     }
 }
 
 enum InlineMarkdown {
-    static func render(_ source: String) -> AttributedString {
+    /// A formula `keepsMath` answers true for is left as its placeholder.
+    static func render(_ source: String, keepsMath: (Int, String) -> Bool = { _, _ in false }) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(
             allowsExtendedAttributes: false,
             interpretedSyntax: .inlineOnlyPreservingWhitespace,
@@ -260,7 +276,7 @@ enum InlineMarkdown {
             result[run.range].font = .system(.callout, design: .monospaced)
             result[run.range].backgroundColor = Theme.inlineCodeBackground
         }
-        if !prepared.math.isEmpty { MathText.restore(prepared.math, in: &result) }
+        if !prepared.math.isEmpty { MathText.restore(prepared.math, in: &result, keeps: keepsMath) }
         return result
     }
 }

@@ -31,26 +31,29 @@ enum MathText {
     }
 
     /// Puts the formulas `InlineMath.prepare` took out back in place of
-    /// their placeholders, keeping the emphasis or link around them.
-    static func restore(_ math: [String], in text: inout AttributedString) {
+    /// their placeholders, keeping the emphasis or link around them. A
+    /// formula `keeps` answers true for keeps its placeholder.
+    static func restore(_ math: [String], in text: inout AttributedString,
+                        keeps: (Int, String) -> Bool = { _, _ in false }) {
         for (index, tex) in math.enumerated() {
-            guard let range = text.range(of: String(InlineMath.placeholder(index))) else { continue }
-            var formula = inline(tex)
-            if let around = text[range].runs.first?.attributes {
-                formula.mergeAttributes(around, mergePolicy: .keepCurrent)
-            }
-            text.replaceSubrange(range, with: formula)
+            guard !keeps(index, tex), let range = text.range(of: String(InlineMath.placeholder(index))) else { continue }
+            text.replaceSubrange(range, with: inline(tex, around: text[range].runs.first?.attributes))
         }
     }
 
     /// An inline formula, or its TeX styled as code when it uses something
     /// the conversion does not handle.
-    private static func inline(_ tex: String) -> AttributedString {
-        if let runs = TeXConverter.convert(tex, display: false) { return attributed(runs) }
-        var source = AttributedString(tex)
-        source.font = .system(.callout, design: .monospaced)
-        source.backgroundColor = Theme.inlineCodeBackground
-        return source
+    static func inline(_ tex: String, around: AttributeContainer?) -> AttributedString {
+        var formula: AttributedString
+        if let runs = TeXConverter.convert(tex, display: false) {
+            formula = attributed(runs)
+        } else {
+            formula = AttributedString(tex)
+            formula.font = .system(.callout, design: .monospaced)
+            formula.backgroundColor = Theme.inlineCodeBackground
+        }
+        if let around { formula.mergeAttributes(around, mergePolicy: .keepCurrent) }
+        return formula
     }
 }
 

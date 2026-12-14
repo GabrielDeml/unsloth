@@ -3,8 +3,8 @@
 
 import SwiftUI
 
-private extension VerticalAlignment {
-    enum MathBaseline: AlignmentID {
+extension VerticalAlignment {
+    private enum MathBaseline: AlignmentID {
         static func defaultValue(in context: ViewDimensions) -> CGFloat { context[.firstTextBaseline] }
     }
 
@@ -20,15 +20,18 @@ struct MathFormulaView: View, Equatable {
     let tex: String
     /// The body text size the formula is set at.
     let size: CGFloat
+    /// Set in a line of text, in TeX's text style: smaller fractions, and
+    /// limits beside big operators.
+    var inline = false
 
     /// The node is read from the TeX, so a reply still streaming below the
     /// formula does not rebuild it.
-    static func == (lhs: Self, rhs: Self) -> Bool { lhs.tex == rhs.tex && lhs.size == rhs.size }
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.tex == rhs.tex && lhs.size == rhs.size && lhs.inline == rhs.inline }
 
     var body: some View {
-        MathNodeView(node: node, style: 0, base: size)
+        MathNodeView(node: node, style: inline ? 1 : 0, base: size)
             .fixedSize()
-            .padding(.vertical, 4)
+            .padding(.vertical, inline ? 0 : 4)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(tex)
     }

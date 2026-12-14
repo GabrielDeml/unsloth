@@ -22,6 +22,10 @@ Native:
   integrals, brackets that grow, matrices, cases and aligned equations. A
   wide formula scrolls sideways; VoiceOver, Copy and Select text give the
   TeX source
+- Inline math ($…$) that needs two dimensions (fractions, binomials, roots,
+  sums and integrals with limits, matrices, growing brackets) is typeset in
+  the line, in the text's colour and size, and wraps like a word. Other
+  inline math stays styled, selectable text
 - Pictures in replies: the web search pictures the model places in its
   answer (in text, lists, headings or tables) and the ones it looks up by
   name after answering, drawn where the answer first names them, as in the
@@ -546,10 +550,13 @@ service.
 - Drafts are kept on the device only and cleared on sign-out.
 - Documents are limited like the web app: 20 MB for text files, 200 MB for
   other documents.
-- Inline math ($…$) is styled text, not typeset: fractions read as a/b. A
-  display formula that uses \begin{array}, \tag, \color, \overbrace,
-  \substack or an unknown command is drawn as styled text too, as is the
-  last formula of a reply while it is still streaming.
+- A display formula that uses \begin{array}, \tag, \color, \overbrace,
+  \substack or an unknown command is drawn as styled text, as is the last
+  formula of a reply while it is still streaming. Inline math in a table
+  cell, or wider than the line, is styled text too. A line holding a
+  typeset inline formula is a little taller than its neighbours, a typeset
+  formula inside a link is not tappable, and long-pressing a paragraph to
+  copy it leaves such formulas out (the reply's Copy gives the TeX).
 - Markdown images that point at other websites are not loaded, as in the web
   app. HTML previews cannot load anything from the network, and React or JSX
   blocks and Mermaid diagrams have no preview.
