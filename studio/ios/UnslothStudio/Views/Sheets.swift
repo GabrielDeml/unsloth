@@ -17,6 +17,10 @@ struct ModelPickerSheet: View {
     @State private var variantChoice: VariantChoice?
     @State private var resolvingVariants: String?
     @State private var optionsModel: LocalModel?
+    @State private var infoModel: CloudModelChoice?
+    /// Image, video, dictation and embedding models in memory on the server.
+    @State private var otherModels: [OtherLoadedModel] = []
+    @State private var unloadingOther: String?
     /// "Keep multiple models loaded" while it is being saved.
     @State private var savingKeepsLoaded: Bool?
     /// Shown inside the sheet: the chat screen's banner is hidden behind it.
@@ -26,6 +30,12 @@ struct ModelPickerSheet: View {
         let model: LocalModel
         let variants: [GGUFVariant]
         var id: String { model.id }
+    }
+
+    private struct CloudModelChoice: Identifiable {
+        let model: String
+        let connection: ProviderConnection
+        var id: String { CloudModel.threadModelID(providerID: connection.id, modelID: model) }
     }
 
     private var chat: ChatStore { app.chat }
@@ -110,6 +120,10 @@ struct ModelPickerSheet: View {
                     }
                 } else {
                     currentSection
+                }
+
+                if !otherModels.isEmpty {
+                    otherModelsSection
                 }
 
                 let favorites = favoriteModels
@@ -215,6 +229,9 @@ struct ModelPickerSheet: View {
                 LoadOptionsSheet(model: model) { variant, options in
                     start(model, variant: variant, options: options)
                 }
+            }
+            .sheet(item: $infoModel) { choice in
+                CloudModelInfoSheet(modelID: choice.model, connection: choice.connection)
             }
         }
         .presentationDetents([.medium, .large])
@@ -343,6 +360,49 @@ struct ModelPickerSheet: View {
             Text(chat.cloudModel == nil ? "Loaded" : "Loaded on the server")
         } footer: {
             Text("The server keeps these models loaded. Choose the one that answers.")
+        }
+    }
+
+    /// What else the server holds in memory, each with its own Unload, as
+    /// in the web app's loaded-models panel.
+    private var otherModelsSection: some View {
+        Section("Also in memory") {
+            ForEach(otherModels) { other in
+                let layout = dynamicTypeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+                    : AnyLayout(HStackLayout(spacing: 12))
+                layout {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(other.title)
+                            .font(.body)
+                            .lineLimit(2)
+                        Text([other.kindLabel, other.detail].filter { !$0.isEmpty }.joined(separator: " · "))
+                            .font(.caption)
+                            .foregroundStyle(Theme.mutedForeground)
+                    }
+                    if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 8) }
+                    if unloadingOther == other.id {
+                        ProgressView()
+                    } else {
+                        Button("Unload") { unload(other) }
+                            .font(.subheadline.weight(.medium))
+                            .buttonStyle(.bordered)
+                            .tint(Theme.mutedForeground)
+                            .disabled(unloadingOther != nil)
+                            .accessibilityLabel("Unload \(other.title)")
+                    }
+                }
+            }
+        }
+    }
+
+    private func unload(_ other: OtherLoadedModel) {
+        failure = nil
+        unloadingOther = other.id
+        Task {
+            failure = await chat.unloadOtherModel(other)
+            otherModels = await chat.otherLoadedModels()
+            unloadingOther = nil
         }
     }
 
@@ -491,7 +551,9 @@ struct ModelPickerSheet: View {
         .accessibilityAddTraits(isActive ? .isSelected : [])
         .modifier(FavoriteActions(isFavorite: chat.modelFavorites.map { _ in chat.isFavorite(model, in: connection) }) {
             await chat.toggleFavorite(model, in: connection)
-        } onFailure: { failure = $0 })
+        } onFailure: { failure = $0 } onInfo: {
+            infoModel = CloudModelChoice(model: model, connection: connection)
+        })
     }
 
     private func loadedSubtitle(_ status: InferenceStatus) -> String {
@@ -515,9 +577,12 @@ struct ModelPickerSheet: View {
         async let models = chat.refreshModels()
         async let connections: Void = chat.refreshConnections()
         async let favorites: Void = chat.refreshFavorites()
+        async let others = chat.otherLoadedModels()
         let (_, listError, _, _) = await (status, models, connections, favorites)
         if let listError, chat.loadProgress == nil { failure = listError }
         isRefreshing = false
+        // Not waited for above: a slow runtime's status must not hold up the model list.
+        otherModels = await others
     }
 
     private func choose(_ model: LocalModel) {
@@ -555,11 +620,13 @@ struct ModelPickerSheet: View {
 }
 
 /// Star and unstar by swipe or long press, when the server keeps favorites
-/// (`isFavorite` is nil when it does not).
+/// (`isFavorite` is nil when it does not), and Info in the long-press menu
+/// when the row has one.
 private struct FavoriteActions: ViewModifier {
     let isFavorite: Bool?
     let toggle: () async -> String?
     let onFailure: (String) -> Void
+    var onInfo: (() -> Void)?
 
     /// The model's name, with a filled star after it when it is a favorite.
     static func title(_ name: String, isFavorite: Bool) -> Text {
@@ -574,9 +641,23 @@ private struct FavoriteActions: ViewModifier {
                 .swipeActions(edge: .leading) {
                     button(isFavorite).tint(Theme.primary)
                 }
-                .contextMenu { button(isFavorite) }
+                .contextMenu {
+                    button(isFavorite)
+                    infoButton
+                }
+        } else if onInfo != nil {
+            content.contextMenu { infoButton }
         } else {
             content
+        }
+    }
+
+    @ViewBuilder
+    private var infoButton: some View {
+        if let onInfo {
+            Button(action: onInfo) {
+                Label("Info", systemImage: "info.circle")
+            }
         }
     }
 

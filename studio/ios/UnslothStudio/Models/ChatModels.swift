@@ -580,6 +580,7 @@ struct LocalModel: Identifiable, Equatable {
         case "adapter": pieces.append("LoRA")
         default: break
         }
+        if let parameters = parameterLabel { pieces.append(parameters) }
         switch source {
         case "ollama": pieces.append("Ollama")
         case "lmstudio": pieces.append("LM Studio")
@@ -590,7 +591,30 @@ struct LocalModel: Identifiable, Equatable {
             pieces.append(ByteCountFormatter.string(fromByteCount: sizeBytes, countStyle: .file))
         }
         if supportsVision { pieces.append("Vision") }
+        // What the web app's model details read from the name (`detectCapabilities`).
+        if Self.matches(displayName, #"audio|whisper|speech|tts|stt|asr|parler|sesame|bark|wav2vec|hubert|musicgen|speecht5|vocos|encodec|clap|ultravox|kyutai|moshi"#) {
+            pieces.append("Audio")
+        }
+        if Self.matches(displayName, #"think|reason|qwq|deepseek[-_]?r|gpt[-_]?oss|(?:^|[-_/])o1(?:[-_]|$)|nemotron[-_]reasoning"#) {
+            pieces.append("Reasoning")
+        }
+        if Self.matches(displayName, #"tool[-_]use|function[-_]call"#) { pieces.append("Tool use") }
         return pieces.joined(separator: " · ")
+    }
+
+    /// The parameter count the name carries, as the web app's chip shows it:
+    /// "Qwen3-30B-A3B" is "30B".
+    private var parameterLabel: String? {
+        let name = Self.shortName(displayName)
+        guard let match = name.range(of: #"(?:^|[-_])\d+(?:\.\d+)?[Bb](?:[-_]|$)"#, options: .regularExpression) else {
+            return nil
+        }
+        let digits = name[match].trimmingCharacters(in: CharacterSet(charactersIn: "-_bB"))
+        return digits.isEmpty ? nil : digits + "B"
+    }
+
+    private static func matches(_ text: String, _ pattern: String) -> Bool {
+        text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
     }
 }
 

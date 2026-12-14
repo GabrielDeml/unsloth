@@ -232,6 +232,15 @@ Native:
 - HTML previews have Copy HTML and Share as file, and an .html file the code
   tools write gets a Preview button that opens it in the same sandboxed
   preview
+- Model list: a downloaded model's line also shows its parameter count from
+  the name ("30B") and Audio, Reasoning or Tool use when the server or the
+  name says so, as the web app's model details do
+- Long-press a cloud model > Info: model ID, connection, endpoint, what it
+  accepts and generates, context window, max output and reasoning levels, from
+  the server's provider catalogs
+- The model list's "Also in memory" section lists the image, video, dictation
+  and embedding models the server holds, each with Unload. Unload first checks
+  the server still holds that model and leaves one that took its place alone
 - Deleting a chat offers the web app's "Delete files and sandbox folder"
   switch, which starts from the account's "always delete chat files"
   setting
@@ -670,6 +679,14 @@ service.
   the web app edit one prompt at once the last save wins.
 - A video in a reply downloads whole when Play is tapped (no streaming, up to
   200 MB). WebM and videos linked in a reply's text open in Quick Look.
+- The model list shows no memory-fit verdict (the web app shows it only for
+  Hub downloads), and load options cannot be saved for a model: those named
+  settings live in the browser. Models that need custom code
+  (trust_remote_code) are loaded from Full Studio, which runs the security
+  review first.
+- A cloud model's Info shows max output and reasoning levels only when the
+  provider's catalog publishes them. "Also in memory" is read when the model
+  list opens or is pulled to refresh.
 - Response length is per device, not per chat. A chat's seed cannot be
   handed back to this device's seed: turning Fixed seed off in This chat
   means a new seed for each reply, as a cleared seed does in the web app. A

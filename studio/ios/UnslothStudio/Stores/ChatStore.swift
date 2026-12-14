@@ -133,7 +133,7 @@ final class ChatStore {
     var temporaryThreadIDs = Set<String>()
     var startingTemporaryChat: String?
     @ObservationIgnored var temporaryScope: String?
-    private var providerTraits: [String: ProviderTraits] = [:]
+    private(set) var providerTraits: [String: ProviderTraits] = [:]
     @ObservationIgnored var backgroundTask = UIBackgroundTaskIdentifier.invalid
     /// Finished replies whose final save is still on its way to the server.
     var settlingReplies: [String: ReplyFollower] = [:]
