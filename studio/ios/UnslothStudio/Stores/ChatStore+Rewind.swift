@@ -62,10 +62,10 @@ struct RewindUndo {
 /// tools changed from that turn on. Only files: the conversation stays.
 extension ChatStore {
     /// Whether `message` offers a rewind: a question in the open chat, once
-    /// the chat is on the server.
+    /// the chat is on the server and not an archived one being read.
     func canRewindFiles(to message: ChatMessage) -> Bool {
         guard !rewindUnsupported, message.role == .user, let threadID = currentThreadID,
-              message.threadID == threadID else { return false }
+              message.threadID == threadID, !openChatIsArchived else { return false }
         return !unsyncedThreadIDs.contains(threadID)
     }
 

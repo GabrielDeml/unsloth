@@ -12,9 +12,10 @@ struct ReplyEdit {
 
 extension ChatStore {
     /// Where the web app offers "Edit response": every saved reply that is
-    /// not a Deep Research report.
+    /// not a Deep Research report. An archived chat is only read.
     func canEditReply(_ message: ChatMessage) -> Bool {
         message.role == .assistant && message.researchRunID == nil && !unsavedReplyIDs.contains(message.id)
+            && !openChatIsArchived
     }
 
     /// Edits wait while the chat is writing a reply or saving one.

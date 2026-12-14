@@ -290,7 +290,10 @@ extension ChatStore {
             let created = await persist {
                 try await self.createOnServer(thread)
             }
-            if created { unsyncedThreadIDs.remove(thread.id) }
+            if created {
+                unsyncedThreadIDs.remove(thread.id)
+                fileCreatedChats()
+            }
         }
         if let user = request.unsavedUserMessage {
             await saveMessage(user)

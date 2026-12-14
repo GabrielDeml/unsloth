@@ -555,6 +555,8 @@ private struct ToolApprovalCard: View {
                 VStack(alignment: .leading, spacing: 8) { buttons }
             }
             .buttonStyle(.plain)
+            // An archived chat is only read until it is restored.
+            .disabled(app.chat.openChatIsArchived)
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)

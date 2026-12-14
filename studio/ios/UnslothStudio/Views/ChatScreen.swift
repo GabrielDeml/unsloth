@@ -251,10 +251,13 @@ struct ChatScreen: View {
     }
 
     /// A character chat continues in the web app, which writes its replies
-    /// in character, so it has no composer here.
+    /// in character, so it has no composer here; an archived chat is read
+    /// until it is restored.
     @ViewBuilder
     private var composerOrNotice: some View {
-        if chat.openChatIsCharacterChat {
+        if chat.openChatIsArchived {
+            ArchivedChatNotice { await chat.restoreOpenArchivedChat() }
+        } else if chat.openChatIsCharacterChat {
             CharacterChatNotice(onStop: chat.isGenerating ? { chat.stop() } : nil) {
                 studioThreadID = chat.currentThreadID
                 showStudio = true

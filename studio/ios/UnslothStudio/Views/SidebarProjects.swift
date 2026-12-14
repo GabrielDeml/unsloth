@@ -118,10 +118,17 @@ struct ProjectNaming {
     /// `nil` while making a new project.
     let project: ChatProject?
     var name: String
+    /// The chat-list row a new project is made for, moved into it once saved.
+    var moving: [ChatThread] = []
 
     init(_ project: ChatProject? = nil) {
         self.project = project
         name = project?.name ?? ""
+    }
+
+    init(moving panes: [ChatThread]) {
+        self.init()
+        moving = panes
     }
 }
 
@@ -176,7 +183,8 @@ private struct ProjectDialogs: ViewModifier {
         Task {
             if let project = naming.project {
                 await chat.rename(project, to: naming.name)
-            } else if await chat.createProject(named: naming.name) != nil {
+            } else if let created = await chat.createProject(named: naming.name) {
+                if !naming.moving.isEmpty { chat.move(naming.moving, toProject: created.id) }
                 onCreate()
             }
         }

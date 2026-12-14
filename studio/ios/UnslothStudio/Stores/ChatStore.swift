@@ -159,6 +159,13 @@ final class ChatStore {
     /// chat on screen starts in.
     var projects: [ChatProject] = []
     var newChatProjectID: String?
+    /// The section the new chat on screen is filed in once it is sent.
+    var newChatSectionID: String?
+    /// Sent chats waiting to reach the server before they are filed in the
+    /// section they were started from, by chat id.
+    var sectionsAwaitingChats: [String: String] = [:]
+    /// An archived chat open to read (see ChatStore+ArchivedChats).
+    var archivedOpenThread: ChatThread?
     /// The server answers for projects, so they can be made here too.
     var hasProjects = false
     /// Chats with a finished reply not read yet (see ChatStore+Unread).
@@ -206,6 +213,7 @@ final class ChatStore {
     var currentThread: ChatThread? {
         guard let currentThreadID else { return nil }
         return threads.first { $0.id == currentThreadID }
+            ?? archivedOpenThread.flatMap { $0.id == currentThreadID ? $0 : nil }
     }
 
     /// Whether the open chat has a reply in progress that this device writes
@@ -331,6 +339,9 @@ final class ChatStore {
         sidebarSections = SidebarSections()
         projects = []
         newChatProjectID = nil
+        newChatSectionID = nil
+        sectionsAwaitingChats = [:]
+        archivedOpenThread = nil
         hasProjects = false
         clearUnread()
         resetSleep()
@@ -400,6 +411,7 @@ final class ChatStore {
             unsyncedThreadIDs.subtract(listed.map(\.id))
             let localOnly = threads.filter { unsyncedThreadIDs.contains($0.id) }
             threads = (localOnly + withKnownSettings(listed)).sorted { $0.updatedAt > $1.updatedAt }
+            fileCreatedChats()
             forgetUnread(keeping: Set(threads.map(\.id)))
             // A chat whose notification was tapped before the list had loaded.
             if let id = pendingOpenThreadID {
@@ -424,6 +436,8 @@ final class ChatStore {
         messageLoadTask?.cancel()
         currentThreadID = nil
         newChatProjectID = nil
+        newChatSectionID = nil
+        archivedOpenThread = nil
         messages = []
         clearVersions()
         isLoadingMessages = false
@@ -445,6 +459,7 @@ final class ChatStore {
         KnowledgeDocumentDownloads.discardAll()
         currentThreadID = thread.id
         newChatProjectID = nil
+        newChatSectionID = nil
         messages = []
         clearVersions()
         messagesLoadFailed = false
@@ -969,6 +984,7 @@ final class ChatStore {
     var canSend: Bool {
         !isGenerating && loadProgress == nil && !isLoadingMessages && !messagesLoadFailed
             && !openChatIsCharacterChat && !openChatIsResearching && startingTemporaryChat == nil
+            && !openChatIsArchived
     }
 
     /// Returns whether the message was accepted, so the composer keeps the
@@ -1010,6 +1026,12 @@ final class ChatStore {
             pendingTitleThreads.insert(created.id)
             unsyncedThreadIDs.insert(created.id)
             thread = created
+            // A chat started from a section's menu joins it with its first
+            // message, as in the web app, once the server has the chat.
+            if let sectionID = newChatSectionID {
+                newChatSectionID = nil
+                sectionsAwaitingChats[created.id] = sectionID
+            }
         }
 
         var user = ChatMessage(
@@ -1483,6 +1505,7 @@ final class ChatStore {
                    let thread = self.threads.first(where: { $0.id == message.threadID }) {
                     _ = try await self.createOnServer(thread)
                     self.unsyncedThreadIDs.remove(message.threadID)
+                    self.fileCreatedChats()
                 }
                 guard session == self.session else { return }
                 _ = try await api.send(

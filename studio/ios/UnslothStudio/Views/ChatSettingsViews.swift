@@ -14,7 +14,8 @@ struct ThisChatSettingsSection: View {
     private var chat: ChatStore { app.chat }
 
     var body: some View {
-        if let thread = chat.currentThread {
+        // An archived chat being read keeps its settings until it is restored.
+        if let thread = chat.currentThread, !chat.openChatIsArchived {
             let resolved = chat.resolvedSettings(for: thread)
             Section {
                 TextField(

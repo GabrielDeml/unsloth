@@ -731,7 +731,7 @@ struct SettingsSheet: View {
 
                 Section {
                     NavigationLink("Archived chats") {
-                        ArchivedChatsView()
+                        ArchivedChatsView { dismiss() }
                     }
                     NavigationLink("Read aloud") {
                         ReadAloudSettingsView()
@@ -834,10 +834,13 @@ struct SettingsSheet: View {
     }
 }
 
-/// Chats hidden with Archive: restore them to the list or delete them, one
-/// at a time or several picked after Select, as in the drawer.
+/// Chats hidden with Archive: tap one to read it without restoring it, as
+/// in the web app, or restore them to the list or delete them, one at a
+/// time or several picked after Select, as in the drawer.
 struct ArchivedChatsView: View {
     @Environment(AppModel.self) private var app
+    /// Closes Settings, so the chat opened here shows.
+    let onOpen: () -> Void
 
     @State private var threads: [ChatThread] = []
     @State private var isLoading = true
@@ -875,7 +878,7 @@ struct ArchivedChatsView: View {
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(checked ? .isSelected : [])
                 } else {
-                    label(for: thread)
+                    openButton(for: thread)
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                             Button {
                                 deleting = Self.deletion(of: [thread])
@@ -947,6 +950,19 @@ struct ArchivedChatsView: View {
                 delete(deletion.rows.map(\.thread), deletingFiles: deleteFiles)
             }
         }
+    }
+
+    /// Opens the chat to read without restoring it.
+    private func openButton(for thread: ChatThread) -> some View {
+        Button {
+            app.chat.openArchived(thread)
+            onOpen()
+        } label: {
+            label(for: thread)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Opens the chat to read")
     }
 
     private func label(for thread: ChatThread) -> some View {

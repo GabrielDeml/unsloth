@@ -202,6 +202,16 @@ Native:
   automatically (off by default; only the chat on screen with the app in
   front)
 - Reply audio clips have a seek bar and a Share button
+- Chat list and search mark forked chats and chats written by a scheduled
+  task, as the web app does
+- An archived chat opens read-only from Settings > Archived chats, with
+  Restore in a banner
+- Move to > New project… creates the project and moves the chat in one step.
+  New section… is in the long-press menu of the drawer's New chat row, and a
+  section's menu starts with New chat, filed there once its first message is
+  sent
+- The open chat's menu is headed by the chat's title and project, and has Mark
+  as unread
 - Deleting a chat offers the web app's "Delete files and sandbox folder"
   switch, which starts from the account's "always delete chat files"
   setting
@@ -623,6 +633,8 @@ service.
   chat list. Replies written on the phone record no first-token time.
 - Read-aloud voices and speed are the device's own; the web app's browser
   voices, pitch, volume and model-based engines are not used.
+- An archived chat being read stays read-only even while a reply still runs in
+  it: Stop and tool approvals need Restore first.
 - Response length is per device, not per chat. A chat's seed cannot be
   handed back to this device's seed: turning Fixed seed off in This chat
   means a new seed for each reply, as a cleared seed does in the web app. A

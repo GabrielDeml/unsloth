@@ -20,8 +20,8 @@ struct SidebarSections: Equatable {
         enum Change: Equatable {
             /// Files a chat-list row in a section, or takes it out with `nil`.
             case file(rowID: String, sectionID: String?)
-            /// Makes a section and files a row in it.
-            case create(sectionID: String, name: String, rowID: String)
+            /// Makes a section, and files a row in it when one is given.
+            case create(sectionID: String, name: String, rowID: String?)
             case rename(sectionID: String, name: String)
             case remove(sectionID: String)
             /// Places a section just above or below another one.
@@ -52,7 +52,7 @@ struct SidebarSections: Equatable {
             let filing: (String, String)
             switch change {
             case let .file(rowID, sectionID?): filing = (rowID, sectionID)
-            case let .create(sectionID, _, rowID): filing = (rowID, sectionID)
+            case let .create(sectionID, _, rowID?): filing = (rowID, sectionID)
             default: return nil
             }
             guard unpins, applied(to: layout)["sectionByChatId"][filing.0].string == filing.1 else { return nil }
@@ -89,7 +89,7 @@ struct SidebarSections: Equatable {
                 sections[sectionID] = .object([
                     "name": .string(name), "sort": .string("manual"), "createdAt": now, "modifiedAt": now,
                 ])
-                file(rowID, in: sectionID)
+                if let rowID { file(rowID, in: sectionID) }
             case let .rename(sectionID, name):
                 guard case .object(var section)? = sections[sectionID], section["name"]?.string != name else { return layout }
                 section["name"] = .string(name)
@@ -265,6 +265,32 @@ extension ChatStore {
         if editSections(.create(sectionID: UUID().uuidString.lowercased(), name: name, rowID: thread.rowID), unpins: unpins),
            unpins {
             setPinned(thread, false)
+        }
+    }
+
+    /// Makes an empty section, as the web app's "New section".
+    func createSection(named name: String) {
+        let name = SidebarSections.cleanName(name)
+        guard !name.isEmpty else { return }
+        editSections(.create(sectionID: UUID().uuidString.lowercased(), name: name, rowID: nil))
+    }
+
+    /// Opens a new chat that is filed in a section once its first message
+    /// gives it an id, as the web app's New chat in a section.
+    func newChat(inSection sectionID: String) {
+        newChat()
+        newChatSectionID = sectionID
+    }
+
+    /// Files the chats started from a section's New chat that the server now
+    /// has, so a chat that never reached it leaves nothing in the layout.
+    /// One deleted or archived meanwhile, or filed elsewhere, is let go.
+    func fileCreatedChats() {
+        for (threadID, sectionID) in sectionsAwaitingChats where !unsyncedThreadIDs.contains(threadID) {
+            sectionsAwaitingChats[threadID] = nil
+            guard let thread = threads.first(where: { $0.id == threadID }),
+                  sidebarSections.sectionID(forRow: thread.rowID) == nil else { continue }
+            move(thread, toSection: sectionID)
         }
     }
 

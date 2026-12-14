@@ -3,7 +3,7 @@
 
 import SwiftUI
 
-/// A section being named: a new one for a chat, or one being renamed.
+/// A section being named: a new one, empty or for a chat, or one being renamed.
 struct SectionNaming {
     /// The chat a new section is made for.
     let thread: ChatThread?
@@ -11,7 +11,7 @@ struct SectionNaming {
     let section: SidebarSections.Section?
     var name: String
 
-    init(for thread: ChatThread) {
+    init(for thread: ChatThread? = nil) {
         self.thread = thread
         section = nil
         name = ""
@@ -83,6 +83,8 @@ private struct SectionDialogs: ViewModifier {
             chat.renameSection(section.id, to: naming.name)
         } else if let thread = naming.thread {
             chat.move(thread, toNewSection: naming.name)
+        } else {
+            chat.createSection(named: naming.name)
         }
     }
 }

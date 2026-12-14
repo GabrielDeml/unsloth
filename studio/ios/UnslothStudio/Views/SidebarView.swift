@@ -214,6 +214,14 @@ struct SidebarView: View {
             } label: {
                 Label("Temporary chat", systemImage: "timer")
             }
+            // A server that keeps sections can take a new one, as from the web app's Organize menu.
+            if chat.sidebarSections.confirmed != nil {
+                Button {
+                    namingSection = SectionNaming()
+                } label: {
+                    Label("New section…", systemImage: "plus")
+                }
+            }
         }
         .padding(.horizontal, 8)
     }
@@ -484,6 +492,12 @@ struct SidebarView: View {
         if let section = chat.sidebarSections.sections.first(where: { $0.id == sectionID }),
            let index = sectionIDs.firstIndex(of: sectionID) {
             Button {
+                chat.newChat(inSection: sectionID)
+                onSelect()
+            } label: {
+                Label("New chat", systemImage: "square.and.pencil")
+            }
+            Button {
                 namingSection = SectionNaming(renaming: section)
             } label: {
                 Label("Rename", systemImage: "pencil")
@@ -677,6 +691,19 @@ struct SidebarView: View {
                 if row.isCompare {
                     CompareChatMark()
                 }
+                // One mark, as in the web app: a scheduled task's chat before
+                // a fork, on single chats only.
+                if !row.isCompare, thread.isFromScheduledTask {
+                    Image(systemName: "clock")
+                        .font(.caption)
+                        .foregroundStyle(Theme.mutedForeground)
+                        .accessibilityLabel("Chat from a scheduled task")
+                } else if !row.isCompare, thread.isFork {
+                    Image(systemName: "arrow.triangle.branch")
+                        .font(.caption)
+                        .foregroundStyle(Theme.mutedForeground)
+                        .accessibilityLabel("Forked chat")
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(thread.title)
                         .font(.subheadline)
@@ -769,7 +796,11 @@ struct SidebarView: View {
                     }
                 }
                 ChatSleepItems(chat: chat, row: row, replying: isReplying) { choosingSleepTime = row }
-                ChatMoveMenu(chat: chat, row: row) { namingSection = SectionNaming(for: thread) }
+                ChatMoveMenu(
+                    chat: chat, row: row,
+                    onNewProject: { namingProject = ProjectNaming(moving: row.panes) },
+                    onNewSection: { namingSection = SectionNaming(for: thread) }
+                )
                 Button {
                     renaming = ChatRename(row)
                 } label: {

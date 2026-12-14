@@ -9,6 +9,8 @@ import SwiftUI
 struct ChatMoveMenu: View {
     let chat: ChatStore
     let row: SidebarRow
+    /// Asks for the name of a new project to move the chat into.
+    let onNewProject: () -> Void
     /// Asks for the name of a new section to move the chat into.
     let onNewSection: () -> Void
 
@@ -23,13 +25,17 @@ struct ChatMoveMenu: View {
         let canMove = chat.canMoveToProject(thread)
         // A server that keeps sections can take a new one.
         let hasSections = chat.sidebarSections.confirmed != nil
-        if hasSections || (!chat.projects.isEmpty && canMove) {
+        // A server with projects can take a new one.
+        if hasSections || (chat.hasProjects && canMove) {
             // A pinned chat shows in Pinned, not its section, as in the web
             // app; filing it back there is how it returns.
             let currentSection = chat.isPinned(thread) ? nil : chat.sidebarSections.sectionID(forRow: thread.rowID)
             Menu {
-                if !chat.projects.isEmpty, canMove {
+                if chat.hasProjects, canMove {
                     Section("Projects") {
+                        Button(action: onNewProject) {
+                            Label("New project…", systemImage: "plus")
+                        }
                         ForEach(projects) { project in
                             Button {
                                 chat.move(row.panes, toProject: project.id)

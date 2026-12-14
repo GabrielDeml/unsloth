@@ -29,6 +29,10 @@ struct ChatThread: Identifiable, Equatable {
     /// A fork's source chat, and the last message it copied from there.
     var forkedFromThreadID: String?
     var forkBoundaryMessageID: String?
+    /// A copy of another chat, and a chat a scheduled task wrote: the web
+    /// app marks both in its chat list.
+    var isFork: Bool { forkedFromThreadID != nil }
+    var isFromScheduledTask = false
 
     static let untitled = "New Chat"
 
@@ -67,6 +71,7 @@ struct ChatThread: Identifiable, Equatable {
         projectID = json["projectId"].string.flatMap { $0.isEmpty ? nil : $0 }
         forkedFromThreadID = json["forkedFromThreadId"].string.flatMap { $0.isEmpty ? nil : $0 }
         forkBoundaryMessageID = json["forkBoundaryMessageId"].string.flatMap { $0.isEmpty ? nil : $0 }
+        isFromScheduledTask = !(json["scheduledTaskId"].string ?? "").isEmpty
         let sleepUntil = Date(milliseconds: json["sleepUntil"].double)
         let sleepsUntilRunEnds = json["sleepEvent"].string != nil
         self.sleepUntil = sleepUntil
