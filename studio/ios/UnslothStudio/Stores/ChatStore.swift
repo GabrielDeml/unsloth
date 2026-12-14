@@ -25,7 +25,9 @@ final class ChatStore {
     private(set) var isLoadingThreads = false
 
     /// `nil` means a fresh chat that has not been saved yet.
-    private(set) var currentThreadID: String?
+    private(set) var currentThreadID: String? {
+        didSet { if currentThreadID != oldValue { rewindUndo = nil } }
+    }
     var messages: [ChatMessage] = []
     private(set) var isLoadingMessages = false
     /// The open chat's history could not be fetched. Sending is held until a
@@ -152,6 +154,8 @@ final class ChatStore {
     @ObservationIgnored var runFieldsRefused: Set<String> = []
     /// The server has no Rewind (an older server), so the item is hidden.
     var rewindUnsupported = false
+    /// The open chat's last file rewind, which its notice offers to undo.
+    var rewindUndo: RewindUndo?
     let search: ChatSearch
 
     init(api: APIClient) {
@@ -246,6 +250,7 @@ final class ChatStore {
         SandboxFileDownloads.discardAll()
         runFieldsRefused = []
         rewindUnsupported = false
+        rewindUndo = nil
         messageLoadTask?.cancel()
         loadPollTask?.cancel()
         threads = []

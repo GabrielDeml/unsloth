@@ -188,13 +188,23 @@ struct ChatScreen: View {
                 // A chat starts at its latest page, following new text.
                 .id(chat.currentThreadID ?? "new")
                 if let banner = chat.banner {
-                    BannerView(message: banner, isNotice: banner == chat.noticeText) { chat.banner = nil }
+                    BannerView(
+                        message: banner,
+                        isNotice: banner == chat.noticeText,
+                        action: chat.rewindUndo(offeredBy: banner).map { undo in
+                            BannerAction(title: "Undo", isDisabled: chat.replyingThreadIDs.contains(undo.threadID)) {
+                                Task { await chat.undoRewind() }
+                            }
+                        }
+                    ) { chat.banner = nil }
                         .padding(.horizontal, 12)
                         .padding(.top, 6)
                         .frame(maxWidth: 760)
                         .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                         .task(id: banner) {
-                            try? await Task.sleep(for: .seconds(7))
+                            // A notice with an action stays up long enough to use it.
+                            let seconds = chat.rewindUndo(offeredBy: banner) == nil ? 7 : 20
+                            try? await Task.sleep(for: .seconds(seconds))
                             if chat.banner == banner { chat.banner = nil }
                         }
                 }
@@ -836,10 +846,17 @@ struct BarButton: View {
     }
 }
 
+private struct BannerAction {
+    let title: String
+    var isDisabled = false
+    let run: () -> Void
+}
+
 private struct BannerView: View {
     let message: String
     /// News rather than a problem: no warning mark.
     var isNotice = false
+    var action: BannerAction?
     let onDismiss: () -> Void
 
     var body: some View {
@@ -852,6 +869,14 @@ private struct BannerView: View {
                 .foregroundStyle(Theme.foreground)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .lineLimit(5)
+            if let action {
+                Button(action.title, action: action.run)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Theme.primary)
+                    .buttonStyle(.plain)
+                    .disabled(action.isDisabled)
+                    .opacity(action.isDisabled ? 0.4 : 1)
+            }
             Button(action: onDismiss) {
                 Image(systemName: "xmark")
                     .font(.system(size: 12, weight: .bold))

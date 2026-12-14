@@ -16,6 +16,9 @@ struct FileRewind {
     /// Files the history could not keep, which cannot be put back.
     var untracked: [String]
     var errors: [String]
+    /// Names the files this rewind put back, so a second rewind can undo it.
+    /// Absent on a dry run, when nothing changed, and on older servers.
+    var undoTurnID: String?
 
     init(turnIDs: [String], json: JSONValue) {
         self.turnIDs = turnIDs
@@ -26,6 +29,7 @@ struct FileRewind {
         conflicts = paths("conflicts")
         untracked = paths("untracked")
         errors = paths("errors")
+        undoTurnID = json["undo_turn_id"].string
     }
 
     var changedCount: Int { restored.count + deleted.count + recreated.count }
@@ -44,6 +48,14 @@ struct FileRewind {
         lines.append("Files include code. Programs, packages and files outside this chat's folder are not changed.")
         return lines.joined(separator: "\n\n")
     }
+}
+
+/// A rewind the notice offers to undo, in the chat it was made in.
+struct RewindUndo {
+    var threadID: String
+    var turnID: String
+    /// The notice that offers it.
+    var notice: String
 }
 
 /// "Rewind files to here" on a question: puts back the files the chat's
@@ -113,11 +125,50 @@ extension ChatStore {
             }
             if skipped > 0 { notice += " \(skipped) skipped." }
             Haptics.success()
+            rewindUndo = result.undoTurnID.flatMap { turnID in
+                currentThreadID == threadID ? RewindUndo(threadID: threadID, turnID: turnID, notice: notice) : nil
+            }
             noticeText = notice
             banner = notice
         } catch {
             guard session == self.session else { return }
             report(error, prefix: "Couldn't restore files. ")
+        }
+    }
+
+    /// The undo `banner` offers, if it is the open chat's rewind notice.
+    func rewindUndo(offeredBy banner: String) -> RewindUndo? {
+        guard let rewindUndo, rewindUndo.notice == banner, rewindUndo.threadID == currentThreadID else { return nil }
+        return rewindUndo
+    }
+
+    /// Puts the files back as they were before the last rewind: the server
+    /// rewinds the turn that rewind recorded, as the web app's Undo does.
+    func undoRewind() async {
+        guard let undo = rewindUndo, undo.threadID == currentThreadID else { return }
+        guard !replyingThreadIDs.contains(undo.threadID) else {
+            banner = "Wait for the current response to finish."
+            return
+        }
+        rewindUndo = nil
+        let session = self.session
+        do {
+            let result = try await rewind(threadID: undo.threadID, turnIDs: [undo.turnID], dryRun: false)
+            guard session == self.session else { return }
+            let skipped = result.skippedCount + result.errors.count
+            var notice = result.changedCount == 0 ? "Couldn't undo the file restore." : "File restore undone."
+            if skipped > 0 { notice += " \(skipped) skipped." }
+            if result.changedCount > 0 {
+                Haptics.success()
+                noticeText = notice
+            }
+            banner = notice
+        } catch APIError.server(let status, let detail) where status == 405 || (status == 404 && !detail.hasPrefix("Thread ")) {
+            guard session == self.session else { return }
+            banner = "This server can't undo a file rewind."
+        } catch {
+            guard session == self.session else { return }
+            report(error, prefix: "Couldn't undo the file restore. ")
         }
     }
 

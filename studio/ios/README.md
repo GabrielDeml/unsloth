@@ -73,6 +73,10 @@ Native:
 - Rewind files to here: long-press one of your messages to put back the files
   the chat's code tools changed from that turn on, after a preview of what
   will be restored, removed or skipped
+- Undo after "Rewind files to here": for 20 seconds the "Restored N files"
+  notice offers Undo, which puts the files back as they were before the
+  rewind. It applies only to the chat it came from and is unavailable while a
+  reply is running there
 - Links in a reply to files the tools wrote open in Quick Look, downloaded
   with your session
 - Messages with only a photo or a file have the same long-press menu (Edit,
@@ -347,8 +351,7 @@ server, is listed with a note and will not answer from the phone.
 - Editing a sent message changes only its text; its attachments are kept as
   they were and cannot be added or removed while editing.
 - Rewind on the phone restores files only; to also move the conversation back,
-  edit the message. There is no Undo for a file rewind on the phone (the web
-  app offers one).
+  edit the message.
 - Rewind needs a server that has it; on an older server the item is hidden
   after the first try. File changes made in turns sent from an older version
   of the app were not recorded and cannot be rewound.
