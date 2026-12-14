@@ -278,6 +278,9 @@ final class ChatStore {
     }
 
     func reset() {
+        // The account's audio stops, with its lock-screen card.
+        ReplySpeaker.shared.stop()
+        ReplyAudioPlayer.shared.stop()
         abandonAllReplies()
         SandboxFileDownloads.discardAll()
         KnowledgeDocumentDownloads.discardAll()

@@ -247,7 +247,7 @@ struct SentDocumentsView: View {
             let clip = attachment.audioClipData
             Button {
                 if let clip {
-                    if !ReplyAudioPlayer.shared.toggle(attachment.id, source: "data:\(attachment.contentType);base64,\(clip)") {
+                    if !ReplyAudioPlayer.shared.toggle(attachment.id, source: "data:\(attachment.contentType);base64,\(clip)", title: attachment.name) {
                         unplayable.insert(attachment.id)
                     }
                 } else if attachment.text != nil {

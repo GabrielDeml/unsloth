@@ -105,10 +105,10 @@ Native:
   image generation) and Gemini code-execution plots show on the tool card and
   stay when the chat is reopened on the phone or the web
 - Computer-use approvals say why the server is asking (its risks, and apps not
-  yet used in the chat) and never offer Always allow, so each computer call is
-  answered on its own. When the only reason is one new
-  app, the card also offers "Always allow <app>", which adds it to the
-  account's allowed apps, the list the web app uses
+  yet used in the chat) and each computer call is answered on its own. When
+  the only reason is one new app, the card also offers "Always allow
+  <app>", which adds it to the account's allowed apps, the list the web app
+  uses
 - Spoken replies from audio models, saved in Full Studio, play on the phone
   with a play/pause control and elapsed time
 - Regenerate any earlier reply from its "…" menu; the old reply and the turns
@@ -337,7 +337,8 @@ Native:
 - Read a reply aloud from its "…" menu, in the reply's language; code, math
   and tool output are skipped. Tap the speaker to stop. Reading, and audio in
   replies, keep playing with the phone locked or the app in the
-  background, and stop for a call or another app's audio
+  background, and stop for a call or another app's audio. Both
+  show on the lock screen and in Control Center with play, pause and stop
 - Fork from here: start a new chat that ends at any earlier question or reply
 - Every version of an edited question or a regenerated reply is kept, with a
   "2/3" picker to move between them, as in the web app
@@ -529,8 +530,8 @@ service.
   queued follow-up skips the lookup and the reply is saved without them. As
   in the web app there is none for cloud models, chats with documents,
   retrieval or pictures, Ask for approval, or a stopped or failed reply.
-- Reading aloud uses the device's voices. It and audio in replies have no
-  lock-screen or Now Playing controls.
+- Reading aloud uses the device's voices and pauses other apps' audio
+  while it reads. A clip cannot be scrubbed from the lock screen.
 - On iOS 17, skill suggestions follow the end of the message, not the
   cursor: an @ typed in the middle of the text gets none. Text or links
   dragged onto the composer are not attached, only images and files.

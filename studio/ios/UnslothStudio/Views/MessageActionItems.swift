@@ -4,17 +4,19 @@
 import SwiftUI
 
 /// Shown in a reply's action row while it is read aloud: a moving speaker
-/// that says so, and stops the reading when tapped.
+/// that says so, and stops the reading when tapped. Paused from the lock
+/// screen, it stands still and continues the reading when tapped.
 struct StopReadingButton: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let paused = ReplySpeaker.shared.isPaused
         Button {
-            ReplySpeaker.shared.stop()
+            if paused { ReplySpeaker.shared.resume() } else { ReplySpeaker.shared.stop() }
         } label: {
-            Image(systemName: "speaker.wave.2.fill")
+            Image(systemName: paused ? "speaker.fill" : "speaker.wave.2.fill")
                 .font(.system(size: 14, weight: .medium))
-                .symbolEffect(.variableColor.iterative, options: .repeating, isActive: !reduceMotion)
+                .symbolEffect(.variableColor.iterative, options: .repeating, isActive: !reduceMotion && !paused)
                 .frame(width: 36, height: 44)
                 .contentShape(Rectangle())
         }
@@ -23,7 +25,7 @@ struct StopReadingButton: View {
         .padding(.horizontal, -1)
         .padding(.vertical, -5)
         .foregroundStyle(Theme.link)
-        .accessibilityLabel("Stop reading")
+        .accessibilityLabel(paused ? "Continue reading" : "Stop reading")
     }
 }
 
@@ -34,6 +36,13 @@ struct ReadAloudMenuItem: View {
 
     var body: some View {
         if ReplySpeaker.shared.isReading(message) {
+            if ReplySpeaker.shared.isPaused {
+                Button {
+                    ReplySpeaker.shared.resume()
+                } label: {
+                    Label("Continue reading", systemImage: "speaker.wave.2")
+                }
+            }
             Button {
                 ReplySpeaker.shared.stop()
             } label: {

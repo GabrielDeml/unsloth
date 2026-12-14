@@ -11,6 +11,7 @@ struct ReplyAudioView: View {
     /// A `data:audio/…` URL.
     let source: String
 
+    @Environment(AppModel.self) private var app
     @State private var failed = false
 
     var body: some View {
@@ -19,7 +20,8 @@ struct ReplyAudioView: View {
         let playing = loaded && audio.isPlaying
         HStack(spacing: 10) {
             Button {
-                failed = !audio.toggle(clipID, source: source)
+                let title = app.chat.currentThread?.title ?? ""
+                failed = !audio.toggle(clipID, source: source, title: title.isEmpty ? "Audio" : title)
             } label: {
                 Image(systemName: playing ? "pause.fill" : "play.fill")
                     .font(.system(size: 14, weight: .semibold))
@@ -62,7 +64,7 @@ struct ReplyAudioView: View {
 
 /// Plays one spoken reply's audio at a time. It stops when another clip or
 /// read-aloud starts and when its clip leaves the screen, and goes on in the
-/// background, as read-aloud does.
+/// background, as read-aloud does, with play and pause on the lock screen.
 @MainActor
 @Observable
 final class ReplyAudioPlayer {
@@ -74,26 +76,29 @@ final class ReplyAudioPlayer {
 
     @ObservationIgnored private var player: AVAudioPlayer?
     @ObservationIgnored private let delegate = AudioPlayerDelegate()
+    /// The name on the lock screen.
+    @ObservationIgnored private var title = ""
 
     private init() {
         delegate.onEnd = { [weak self] player in self?.ended(player) }
+        // A call or another app's audio stops the clip, as it does read-aloud.
+        NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            guard note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+                == AVAudioSession.InterruptionType.began.rawValue else { return }
+            MainActor.assumeIsolated { self?.stop() }
+        }
     }
 
     var currentTime: TimeInterval { player?.currentTime ?? 0 }
     var duration: TimeInterval { player?.duration ?? 0 }
 
-    /// Plays or pauses the clip. Returns false when its audio cannot be read.
-    func toggle(_ clipID: String, source: String) -> Bool {
-        if clipID == self.clipID, let player {
-            if player.isPlaying {
-                player.pause()
-                isPlaying = false
-                // Paused, as stopped, it holds no audio in the background.
-                releaseAudio()
-            } else {
-                activateAudio()
-                isPlaying = player.play()
-            }
+    /// Plays or pauses the clip, shown on the lock screen as `title`.
+    /// Returns false when its audio cannot be read.
+    func toggle(_ clipID: String, source: String, title: String) -> Bool {
+        if clipID == self.clipID, player != nil {
+            if isPlaying { pause() } else { play() }
             return true
         }
         stop()
@@ -104,9 +109,36 @@ final class ReplyAudioPlayer {
         player.delegate = delegate
         self.player = player
         self.clipID = clipID
+        self.title = title
+        play()
+        return true
+    }
+
+    private func play() {
+        guard let player, !isPlaying else { return }
         activateAudio()
         isPlaying = player.play()
-        return true
+        guard isPlaying else { return }
+        // Shown afresh each time: an ended clip has no card left.
+        NowPlaying.show(for: self, title: title, duration: player.duration) { [weak self] command in
+            guard let self else { return }
+            switch command {
+            case .play: play()
+            case .pause: pause()
+            case .toggle: isPlaying ? pause() : play()
+            case .stop: stop()
+            }
+        }
+        NowPlaying.update(for: self, playing: true, elapsed: player.currentTime)
+    }
+
+    private func pause() {
+        guard let player, isPlaying else { return }
+        player.pause()
+        isPlaying = false
+        // Paused, as stopped, it holds no audio in the background.
+        releaseAudio()
+        NowPlaying.update(for: self, playing: false, elapsed: player.currentTime)
     }
 
     /// Stops the clip playing, or only `clipID` when given.
@@ -117,6 +149,7 @@ final class ReplyAudioPlayer {
         self.clipID = nil
         isPlaying = false
         releaseAudio()
+        NowPlaying.clear(for: self)
     }
 
     private func ended(_ player: AVAudioPlayer) {
@@ -124,6 +157,7 @@ final class ReplyAudioPlayer {
         player.currentTime = 0
         isPlaying = false
         releaseAudio()
+        NowPlaying.clear(for: self)
     }
 
     /// Plays with the ringer switch off, as read-aloud does.

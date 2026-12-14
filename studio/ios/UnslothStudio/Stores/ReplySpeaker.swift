@@ -9,7 +9,7 @@ import Observation
 /// version shown), a new reply starts in the chat, a call or another app's
 /// audio interrupts it or the account signs out.
 /// It goes on with the phone locked or the app in the background, through
-/// the app's background audio mode.
+/// the app's background audio mode, and can be paused from the lock screen.
 @MainActor
 @Observable
 final class ReplySpeaker {
@@ -17,6 +17,7 @@ final class ReplySpeaker {
 
     /// The reply being read.
     private(set) var messageID: String?
+    private(set) var isPaused = false
 
     @ObservationIgnored private let synthesizer = AVSpeechSynthesizer()
     @ObservationIgnored private let delegate = SpeechDelegate()
@@ -58,10 +59,12 @@ final class ReplySpeaker {
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = ReplySpeech.voice(for: ReplySpeech.language(of: text))
         // Spoken audio plays with the ringer switch off, as in other apps
-        // that read aloud, and lowers other audio meanwhile.
+        // that read aloud. It pauses other audio rather than lowering it:
+        // only audio that does not mix with others gets the lock screen's
+        // Now Playing controls.
         ReplyAudioPlayer.shared.stop()
         let audio = AVAudioSession.sharedInstance()
-        try? audio.setCategory(.playback, mode: .spokenAudio, options: .duckOthers)
+        try? audio.setCategory(.playback, mode: .spokenAudio)
         try? audio.setActive(true)
 
         self.chat = chat
@@ -72,7 +75,35 @@ final class ReplySpeaker {
         messageID = message.id
         generation += 1
         synthesizer.speak(utterance)
+        let title = chat.currentThread?.title ?? ""
+        NowPlaying.show(for: self, title: title.isEmpty ? "Read aloud" : title) { [weak self] command in
+            guard let self else { return }
+            switch command {
+            case .play: resume()
+            case .pause: pause()
+            case .toggle: isPaused ? resume() : pause()
+            case .stop: stop()
+            }
+        }
         watch(generation)
+    }
+
+    func pause() {
+        guard messageID != nil, !isPaused, synthesizer.pauseSpeaking(at: .immediate) else { return }
+        isPaused = true
+        NowPlaying.update(for: self, playing: false)
+    }
+
+    func resume() {
+        guard messageID != nil, isPaused else { return }
+        try? AVAudioSession.sharedInstance().setActive(true)
+        // Reading the system ended meanwhile ends here too.
+        guard synthesizer.continueSpeaking() else {
+            stop()
+            return
+        }
+        isPaused = false
+        NowPlaying.update(for: self, playing: true)
     }
 
     func stop() {
@@ -83,6 +114,8 @@ final class ReplySpeaker {
 
     private func finish() {
         messageID = nil
+        isPaused = false
+        NowPlaying.clear(for: self)
         utterance = nil
         chat = nil
         runningReplies = []
