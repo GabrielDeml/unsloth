@@ -316,7 +316,7 @@ private struct CroppedBox: Layout {
 
 /// A message's image at full size, decoded off the main thread, in the
 /// zoomable viewer.
-private struct MessageImageViewer: View {
+struct MessageImageViewer: View {
     let source: String
 
     @Environment(\.dismiss) private var dismiss

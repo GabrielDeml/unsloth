@@ -7,8 +7,11 @@ import UIKit
 // MARK: - Composer
 
 /// The row of images and documents waiting in the composer, each removable.
+/// Tapping one shows what will be sent, as a sent one does.
 struct ComposerAttachmentStrip: View {
     let attachments: ComposerAttachments
+    @State private var viewedImage: PendingImage?
+    @State private var shownDocument: MessageAttachment?
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -26,17 +29,22 @@ struct ComposerAttachmentStrip: View {
                         }
                 }
                 ForEach(attachments.images) { item in
-                    Image(uiImage: item.image)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: 64, height: 64)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(alignment: .topTrailing) {
-                            RemoveBadge(label: "Remove image") { attachments.remove(imageID: item.id) }
-                        }
+                    Button { viewedImage = item } label: {
+                        Image(uiImage: item.image)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: 64, height: 64)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Image")
+                    .accessibilityHint("Opens the image full screen")
+                    .overlay(alignment: .topTrailing) {
+                        RemoveBadge(label: "Remove image") { attachments.remove(imageID: item.id) }
+                    }
                 }
                 ForEach(attachments.documents) { document in
-                    DocumentChip(name: document.name, detail: detail(document), state: chipState(document))
+                    documentChip(document)
                         .frame(minHeight: 64)
                         .overlay(alignment: .topTrailing) {
                             RemoveBadge(label: "Remove \(document.name)") {
@@ -47,6 +55,22 @@ struct ComposerAttachmentStrip: View {
             }
             .padding(.top, 6)
             .padding(.trailing, 6)
+        }
+        .fullScreenCover(item: $viewedImage) { MessageImageViewer(source: $0.dataURL) }
+        .sheet(item: $shownDocument) { DocumentTextSheet(attachment: $0) }
+        .presentsOverChat(viewedImage != nil || shownDocument != nil)
+    }
+
+    /// A read document opens the text that will be sent.
+    @ViewBuilder
+    private func documentChip(_ document: PendingDocument) -> some View {
+        let chip = DocumentChip(name: document.name, detail: detail(document), state: chipState(document))
+        if let sent = document.attachment, sent.text != nil {
+            Button { shownDocument = sent } label: { chip }
+                .buttonStyle(.plain)
+                .accessibilityHint("Shows the text that will be sent")
+        } else {
+            chip
         }
     }
 
@@ -273,7 +297,7 @@ struct SentDocumentsView: View {
 }
 
 /// The text a document contributed to the message, read-only.
-private struct DocumentTextSheet: View {
+struct DocumentTextSheet: View {
     let attachment: MessageAttachment
     @Environment(\.dismiss) private var dismiss
 
@@ -299,7 +323,7 @@ private struct DocumentTextSheet: View {
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if preview.clipped {
-                        Text("Only the start of this document is shown here. The model received all of it.")
+                        Text("Only the start of this document is shown here. The model gets all of it.")
                             .font(.footnote)
                             .foregroundStyle(Theme.mutedForeground)
                     }

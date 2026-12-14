@@ -174,6 +174,10 @@ Native:
   copied
 - An interrupted reply that cannot be continued says to use Regenerate, in the
   web app's words
+- A draft a few lines long gets an expand button that opens it in a full-
+  height editor
+- Tap a photo waiting in the composer to see it full screen, or a document to
+  see the text that will be sent
 - Deleting a chat offers the web app's "Delete files and sandbox folder"
   switch, which starts from the account's "always delete chat files"
   setting
@@ -363,7 +367,9 @@ Native:
   hardware keyboard) queues the next message, with its photos and
   documents once they have finished reading. It goes out when the reply
   ends, and comes back into the field if the reply fails, is stopped or has
-  a tool call denied. Tap the queued message to edit it again
+  a tool call denied. Tap the queued message to edit it again, or Steer to
+  stop the reply and send it next. With Steer chosen as the follow-up
+  behavior in the web app, the button and Return steer straight away
 - A note in the composer when the server has paused tool calls (Global
   HTTPS without "Allow tool calls") while web search or code is on
 - Read a reply aloud from its "…" menu, in the reply's language; code, math
@@ -582,6 +588,8 @@ service.
   their own when a new canvas arrives.
 - A code block's wrap and fold choices are not remembered once its row is
   rebuilt (after scrolling far away), and there is no wrap-by-default setting.
+- The follow-up behavior (Queue or Steer) is set in the web app only; the
+  phone reads it when the chat screen opens.
 - Response length is per device, not per chat. A chat's seed cannot be
   handed back to this device's seed: turning Fixed seed off in This chat
   means a new seed for each reply, as a cleared seed does in the web app. A

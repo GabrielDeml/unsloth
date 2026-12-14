@@ -35,6 +35,10 @@ struct ComposerView: View {
     /// draft, a sent message, a rewrite) leaves the selection behind until
     /// the field reports again, even where its positions still fit.
     @State private var fieldText = ""
+    /// The field is a few lines tall, so the full-height editor is offered.
+    @State private var fieldIsTall = false
+    @State private var showEditor = false
+    @ScaledMetric(relativeTo: .body) private var lineHeight: CGFloat = 22
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -61,7 +65,10 @@ struct ComposerView: View {
                 ToolCallsPausedRow()
             }
             if let queued = chat.queuedFollowUp {
-                QueuedFollowUpRow(text: queued.summary, onTakeBack: takeBackFollowUp, onRemove: { chat.discardFollowUp() })
+                QueuedFollowUpRow(
+                    text: queued.summary, onTakeBack: takeBackFollowUp,
+                    onSteer: chat.canSteerFollowUp ? steerFollowUp : nil, onRemove: { chat.discardFollowUp() }
+                )
             }
             if editing != nil {
                 HStack(spacing: 8) {
@@ -127,6 +134,13 @@ struct ComposerView: View {
                 .focused(focused)
                 .disabled(rewriting != nil)
                 .onKeyPress(keys: [.return], phases: [.down, .repeat], action: handleKey)
+                .onGeometryChange(for: Bool.self) { [threshold = lineHeight * 2.5] in
+                    $0.size.height > threshold
+                } action: { fieldIsTall = $0 }
+                .padding(.trailing, showsExpand ? 30 : 0)
+                .overlay(alignment: .topTrailing) {
+                    if showsExpand { expandButton }
+                }
                 .padding(.horizontal, 6)
                 .padding(.top, 4)
 
@@ -164,8 +178,8 @@ struct ComposerView: View {
                     .buttonStyle(.plain)
                     // Waits, as Send does, for photos and files still being read.
                     .disabled(!attachments.isReadyToSend)
-                    .accessibilityLabel("Queue message")
-                    .accessibilityHint("Sends it when the reply ends")
+                    .accessibilityLabel(chat.followUps.steers ? "Steer response" : "Queue message")
+                    .accessibilityHint(chat.followUps.steers ? "Stops the reply and sends this next" : "Sends it when the reply ends")
                 }
 
                 Button(action: primaryAction) {
@@ -210,6 +224,9 @@ struct ComposerView: View {
         .sheet(isPresented: $showPrompts) {
             SavedPromptsSheet(onPick: insertPrompt)
         }
+        .sheet(isPresented: $showEditor) {
+            ComposerEditorSheet(text: $text, attachments: attachments)
+        }
         .sheet(isPresented: $showRecorder) {
             AudioClipSheet(maxBytes: recordingRoom) { clip, name in
                 attachments.addAudio(clip, name: name, contentType: "audio/wav", chat: chat)
@@ -224,7 +241,9 @@ struct ComposerView: View {
                 rewriteDraft(instruction: instruction, verb: "Rewriting")
             }
         }
-        .presentsOverChat(showPhotos || showFiles || showCamera || showPrompts || describingChange || showRecorder)
+        .presentsOverChat(
+            showPhotos || showFiles || showCamera || showPrompts || describingChange || showRecorder || showEditor
+        )
         .onChange(of: pickerItems) { _, items in
             guard !items.isEmpty else { return }
             attachments.addPhotos(items, chat: chat)
@@ -386,6 +405,21 @@ struct ComposerView: View {
         focused.wrappedValue = true
     }
 
+    private var showsExpand: Bool { fieldIsTall && rewriting == nil }
+
+    private var expandButton: some View {
+        Button { showEditor = true } label: {
+            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Theme.mutedForeground)
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .offset(x: 6, y: -4)
+        .accessibilityLabel("Expand message field")
+    }
+
     @ViewBuilder
     private var field: some View {
         if #available(iOS 18.0, *) {
@@ -542,7 +576,7 @@ struct ComposerView: View {
     }
 
     /// Queues the field's text, with the photos and files once they are
-    /// read, to go out when the reply ends.
+    /// read, to go out when the reply ends, or next if the account steers.
     private func queueFollowUp() {
         guard editing == nil, rewriting == nil else { return }
         let queued = attachments
@@ -551,6 +585,11 @@ struct ComposerView: View {
         Haptics.tap()
         text = ""
         queued.discardAll()
+    }
+
+    private func steerFollowUp() {
+        chat.steerFollowUp()
+        Haptics.tap()
     }
 
     private func takeBackFollowUp() {
@@ -595,8 +634,8 @@ struct ComposerView: View {
     /// keyboard: the card may not be on screen.
     private func handleKey(_ press: KeyPress) -> KeyPress.Result {
         guard chat.sendShortcut.sends(modifiers: press.modifiers, draft: text) else { return .ignored }
-        // A held key sends once. Return never stops a running reply; it
-        // queues the message instead.
+        // A held key sends once. Return never just stops a running reply;
+        // it queues the message, or steers with it if the account does.
         guard press.phase == .down else { return .handled }
         if chat.isGenerating { queueFollowUp() } else { primaryAction() }
         // The field lets go of the keyboard once Return is handled;

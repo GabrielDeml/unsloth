@@ -22,10 +22,12 @@ struct ToolCallsPausedRow: View {
 }
 
 /// The message queued to go out when the reply ends. Tapping it puts it
-/// back in the field.
+/// back in the field; Steer stops the reply to send it now.
 struct QueuedFollowUpRow: View {
     let text: String
     let onTakeBack: () -> Void
+    /// Left out once the message is already steering, or the reply has ended.
+    let onSteer: (() -> Void)?
     let onRemove: () -> Void
 
     var body: some View {
@@ -44,6 +46,17 @@ struct QueuedFollowUpRow: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Queued message: \(text)")
             .accessibilityHint("Sent when the reply ends. Tap to put it back in the message field.")
+
+            if let onSteer {
+                Button(action: onSteer) {
+                    Label("Steer", systemImage: "arrow.turn.down.right")
+                        .fixedSize()
+                        .frame(minHeight: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Stops the reply and sends this message next")
+            }
 
             Button(action: onRemove) {
                 Image(systemName: "xmark")

@@ -28,13 +28,15 @@ enum SendShortcut: String {
 
 extension ChatStore {
     /// Reads the account's web chat preferences the phone follows: the send
-    /// key, and whether deleting a chat also deletes its files. Best effort:
-    /// on failure the current choices stay.
+    /// key, whether a message sent during a reply queues or steers, and
+    /// whether deleting a chat also deletes its files. Best effort: on
+    /// failure the current choices stay.
     func refreshSendShortcut() async {
         let session = self.session
         guard let json = try? await api.send("GET", "/api/settings/client-preferences", timeout: 20),
               session == self.session else { return }
         sendShortcut = json["chat"]["sendShortcut"].string.flatMap(SendShortcut.init(rawValue:)) ?? .enter
         deletesChatFilesByDefault = json["chat"]["alwaysDeleteChatFiles"].bool ?? false
+        followUps.steers = json["chat"]["followUpBehavior"].string == "steer"
     }
 }

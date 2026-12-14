@@ -19,6 +19,9 @@ final class FollowUpQueue {
         case due(after: String)
         /// The reply did not end normally; goes back into the chat's field.
         case returned
+        /// The reply was stopped so this goes out next, as the web app's
+        /// Steer does: sent once the chat is idle, however the reply ended.
+        case steering
     }
 
     struct Entry: Equatable {
@@ -43,6 +46,11 @@ final class FollowUpQueue {
 
     /// By chat id.
     private(set) var entries: [String: Entry] { didSet { save() } }
+
+    /// The account's follow-up behavior (`chat.followUpBehavior` in the web
+    /// app's preferences): a message sent during a reply steers it instead
+    /// of waiting for it.
+    var steers = false
 
     init() {
         // Left by an earlier launch: nothing is waiting for those replies now.
@@ -116,7 +124,21 @@ extension ChatStore {
         guard canQueueFollowUp, let currentThreadID,
               !(trimmed.isEmpty && images.isEmpty && documents.isEmpty) else { return false }
         followUps.queue(trimmed, images: images, documents: documents, threadID: currentThreadID)
+        if followUps.steers { steerFollowUp() }
         return true
+    }
+
+    /// The open chat's queued follow-up can still steer its running reply.
+    var canSteerFollowUp: Bool {
+        guard isGenerating, let currentThreadID else { return false }
+        return followUps.entries[currentThreadID]?.state == .waiting
+    }
+
+    /// Stops the open chat's reply and sends its queued follow-up next.
+    func steerFollowUp() {
+        guard canSteerFollowUp, let currentThreadID else { return }
+        followUps.mark(currentThreadID, .steering)
+        stop()
     }
 
     func discardFollowUp() {
@@ -150,6 +172,11 @@ extension ChatStore {
             guard canSend, let last = messages.last else { return nil }
             // A chat gone from the list would be sent to as a new chat.
             guard last.id == after, currentThread != nil else { return .putBack(threadID: currentThreadID) }
+            return .send(threadID: currentThreadID)
+        case .steering:
+            // Not before the stopped reply's final save, which the next turn follows.
+            guard canSend, !settlingReplies.values.contains(where: { $0.threadID == currentThreadID }) else { return nil }
+            guard currentThread != nil else { return .putBack(threadID: currentThreadID) }
             return .send(threadID: currentThreadID)
         }
     }
@@ -187,8 +214,10 @@ extension ChatStore {
     }
 
     /// On sign-out or a server change every follow-up's text goes back into
-    /// its chat's draft.
+    /// its chat's draft, and follow-ups queue until the next account's
+    /// preference is read.
     func returnAllFollowUps() {
+        followUps.steers = false
         for (threadID, text) in followUps.takeAll() {
             drafts.set(FollowUpQueue.merge(text, into: drafts.text(for: threadID)), for: threadID)
         }
