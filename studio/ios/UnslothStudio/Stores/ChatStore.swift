@@ -117,6 +117,11 @@ final class ChatStore {
     var deletedThreadIDs = Set<String>()
     /// Chats started here that the server has not confirmed creating yet.
     var unsyncedThreadIDs = Set<String>()
+    /// Temporary chats this device made (see ChatStore+TemporaryChat), the
+    /// one the server is still creating, and the server and account they belong to.
+    var temporaryThreadIDs = Set<String>()
+    var startingTemporaryChat: String?
+    @ObservationIgnored var temporaryScope: String?
     private var providerTraits: [String: ProviderTraits] = [:]
     @ObservationIgnored var backgroundTask = UIBackgroundTaskIdentifier.invalid
     /// Finished replies whose final save is still on its way to the server.
@@ -259,6 +264,9 @@ final class ChatStore {
         // Not waited for: the server's first read of these imports the
         // image and video stacks, which can take many seconds.
         Task { await refreshMediaModels() }
+        // Hidden before the list loads; deleted once the account is known.
+        temporaryThreadIDs.formUnion(TemporaryChats.all)
+        Task { await restoreTemporaryChats() }
         async let threads: Void = refreshThreads()
         async let models = refreshModels()
         async let connections: Void = refreshConnections()
@@ -296,6 +304,9 @@ final class ChatStore {
         pendingTitleThreads = []
         deletedThreadIDs = []
         unsyncedThreadIDs = []
+        temporaryThreadIDs = []
+        startingTemporaryChat = nil
+        temporaryScope = nil
         unsavedMessages = [:]
         partlySavedReplyIDs = []
         resetPins()
@@ -344,6 +355,7 @@ final class ChatStore {
         }
         if let currentThreadID { await refreshSettings(ofThread: currentThreadID) }
         await refreshAccountMemory()
+        await restoreTemporaryChats()
     }
 
     // MARK: Threads
@@ -384,6 +396,7 @@ final class ChatStore {
     }
 
     func newChat() {
+        leaveTemporaryChat()
         clearOpenChat()
     }
 
@@ -405,6 +418,7 @@ final class ChatStore {
             retryLoadingMessages()
             return
         }
+        leaveTemporaryChat()
         // A reply still coming in for the chat being left keeps going.
         messageLoadTask?.cancel()
         SandboxFileDownloads.discardAll()
@@ -521,7 +535,7 @@ final class ChatStore {
             )
             return json["threads"].array
                 .compactMap(ChatThread.init(json:))
-                .filter(\.archived)
+                .filter { $0.archived && !temporaryThreadIDs.contains($0.id) }
                 .sorted { $0.updatedAt > $1.updatedAt }
         } catch {
             report(error)
@@ -588,6 +602,7 @@ final class ChatStore {
                 branchHeads.remove(for: id)
             }
             forgetUnread(keeping: unreadThreadIDs.subtracting(idSet))
+            forgetTemporaryChats(idSet)
             return true
         } catch {
             deletedThreadIDs.subtract(idSet)
@@ -892,7 +907,7 @@ final class ChatStore {
 
     var canSend: Bool {
         !isGenerating && loadProgress == nil && !isLoadingMessages && !messagesLoadFailed
-            && !openChatIsCharacterChat && !openChatIsResearching
+            && !openChatIsCharacterChat && !openChatIsResearching && startingTemporaryChat == nil
     }
 
     /// Returns whether the message was accepted, so the composer keeps the

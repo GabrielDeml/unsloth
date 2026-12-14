@@ -51,7 +51,7 @@ struct SidebarView: View {
         // Read so the list draws again when a sleep time passes.
         _ = chat.sleepTick
         let now = Date()
-        let all = SidebarRow.rows(from: chat.threads)
+        let all = SidebarRow.rows(from: chat.listedThreads)
         let visible = all.filter { !$0.isAsleep(at: now) }
         let byID = Dictionary(visible.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let pinned = chat.pinnedIDs.compactMap { byID[$0] }
@@ -59,7 +59,7 @@ struct SidebarView: View {
         let layout = chat.sidebarSections
         let custom = layout.sections
         let customIDs = Set(custom.map(\.id))
-        let projects = ChatProject.byActivity(chat.projects, threads: chat.threads)
+        let projects = ChatProject.byActivity(chat.projects, threads: chat.listedThreads)
         let projectIDs = Set(projects.map(\.id))
 
         let calendar = Calendar.current
@@ -109,7 +109,7 @@ struct SidebarView: View {
     /// Search results: matches in titles and questions, then in replies.
     private var searchRows: [(row: SidebarRow, snippet: String?)] {
         let byID = Dictionary(
-            SidebarRow.rows(from: chat.threads).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }
+            SidebarRow.rows(from: chat.listedThreads).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }
         )
         return chat.search.hits.compactMap { hit in byID[hit.rowID].map { ($0, hit.snippet) } }
     }
@@ -139,14 +139,14 @@ struct SidebarView: View {
             if open { Task { await chat.refreshReplyingThreads() } }
         }
         .onChange(of: searchFocused) { _, focused in
-            if focused { chat.search.prepare(threads: chat.threads) }
+            if focused { chat.search.prepare(threads: chat.listedThreads) }
         }
         .onChange(of: query) { _, text in
-            chat.search.update(query: text, threads: chat.threads)
+            chat.search.update(query: text, threads: chat.listedThreads)
             // Chats that changed since the field was focused are read again.
-            if isSearching { chat.search.prepare(threads: chat.threads) }
+            if isSearching { chat.search.prepare(threads: chat.listedThreads) }
         }
-        .onChange(of: chat.threads) { _, threads in
+        .onChange(of: chat.listedThreads) { _, threads in
             // New and changed chats are read while search is in use, not only
             // when the field is focused.
             if searchFocused || isSearching { chat.search.prepare(threads: threads) }
@@ -205,13 +205,21 @@ struct SidebarView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .contextMenu {
+            Button {
+                onSelect()
+                Task { await chat.startTemporaryChat() }
+            } label: {
+                Label("Temporary chat", systemImage: "timer")
+            }
+        }
         .padding(.horizontal, 8)
     }
 
     /// Starts picking chats to archive or delete together, or stops.
     @ViewBuilder
     private var selectButton: some View {
-        if selection != nil || !chat.threads.isEmpty {
+        if selection != nil || !chat.listedThreads.isEmpty {
             Button {
                 withAnimation(.snappy(duration: 0.2)) { selection = selection == nil ? [] : nil }
             } label: {
@@ -252,7 +260,7 @@ struct SidebarView: View {
 
     /// The selected rows still in the list, in list order.
     private func selectedRows(_ selection: Set<String>) -> [SidebarRow] {
-        SidebarRow.rows(from: chat.threads).filter { selection.contains($0.id) }
+        SidebarRow.rows(from: chat.listedThreads).filter { selection.contains($0.id) }
     }
 
     /// The chats on screen, for Select all: those in folded groups and
@@ -357,7 +365,7 @@ struct SidebarView: View {
 
     @ViewBuilder
     private var chatSections: some View {
-        if chat.threads.isEmpty {
+        if chat.listedThreads.isEmpty {
             Group {
                 if chat.isLoadingThreads {
                     ProgressView()

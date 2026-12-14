@@ -71,6 +71,14 @@ Native:
   image and video types, up to 200 MB each) and swiping a file removes it.
   A file shows a spinner while it is indexed, and one that fails to upload
   or index says why. A source folder linked in the web app is one row
+- Temporary chat: long-press the New chat button in the top bar, or the
+  drawer's New chat row, and pick Temporary chat. It is an ordinary chat
+  that the phone deletes as soon as you leave it (open another chat, start
+  a new one, sign out or change server). A banner above the composer says
+  so, the chat is never listed on this phone, memory is off for it and it
+  gets no title. If the app is killed first, or the delete does not reach
+  the server, it is deleted the next time the app opens or comes back to
+  the front. Only chats this device created as temporary are deleted
 - A chat whose reply finished while another chat was open is marked with a
   dot until you open it; its menu also offers Mark as unread / Mark as
   read. Marks are kept on this device and cleared on sign-out
@@ -510,8 +518,13 @@ server, is listed with a note and will not answer from the phone.
 - Rewind needs a server that has it; on an older server the item is hidden
   after the first try. File changes made in turns sent from an older version
   of the app were not recorded and cannot be rewound.
-- Compare mode, temporary chats and audio input have no native screen; use
-  Full Studio for those. The app is in English only.
+- Compare mode and audio input have no native screen; use Full Studio for
+  those. The app is in English only.
+- Unlike the web app's temporary chat, which is never written to the
+  server, the phone's is stored on the server while it is open and shows in
+  the web app's chat list until the phone deletes it. On a server without a
+  per-chat Memory switch, memory cannot be turned off for it. A message's
+  own Fork still makes an ordinary chat from it.
 - Images: whether an image or video model is ready in Studio is read at
   launch, on return to the app and after a model is loaded from the phone,
   so a model loaded elsewhere shows up at the next of these. Editing an

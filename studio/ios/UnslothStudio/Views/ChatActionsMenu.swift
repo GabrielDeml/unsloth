@@ -55,20 +55,24 @@ struct ChatActionsMenu: View {
         // A chat whose first message is still being saved is not on the
         // server yet, so a rename or archive of it would be refused.
         let onServer = !row.panes.contains { chat.unsyncedThreadIDs.contains($0.id) }
+        // A temporary chat is deleted when it is left, so only Delete is offered for it.
+        let temporary = chat.isTemporary(thread)
         return Menu {
-            ShareLink(
-                item: ChatShareItem { [chat] in try await chat.markdown(for: thread) },
-                preview: SharePreview(thread.title)
-            ) {
-                Label("Share", systemImage: "square.and.arrow.up")
-            }
-            if thread.pairID == nil {
-                Button {
-                    Task { await chat.fork(thread) }
-                } label: {
-                    Label("Fork", systemImage: "arrow.triangle.branch")
+            if !temporary {
+                ShareLink(
+                    item: ChatShareItem { [chat] in try await chat.markdown(for: thread) },
+                    preview: SharePreview(thread.title)
+                ) {
+                    Label("Share", systemImage: "square.and.arrow.up")
                 }
-                .disabled(!chat.canFork(thread))
+                if thread.pairID == nil {
+                    Button {
+                        Task { await chat.fork(thread) }
+                    } label: {
+                        Label("Fork", systemImage: "arrow.triangle.branch")
+                    }
+                    .disabled(!chat.canFork(thread))
+                }
             }
             if chat.offersCompaction(thread) {
                 Button {
@@ -96,7 +100,7 @@ struct ChatActionsMenu: View {
                     Label("Jump to a message", systemImage: "list.bullet")
                 }
             }
-            if let memoryOn {
+            if let memoryOn, !temporary {
                 Toggle(isOn: Binding(get: { memoryOn }, set: { setMemory($0, for: thread) })) {
                     Label("Memory", systemImage: "brain")
                 }
@@ -104,29 +108,31 @@ struct ChatActionsMenu: View {
                 .disabled(!onServer)
             }
             Divider()
-            Button {
-                chat.setPinned(thread, !pinned)
-            } label: {
-                Label(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin")
+            if !temporary {
+                Button {
+                    chat.setPinned(thread, !pinned)
+                } label: {
+                    Label(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin")
+                }
+                .disabled(!chat.canPin(thread))
+                Button {
+                    renaming = ChatRename(row)
+                } label: {
+                    Label("Rename", systemImage: "pencil")
+                }
+                .disabled(!onServer)
+                ChatMoveMenu(chat: chat, row: row)
+                ChatSleepItems(chat: chat, row: row, replying: row.panes.contains { replying.contains($0.id) }) {
+                    choosingSleepTime = row
+                }
+                Divider()
+                Button {
+                    Task { await chat.archive(row.panes) }
+                } label: {
+                    Label("Archive", systemImage: "archivebox")
+                }
+                .disabled(!onServer)
             }
-            .disabled(!chat.canPin(thread))
-            Button {
-                renaming = ChatRename(row)
-            } label: {
-                Label("Rename", systemImage: "pencil")
-            }
-            .disabled(!onServer)
-            ChatMoveMenu(chat: chat, row: row)
-            ChatSleepItems(chat: chat, row: row, replying: row.panes.contains { replying.contains($0.id) }) {
-                choosingSleepTime = row
-            }
-            Divider()
-            Button {
-                Task { await chat.archive(row.panes) }
-            } label: {
-                Label("Archive", systemImage: "archivebox")
-            }
-            .disabled(!onServer)
             Button(role: .destructive) {
                 deleting = ChatDeletion(rows: [row])
             } label: {

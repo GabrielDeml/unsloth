@@ -259,7 +259,18 @@ struct ChatScreen: View {
                 showStudio = true
             }
         } else {
-            ComposerView(text: $draft, editing: $editing, focused: $composerFocused)
+            VStack(spacing: 6) {
+                if chat.openChatIsTemporary {
+                    Label("Temporary chat · deleted when you leave it", systemImage: "timer")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.mutedForeground)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        // Over the transcript, which shows through above the composer.
+                        .background(Theme.secondary, in: Capsule())
+                }
+                ComposerView(text: $draft, editing: $editing, focused: $composerFocused)
+            }
         }
     }
 
@@ -311,6 +322,13 @@ struct ChatScreen: View {
             BarButton(systemImage: "square.and.pencil", label: "New chat") {
                 chat.newChat()
                 Haptics.tap()
+            }
+            .contextMenu {
+                Button {
+                    Task { await chat.startTemporaryChat() }
+                } label: {
+                    Label("Temporary chat", systemImage: "timer")
+                }
             }
             .opacity(chat.currentThreadID == nil && chat.messages.isEmpty ? 0.35 : 1)
         }

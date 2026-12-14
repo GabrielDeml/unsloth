@@ -98,8 +98,10 @@ final class AppModel {
             // forgotten here, not signed out on the server: that would sign
             // out every other device of the account as well.
             isBusy = true
+            let leaving = chat.leaveTemporaryChat()
             chat.reset()
             chat.drafts.clear()
+            await leaving?.value
             await api.clearSession()
             CloudflareAccess.clearCookies(for: previous)
             await StudioWebSession.clear()
@@ -230,6 +232,8 @@ final class AppModel {
     }
 
     func signOut() async {
+        // Deleted while the session is still good.
+        let leaving = chat.leaveTemporaryChat()
         chat.reset()
         chat.drafts.clear()
         // The chat screen goes at once, so nothing reads the old account back
@@ -237,6 +241,7 @@ final class AppModel {
         phase = .login
         isBusy = true
         defer { isBusy = false }
+        await leaving?.value
         await api.logout()
         await StudioWebSession.clear()
     }

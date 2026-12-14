@@ -118,6 +118,8 @@ actor APIClient {
 
     var hasSession: Bool { !(refreshToken ?? "").isEmpty || !(accessToken ?? "").isEmpty }
 
+    var origin: String? { config?.baseURL.canonicalOrigin }
+
     /// Binds a session saved without an origin to the server address saved
     /// beside it. Builds that did not record the origin wrote such sessions;
     /// without this an update would sign the user out. Only for the address
