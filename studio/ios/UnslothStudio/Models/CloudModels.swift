@@ -31,6 +31,9 @@ struct ProviderConnection: Identifiable, Equatable {
     /// which decide whether the provider's own code sandbox is reachable.
     var baseURL: String?
     var apiType: String?
+    /// A Custom connection's reasoning contract (`reasoning_config`), when it
+    /// is switched on: how the server sends thinking to it.
+    var reasoningStyle: String?
 
     init?(json: JSONValue) {
         guard let id = json["id"].string, let type = json["provider_type"].string else { return nil }
@@ -54,6 +57,12 @@ struct ProviderConnection: Identifiable, Equatable {
         compactionMode = json["compaction_mode"].string
         baseURL = json["base_url"].string
         apiType = json["api_type"].string
+        let reasoning = json["reasoning_config"]
+        let styles: Set<String> = ["reasoning_effort", "reasoning", "thinking", "chat_template_kwargs.enable_thinking"]
+        if type == "custom", apiType != "responses", reasoning["enabled"].bool == true,
+           let style = reasoning["style"].string, styles.contains(style) {
+            reasoningStyle = style
+        }
     }
 
     /// What a request through this connection sends so a long chat is
@@ -105,23 +114,34 @@ struct ProviderTraits: Equatable {
     }
 }
 
-/// Reasoning controls a cloud model accepts, from the provider's own catalog.
+/// Reasoning controls a cloud model accepts (`CloudReasoningRules`).
 struct CloudReasoning: Equatable, Codable {
+    /// "none" first when thinking can be turned off, then the levels, weakest first.
     var efforts: [String]
     var mandatory: Bool
     var defaultEffort: String?
+    /// Thinking is only switched on or off (`thinking.type`), with no level.
+    /// Nil in a model saved by an older build, whose reasoning always had levels.
+    var onOffOnly: Bool?
 
-    init?(json: JSONValue) {
-        let efforts = json["supported_efforts"].stringArray
-        guard !efforts.isEmpty else { return nil }
-        self.efforts = efforts
-        mandatory = json["mandatory"].bool ?? false
-        defaultEffort = json["default_effort"].string
+    /// A model that takes a level, `levels` weakest first.
+    init(levels: [String], canTurnOff: Bool, defaultEffort: String? = nil) {
+        let levels = levels.filter { $0 != "none" }
+        efforts = canTurnOff ? ["none"] + levels : levels
+        mandatory = !canTurnOff
+        self.defaultEffort = defaultEffort.flatMap { levels.contains($0) ? $0 : nil }
+    }
+
+    static func onOff(canTurnOff: Bool) -> CloudReasoning {
+        var reasoning = CloudReasoning(levels: [], canTurnOff: canTurnOff)
+        reasoning.onOffOnly = true
+        return reasoning
     }
 
     /// Levels the user can pick; "none" is the off switch, not a level.
     var levels: [String] { efforts.filter { $0 != "none" } }
     var canTurnOff: Bool { !mandatory && efforts.contains("none") }
+    var takesEffort: Bool { onOffOnly != true }
 }
 
 /// The cloud model the phone chats with, in place of the model loaded on the

@@ -8,6 +8,7 @@ import SwiftUI
 /// input on top and a row of controls underneath.
 struct ComposerView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.openChatSettings) private var openChatSettings
 
     @Binding var text: String
     /// The sent message being rewritten, if any.
@@ -524,51 +525,44 @@ struct ComposerView: View {
 
     @ViewBuilder
     private var reasoningControls: some View {
-        if let controls = chat.reasoningControls {
-            // Saved with the open chat, or for new chats when none is open.
-            let thinking = chat.thinkingEnabled
-            if controls.showsToggle {
-                ToggleChip(title: "Think", systemImage: "lightbulb", isOn: thinking) {
-                    chat.setThinking(!thinking)
+        // Saved with the open chat, or for new chats when none is open.
+        if let controls = chat.reasoningControls, let choice = chat.openChatThinking {
+            if controls.levels.isEmpty {
+                if controls.showsToggle {
+                    ToggleChip(title: "Think", systemImage: "lightbulb", isOn: choice.on) {
+                        chat.setThinking(!choice.on)
+                    }
                 }
-            }
-            if !controls.levels.isEmpty, thinking || controls.alwaysOn {
+            } else {
+                let label = ThinkingPicker.label(choice, chat: chat)
                 Menu {
-                    Picker("Effort", selection: effortBinding(controls)) {
-                        ForEach(controls.levels, id: \.self) { level in
-                            Text(level.capitalized).tag(level)
+                    ThinkingPicker(chat: chat)
+                    // The other settings for this chat and model are one tap away.
+                    if let openChatSettings {
+                        Divider()
+                        Button {
+                            openChatSettings()
+                        } label: {
+                            Label("Chat settings", systemImage: "gearshape")
                         }
                     }
                 } label: {
                     HStack(spacing: 4) {
-                        Text(effortBinding(controls).wrappedValue.capitalized)
+                        Image(systemName: "lightbulb")
+                        Text(label)
                         Image(systemName: "chevron.up.chevron.down")
                             .font(.caption2.weight(.semibold))
                     }
                     .font(.subheadline.weight(.medium))
                     .padding(.horizontal, 12)
                     .frame(minHeight: 36)
-                    .foregroundStyle(Theme.iconForeground)
-                    .background(Theme.secondary, in: Capsule())
+                    .foregroundStyle(choice.on ? Theme.primary : Theme.iconForeground)
+                    .background(choice.on ? Theme.primary.opacity(0.14) : Theme.secondary, in: Capsule())
                 }
-                .accessibilityLabel("Reasoning effort")
+                .accessibilityLabel("Thinking")
+                .accessibilityValue(label)
             }
         }
-    }
-
-    private func effortBinding(_ controls: ReasoningControls) -> Binding<String> {
-        Binding(
-            get: {
-                if let chosen = chat.chosenReasoningEffort, controls.levels.contains(chosen) {
-                    return chosen
-                }
-                if let preferred = controls.defaultLevel, controls.levels.contains(preferred) {
-                    return preferred
-                }
-                return controls.levels.first ?? ""
-            },
-            set: { chat.setReasoningEffort($0) }
-        )
     }
 
     private func primaryAction() {

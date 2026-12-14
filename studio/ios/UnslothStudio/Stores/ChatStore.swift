@@ -264,10 +264,13 @@ final class ChatStore {
         }
         guard let status, status.supportsReasoning else { return nil }
         let effortOnly = status.reasoningStyle == "reasoning_effort"
+        let takesEffort = effortOnly || status.reasoningStyle == "enable_thinking_effort"
+        // A server that names no levels gets the web app's Low / Medium / High.
+        let levels = status.reasoningEffortLevels.filter { $0 != "none" }
         return ReasoningControls(
             showsToggle: !status.reasoningAlwaysOn && !effortOnly,
             alwaysOn: status.reasoningAlwaysOn || effortOnly,
-            levels: status.reasoningEffortLevels,
+            levels: takesEffort ? (levels.isEmpty ? ["low", "medium", "high"] : levels) : [],
             defaultLevel: status.reasoningEffortDefault
         )
     }
@@ -931,6 +934,8 @@ final class ChatStore {
             chosen.apiType = connection.apiType
             selectCloudModel(chosen)
         }
+        // Rules or the connection's reasoning contract may have changed since it was chosen.
+        if let chosen = cloudModel { Task { await loadReasoningOptions(for: chosen) } }
     }
 
     func isSelected(_ modelID: String, in connection: ProviderConnection) -> Bool {
@@ -978,25 +983,6 @@ final class ChatStore {
         cloudModel = model
         if !canEditImages { imageEdit = nil }
         CloudModel.persist(model)
-    }
-
-    /// Asks the provider which reasoning levels the model takes, and how much
-    /// it writes at most. Best effort: without an answer the model runs with
-    /// the provider's default.
-    private func loadReasoningOptions(for model: CloudModel) async {
-        guard let json = try? await api.send(
-            "POST", "/api/providers/model-capabilities",
-            body: ["provider_id": model.providerID, "provider_type": model.providerType],
-            timeout: 30
-        ) else { return }
-        guard let entry = json.array.first(where: { $0["id"].string == model.modelID }),
-              cloudModel?.id == model.id else { return }
-        var updated = model
-        updated.reasoning = CloudReasoning(json: entry["reasoning"])
-        updated.maxOutputTokens = entry["max_output_tokens"].int.flatMap { $0 > 0 ? $0 : nil }
-        let modalities = entry["input_modalities"].stringArray
-        if !modalities.isEmpty { updated.supportsVision = modalities.contains("image") }
-        selectCloudModel(updated)
     }
 
     // MARK: Sending
@@ -1473,14 +1459,14 @@ final class ChatStore {
             if payload["enable_tools"] as? Bool == true, payload["permission_mode"] != nil {
                 payload["run_tools_locally"] = true
             }
-            if let reasoning = cloudModel.reasoning {
-                let enabled = resolved.reasoningEnabled || !reasoning.canTurnOff
-                if enabled {
-                    let chosen = resolved.reasoningEffort.flatMap { reasoning.levels.contains($0) ? $0 : nil }
-                    let fallback = reasoning.defaultEffort.flatMap { reasoning.levels.contains($0) ? $0 : nil }
-                    if let effort = chosen ?? fallback { payload["reasoning_effort"] = effort }
-                } else {
+            // The web app's fields for each style (chat-adapter.ts); none for a model that does not think.
+            if let reasoning = cloudModel.reasoning, let thinking = thinkingChoice(resolved) {
+                if !reasoning.takesEffort {
+                    payload["thinking"] = ["type": thinking.on ? "enabled" : "disabled"]
+                } else if !thinking.on {
                     payload["reasoning_effort"] = "none"
+                } else if let effort = thinking.effort {
+                    payload["reasoning_effort"] = effort
                 }
             }
             return payload
@@ -1488,17 +1474,15 @@ final class ChatStore {
 
         payload["cancel_id"] = cancelID
         applyAudioClips(history: history, to: &payload)
-        if let status, status.supportsReasoning {
-            let enabled = resolved.reasoningEnabled || status.reasoningAlwaysOn
-            let effort = resolved.reasoningEffort.flatMap { status.reasoningEffortLevels.contains($0) ? $0 : nil }
+        if let status, status.supportsReasoning, let thinking = thinkingChoice(resolved) {
             switch status.reasoningStyle {
             case "enable_thinking_effort":
-                payload["enable_thinking"] = enabled
-                if enabled, let effort { payload["reasoning_effort"] = effort }
+                payload["enable_thinking"] = thinking.on
+                if thinking.on, let effort = thinking.effort { payload["reasoning_effort"] = effort }
             case "reasoning_effort":
-                if let effort { payload["reasoning_effort"] = effort }
+                if let effort = thinking.effort { payload["reasoning_effort"] = effort }
             default:
-                payload["enable_thinking"] = enabled
+                payload["enable_thinking"] = thinking.on
             }
         }
         return payload

@@ -348,6 +348,19 @@ Native:
   saying they are for new chats and chats that don't set their own
 - Fixed seed shows only when the model in use reads a seed (a loaded GGUF, MLX
   or vLLM-engine model), as in the web app
+- Thinking is one control: a lightbulb chip in the composer shows Off or the
+  current level, named as the web app names it ("Extra High"). Its menu lists
+  Off, when the model can turn thinking off, then the model's levels, and
+  "Chat settings"; picking a level turns thinking on at that level. Models
+  with only on and off keep the Think chip. Settings > This chat has the same
+  picker
+- Thinking controls for cloud models from every connection, worked out with
+  the web app's rules: Anthropic, OpenAI and Codex, Gemini and Vertex,
+  Mistral, Kimi, MiniMax and OpenRouter models by name, the server's model
+  catalog for other providers, and a Custom connection by its reasoning
+  setting. The request carries the field that provider reads
+- Local gpt-oss-style models whose server names no levels get Low, Medium and
+  High, as in the web app
 - Deleting a chat offers the web app's "Delete files and sandbox folder"
   switch, which starts from the account's "always delete chat files"
   setting
@@ -467,7 +480,6 @@ Native:
   sandboxed call could read or change. A chat waiting for an answer shows a
   hand in the chat list, and with notifications on, a call that starts
   waiting just after you leave the app sends a notification
-- Thinking on/off and reasoning effort, when the model supports them
 - Attach menu: photos from the library, the camera, Files or the clipboard for
   vision models; documents for any model (PDF, Word, Excel, PowerPoint,
   OpenDocument, RTF, HTML, text and source files). Documents are saved in the
@@ -900,6 +912,18 @@ service.
 - With no model loaded, or a cloud model in use, the Fixed seed rows are
   hidden, so the device's seed can be set only while a GGUF, MLX or vLLM model
   is in use.
+- Ollama's per-model thinking flag and a vLLM connection's "reasoning model"
+  switch are kept in the web app's browser, so the phone decides those models'
+  thinking from the server's model catalog only. A model that only the catalog
+  bundled with the web app lists gets no thinking control.
+- Thinking and its level are saved per chat, then per device, then for the
+  account, not per model. A saved level a model does not offer is moved to the
+  nearest one it does. Small Qwen3.5/3.6 models start with thinking on, models
+  that always think show no "Always on" note, and the load-time reasoning
+  budget is set in Full Studio.
+- Right after a cloud model is chosen, its thinking control appears once the
+  server has answered what the model supports. Turning thinking on for a Kimi
+  model does not switch web search off, as it does in the web app.
 - Response length is per device, not per chat. A chat's seed cannot be
   handed back to this device's seed: turning Fixed seed off in This chat
   means a new seed for each reply, as a cleared seed does in the web app. A
@@ -1018,6 +1042,19 @@ server. These have not been run:
   Choose video was seen). Sending an image edit to OpenAI (the Edit image
   button and the message for a model that cannot edit were checked on a
   stored picture). The Unsloth Decisions preset (Decisions was off).
+- Thinking levels against a real provider. Levels, Off and the on/off
+  switch were sent through mock connections and the request fields read
+  there (reasoning_effort with the level or "none", thinking enabled or
+  disabled), and Kimi's two kinds of control were seen. The Anthropic,
+  OpenAI, Gemini, Mistral, MiniMax and OpenRouter tables were compared
+  with the web app's code and run through a small harness, not used in a
+  chat. No local model with effort levels (gpt-oss, GLM, DeepSeek) was
+  loaded; a local model's Think switch was checked on and off.
+- The Lock Screen widget on a real iPhone, on iPad and in its inline size.
+  On the simulator the round and rectangular sizes were added, a model
+  chosen, and a tap opened a new chat with that model; links for a cloud
+  model, a missing model and no model were opened. A link while signed
+  out or with the app not running was not tried.
 - VoiceOver itself. Labels, values and traits were read from the
   accessibility tree, which is what VoiceOver speaks, but no one listened
   to it.

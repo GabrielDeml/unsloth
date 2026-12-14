@@ -47,7 +47,9 @@ struct ThisChatSettingsSection: View {
                     )
                 }
 
-                if chat.reasoningControls?.showsToggle == true {
+                if chat.reasoningControls?.levels.isEmpty == false {
+                    ThinkingPicker(chat: chat)
+                } else if chat.reasoningControls?.showsToggle == true {
                     Toggle("Think before answering", isOn: Binding(
                         get: { chat.thinkingEnabled },
                         set: { chat.setThinking($0) }

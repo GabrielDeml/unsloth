@@ -210,15 +210,15 @@ extension ChatStore {
             request["providerId"] = cloudModel.providerID
             request["providerType"] = cloudModel.providerType
             request["externalModel"] = cloudModel.modelID
-            if let reasoning = cloudModel.reasoning {
-                request["supportsReasoning"] = true
-                request["supportsReasoningOff"] = reasoning.canTurnOff
-                if resolved.reasoningEnabled || !reasoning.canTurnOff {
-                    let chosen = resolved.reasoningEffort.flatMap { reasoning.levels.contains($0) ? $0 : nil }
-                    let fallback = reasoning.defaultEffort.flatMap { reasoning.levels.contains($0) ? $0 : nil }
-                    if let effort = chosen ?? fallback, efforts.contains(effort) { request["reasoningEffort"] = effort }
-                } else {
+            request["supportsReasoning"] = cloudModel.reasoning != nil
+            request["supportsReasoningOff"] = cloudModel.reasoning?.canTurnOff ?? false
+            if let reasoning = cloudModel.reasoning, let thinking = thinkingChoice(resolved) {
+                if !reasoning.takesEffort {
+                    request["enableThinking"] = thinking.on
+                } else if !thinking.on {
                     request["reasoningEffort"] = "none"
+                } else if let effort = thinking.effort, efforts.contains(effort) {
+                    request["reasoningEffort"] = effort
                 }
             }
             // The report is sized to the model's published limit, as in the
@@ -234,18 +234,14 @@ extension ChatStore {
         } else {
             guard let record = modelRecord else { return nil }
             request["model"] = ResearchRequest.pinnedCheckpoint(record.id, variant: record.variant)
-            if let status, status.supportsReasoning {
+            if let status, status.supportsReasoning, let thinking = thinkingChoice(resolved) {
                 let style = status.reasoningStyle
-                let requested = status.reasoningAlwaysOn
-                    || (resolved.reasoningEnabled && resolved.reasoningEffort != "none")
                 if style == "enable_thinking" || style == "enable_thinking_effort" {
-                    request["enableThinking"] = requested
+                    request["enableThinking"] = thinking.on
                 }
-                if requested, style == "reasoning_effort" || style == "enable_thinking_effort" {
-                    let levels = status.reasoningEffortLevels
-                    let chosen = resolved.reasoningEffort.flatMap { levels.contains($0) ? $0 : nil }
-                    let fallback = status.reasoningEffortDefault.flatMap { levels.contains($0) ? $0 : nil }
-                    if let effort = chosen ?? fallback, efforts.contains(effort) { request["reasoningEffort"] = effort }
+                if thinking.on, style == "reasoning_effort" || style == "enable_thinking_effort",
+                   let effort = thinking.effort, efforts.contains(effort) {
+                    request["reasoningEffort"] = effort
                 }
             }
         }
