@@ -156,6 +156,8 @@ final class ChatStore {
     var rewindUnsupported = false
     /// The open chat's last file rewind, which its notice offers to undo.
     var rewindUndo: RewindUndo?
+    /// The composer's last rewritten draft, which its notice offers to undo.
+    var draftRewriteUndo: DraftRewriteUndo?
     let search: ChatSearch
 
     init(api: APIClient) {
@@ -254,6 +256,7 @@ final class ChatStore {
         runFieldsRefused = []
         rewindUnsupported = false
         rewindUndo = nil
+        draftRewriteUndo = nil
         messageLoadTask?.cancel()
         loadPollTask?.cancel()
         threads = []

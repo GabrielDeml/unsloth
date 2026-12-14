@@ -195,11 +195,7 @@ struct ChatScreen: View {
                     BannerView(
                         message: banner,
                         isNotice: banner == chat.noticeText,
-                        action: chat.rewindUndo(offeredBy: banner).map { undo in
-                            BannerAction(title: "Undo", isDisabled: chat.replyingThreadIDs.contains(undo.threadID)) {
-                                Task { await chat.undoRewind() }
-                            }
-                        }
+                        action: bannerAction(for: banner)
                     ) { chat.banner = nil }
                         .padding(.horizontal, 12)
                         .padding(.top, 6)
@@ -207,7 +203,7 @@ struct ChatScreen: View {
                         .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                         .task(id: banner) {
                             // A notice with an action stays up long enough to use it.
-                            let seconds = chat.rewindUndo(offeredBy: banner) == nil ? 7 : 20
+                            let seconds = bannerAction(for: banner) == nil ? 7 : 20
                             try? await Task.sleep(for: .seconds(seconds))
                             if chat.banner == banner { chat.banner = nil }
                         }
@@ -233,6 +229,24 @@ struct ChatScreen: View {
                 )
         }
         .background(Theme.background)
+    }
+
+    /// The Undo a notice offers: of a file rewind, or of a rewritten draft
+    /// while the composer still shows that chat and edit.
+    private func bannerAction(for banner: String) -> BannerAction? {
+        if let undo = chat.rewindUndo(offeredBy: banner) {
+            return BannerAction(title: "Undo", isDisabled: chat.replyingThreadIDs.contains(undo.threadID)) {
+                Task { await chat.undoRewind() }
+            }
+        }
+        if let undo = chat.draftRewriteUndo(offeredBy: banner), undo.editingID == editing?.id {
+            return BannerAction(title: "Undo") {
+                chat.draftRewriteUndo = nil
+                chat.banner = nil
+                draft = undo.before
+            }
+        }
+        return nil
     }
 
     /// A character chat continues in the web app, which writes its replies

@@ -191,6 +191,11 @@ Native:
   dragged from another app onto the composer are attached the same way
 - A YouTube link in a message offers to attach the video's transcript
 - Saved prompts from Studio can be added to a message
+- Improve writing: the + menu can have the selected model fix, rephrase or
+  shorten the draft (or a sent message being edited), with the web app's
+  built-in Improve, Rephrase and Shorten. It is one request outside the chat,
+  so nothing is saved and no tools run; it can be cancelled, and the notice
+  offers Undo
 - Stop, regenerate, edit and resend a message, copy and share replies
 - While a reply is being written, the button next to Stop (or Return on a
   hardware keyboard) queues the next message. It goes out when the reply
@@ -401,6 +406,9 @@ server, is listed with a note and will not answer from the phone.
 - Skill suggestions follow the end of the message, not the cursor: an @ typed
   in the middle of the text gets none. Text or links dragged onto the
   composer are not attached, only images and files.
+- Improve writing has only the web app's three built-in choices, not its
+  "Describe your change" field or the choices saved in a browser, and the new
+  text appears when it is finished instead of streaming into the field.
 
 ## Layout
 

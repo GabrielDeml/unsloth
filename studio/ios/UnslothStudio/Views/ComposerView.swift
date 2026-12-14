@@ -20,6 +20,8 @@ struct ComposerView: View {
     @State private var showCamera = false
     @State private var showFiles = false
     @State private var showPrompts = false
+    /// The "Improve writing" request in progress, if any.
+    @State private var rewriting: RunningRewrite?
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -36,7 +38,7 @@ struct ComposerView: View {
     private var hasText: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     private var canSubmit: Bool {
-        guard chat.canSend, chat.hasModel else { return false }
+        guard chat.canSend, chat.hasModel, rewriting == nil else { return false }
         return attachments.isReadyToSend && (hasText || !attachments.isEmpty)
     }
 
@@ -66,6 +68,21 @@ struct ComposerView: View {
                 .foregroundStyle(Theme.mutedForeground)
                 .padding(.leading, 6)
             }
+            if let rewriting {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("\(rewriting.verb)…")
+                    Spacer()
+                    Button("Cancel", action: cancelRewrite)
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Theme.primary)
+                        .frame(minHeight: 28)
+                }
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(Theme.mutedForeground)
+                .padding(.horizontal, 6)
+            }
             if editing == nil, let link = attachments.transcriptLink(in: text) {
                 TranscriptOfferRow(
                     state: attachments.transcript,
@@ -92,6 +109,7 @@ struct ComposerView: View {
                 .font(.body)
                 .foregroundStyle(Theme.foreground)
                 .focused(focused)
+                .disabled(rewriting != nil)
                 .onKeyPress(keys: [.return], phases: [.down, .repeat], action: handleKey)
                 .padding(.horizontal, 6)
                 .padding(.top, 4)
@@ -119,7 +137,7 @@ struct ComposerView: View {
                 }
                 .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
 
-                if editing == nil, chat.canQueueFollowUp, hasText {
+                if editing == nil, rewriting == nil, chat.canQueueFollowUp, hasText {
                     Button(action: queueFollowUp) {
                         Image(systemName: "arrow.up")
                             .font(.system(size: 16, weight: .bold))
@@ -184,12 +202,15 @@ struct ComposerView: View {
             if !allowed { discardImages() }
         }
         .onChange(of: chat.currentThreadID) { _, _ in
+            cancelRewrite()
             // The model may have changed while another chat was open.
             if !chat.canAttachImages { discardImages() }
         }
         .onChange(of: editing?.id) { _, id in
+            cancelRewrite()
             attachmentsByChat.endEdits(except: id)
         }
+        .onDisappear(perform: cancelRewrite)
         .onChange(of: chat.followUpStep, initial: true) { _, step in
             handleFollowUp(step)
         }
@@ -229,6 +250,62 @@ struct ComposerView: View {
         }
         Divider()
         Button("Saved prompts", systemImage: "text.bubble") { showPrompts = true }
+        if hasText, chat.canRewriteDraft {
+            Menu {
+                ForEach(DraftRewriteOption.builtIn) { option in
+                    Button {
+                        rewriteDraft(option)
+                    } label: {
+                        Label {
+                            Text(option.name)
+                            Text(option.hint)
+                        } icon: {
+                            Image(systemName: option.systemImage)
+                        }
+                    }
+                }
+            } label: {
+                Label("Improve writing", systemImage: "wand.and.stars")
+            }
+            .disabled(rewriting != nil)
+        }
+    }
+
+    /// Rewrites the draft, or the sent message being edited, with the
+    /// selected model. The result goes in only if nothing else changed the
+    /// field, the chat or the edit meanwhile; the notice offers to undo it.
+    private func rewriteDraft(_ option: DraftRewriteOption) {
+        guard rewriting == nil, hasText, chat.canRewriteDraft else { return }
+        let before = text
+        let threadID = chat.currentThreadID
+        let editingID = editing?.id
+        let session = chat.session
+        let id = UUID()
+        let task = Task {
+            defer { if rewriting?.id == id { rewriting = nil } }
+            do {
+                let after = try await chat.rewriteDraft(before, instruction: option.instruction)
+                guard !Task.isCancelled, chat.session == session, chat.currentThreadID == threadID,
+                      editing?.id == editingID, text == before else { return }
+                text = after
+                let notice = ChatStore.draftRewrittenNotice
+                chat.draftRewriteUndo = DraftRewriteUndo(
+                    threadID: threadID, editingID: editingID, before: before, notice: notice
+                )
+                chat.noticeText = notice
+                chat.banner = notice
+                Haptics.success()
+            } catch {
+                guard !Task.isCancelled, chat.session == session else { return }
+                chat.report(error, prefix: "Couldn't rewrite the prompt. ")
+            }
+        }
+        rewriting = RunningRewrite(id: id, verb: option.verb, task: task)
+    }
+
+    private func cancelRewrite() {
+        rewriting?.task.cancel()
+        rewriting = nil
     }
 
     /// Checking for an image does not read the clipboard, so iOS asks for
@@ -358,7 +435,7 @@ struct ComposerView: View {
     /// Queues the field's text to go out when the reply ends; attachments
     /// stay for the next message.
     private func queueFollowUp() {
-        guard editing == nil, chat.queueFollowUp(text) else { return }
+        guard editing == nil, rewriting == nil, chat.queueFollowUp(text) else { return }
         Haptics.tap()
         text = ""
     }
@@ -405,6 +482,12 @@ struct ComposerView: View {
         Task { @MainActor in focus.wrappedValue = true }
         return .handled
     }
+}
+
+private struct RunningRewrite {
+    let id: UUID
+    let verb: String
+    let task: Task<Void, Never>
 }
 
 /// Skills matching the @mention being typed, above the field; tapping one
