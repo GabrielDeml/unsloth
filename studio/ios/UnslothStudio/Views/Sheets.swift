@@ -76,24 +76,34 @@ struct ModelPickerSheet: View {
                     currentSection
                 }
 
-                Section {
-                    if !chat.models.contains(where: { !$0.isFineTuned }) {
-                        Text(isRefreshing ? "Looking for models…" : "No chat models are downloaded on this server yet. Download one from Unsloth Studio on your computer.")
+                let local = filtered.filter { !$0.isFineTuned }
+                let fineTuned = filtered.filter(\.isFineTuned)
+                // A search that matches nothing here leaves the section out.
+                if needle.isEmpty || !local.isEmpty {
+                    Section {
+                        if !chat.models.contains(where: { !$0.isFineTuned }) {
+                            Text(isRefreshing ? "Looking for models…" : "No chat models are downloaded on this server yet. Download one from Unsloth Studio on your computer.")
+                                .font(.subheadline)
+                                .foregroundStyle(Theme.mutedForeground)
+                        }
+                        ForEach(local) { model in
+                            localRow(model)
+                        }
+                    } header: {
+                        Text("On this server")
+                    } footer: {
+                        if !chat.models.isEmpty {
+                            Text("Loading a model replaces the one currently in memory on the server.")
+                        }
+                    }
+                } else if fineTuned.isEmpty, cloudSections.isEmpty {
+                    Section {
+                        Text("No models match “\(needle)”.")
                             .font(.subheadline)
                             .foregroundStyle(Theme.mutedForeground)
                     }
-                    ForEach(filtered.filter { !$0.isFineTuned }) { model in
-                        localRow(model)
-                    }
-                } header: {
-                    Text("On this server")
-                } footer: {
-                    if !chat.models.isEmpty {
-                        Text("Loading a model replaces the one currently in memory on the server.")
-                    }
                 }
 
-                let fineTuned = filtered.filter(\.isFineTuned)
                 if !fineTuned.isEmpty {
                     Section("Fine-tuned in Studio") {
                         ForEach(fineTuned) { model in
