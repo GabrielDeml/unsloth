@@ -28,6 +28,8 @@ struct ChatScreen: View {
     @State private var childPresenting = false
     @State private var draft = ""
     @State private var editing: ChatMessage?
+    /// A message chosen in "Jump to a message", until the transcript scrolls to it.
+    @State private var jumpTarget: String?
     @FocusState private var composerFocused: Bool
 
     private var chat: ChatStore { app.chat }
@@ -174,6 +176,7 @@ struct ChatScreen: View {
             ZStack(alignment: .top) {
                 TranscriptView(
                     draft: $draft,
+                    jumpTarget: $jumpTarget,
                     onChooseModel: { showModels = true },
                     onEdit: { message in
                         editing = message
@@ -274,7 +277,7 @@ struct ChatScreen: View {
 
             Spacer(minLength: 4)
 
-            ChatActionsMenu()
+            ChatActionsMenu(onJump: { jumpTarget = $0 })
 
             BarButton(systemImage: "square.and.pencil", label: "New chat") {
                 chat.newChat()
@@ -355,6 +358,7 @@ private struct TranscriptView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Binding var draft: String
+    @Binding var jumpTarget: String?
     var onChooseModel: () -> Void
     var onEdit: (ChatMessage) -> Void
 
@@ -495,6 +499,11 @@ private struct TranscriptView: View {
                     isFollowing = true
                     withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo(bottomID, anchor: .bottom) }
                 }
+                .onChange(of: jumpTarget) { _, id in
+                    guard let id else { return }
+                    jumpTarget = nil
+                    jump(to: id, proxy)
+                }
             }
             }
         }
@@ -519,6 +528,19 @@ private struct TranscriptView: View {
         }
         .buttonStyle(.plain)
         .frame(maxWidth: .infinity)
+    }
+
+    /// Lays out older messages down to the chosen one if it is not shown
+    /// yet, then brings it to the top.
+    private func jump(to id: String, _ proxy: ScrollViewProxy) {
+        guard let index = chat.messages.firstIndex(where: { $0.id == id }) else { return }
+        let needed = chat.messages.count - index
+        let pages = needed > shownCount
+        isFollowing = false
+        if pages { shownCount = needed }
+        Task { @MainActor in
+            withAnimation(pages || reduceMotion ? nil : .snappy) { proxy.scrollTo(id, anchor: .top) }
+        }
     }
 
     /// Decides from one scroll update whether to keep following new text.

@@ -119,8 +119,7 @@ private struct UserMessageView: View {
                 .accessibilityHint("Answers this message again")
             }
         }
-        .frame(maxWidth: .infinity, alignment: .trailing)
-        .padding(.leading, 56)
+        // Before the row is widened, so iPad's popover points at the message.
         .confirmationDialog(
             deleteTitle,
             isPresented: Binding(get: { pendingDeleteCount != nil }, set: { if !$0 { pendingDeleteCount = nil } }),
@@ -133,6 +132,8 @@ private struct UserMessageView: View {
             Text("Messages that came after stay in the chat.")
         }
         .presentsOverChat(pendingDeleteCount != nil)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.leading, 56)
     }
 
     private var deleteTitle: String {

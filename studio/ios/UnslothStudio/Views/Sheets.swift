@@ -87,6 +87,21 @@ struct ModelPickerSheet: View {
                             modelRow(model)
                             if model.format == "gguf" { loadOptionsButton(model) }
                         }
+                        // On the row, so iPad's popover points at the model that was tapped.
+                        .confirmationDialog(
+                            "Choose a quantization",
+                            isPresented: variantPresented(for: model),
+                            titleVisibility: .visible,
+                            presenting: variantChoice
+                        ) { choice in
+                            ForEach(choice.variants) { variant in
+                                Button("\(variant.quant) · \(ByteCountFormatter.string(fromByteCount: variant.sizeBytes, countStyle: .file))") {
+                                    start(choice.model, variant: variant.quant)
+                                }
+                            }
+                        } message: { choice in
+                            Text(choice.model.displayName)
+                        }
                     }
                 } header: {
                     Text("On this server")
@@ -141,20 +156,6 @@ struct ModelPickerSheet: View {
                 LoadOptionsSheet(model: model) { variant, options in
                     start(model, variant: variant, options: options)
                 }
-            }
-            .confirmationDialog(
-                "Choose a quantization",
-                isPresented: variantPresented,
-                titleVisibility: .visible,
-                presenting: variantChoice
-            ) { choice in
-                ForEach(choice.variants) { variant in
-                    Button("\(variant.quant) · \(ByteCountFormatter.string(fromByteCount: variant.sizeBytes, countStyle: .file))") {
-                        start(choice.model, variant: variant.quant)
-                    }
-                }
-            } message: { choice in
-                Text(choice.model.displayName)
             }
         }
         .presentationDetents([.medium, .large])
@@ -403,7 +404,10 @@ struct ModelPickerSheet: View {
             switch variants.count {
             case 0: start(model, variant: nil)
             case 1: start(model, variant: variants[0].quant)
-            default: variantChoice = VariantChoice(model: model, variants: variants)
+            default:
+                // The choice opens on the model's row: show it again if a search hid it meanwhile.
+                if !filtered.contains(where: { $0.id == model.id }) { query = "" }
+                variantChoice = VariantChoice(model: model, variants: variants)
             }
         }
     }
@@ -417,8 +421,8 @@ struct ModelPickerSheet: View {
         }
     }
 
-    private var variantPresented: Binding<Bool> {
-        Binding(get: { variantChoice != nil }, set: { if !$0 { variantChoice = nil } })
+    private func variantPresented(for model: LocalModel) -> Binding<Bool> {
+        Binding(get: { variantChoice?.model.id == model.id }, set: { if !$0 { variantChoice = nil } })
     }
 }
 
@@ -573,6 +577,13 @@ struct SettingsSheet: View {
                     Button("Sign out", role: .destructive) {
                         confirmSignOut = true
                     }
+                    // On the button, so iPad's popover points at it.
+                    .confirmationDialog("Sign out of \(app.serverHost)?", isPresented: $confirmSignOut, titleVisibility: .visible) {
+                        Button("Sign out", role: .destructive) {
+                            dismiss()
+                            Task { await app.signOut() }
+                        }
+                    }
                 }
 
                 Section {
@@ -586,12 +597,6 @@ struct SettingsSheet: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
-                }
-            }
-            .confirmationDialog("Sign out of \(app.serverHost)?", isPresented: $confirmSignOut, titleVisibility: .visible) {
-                Button("Sign out", role: .destructive) {
-                    dismiss()
-                    Task { await app.signOut() }
                 }
             }
         }

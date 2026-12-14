@@ -67,6 +67,9 @@ Native:
   and share
 - Thinking from each tool round shows where it happened, between the tool
   cards, with its own duration
+- Jump to a message: in a long chat, the "…" menu lists your messages (first
+  line each) and scrolls the chat to the one you pick, loading earlier
+  messages if needed
 - Deleting a chat offers the web app's "Delete files and sandbox folder"
   switch, which starts from the account's "always delete chat files"
   setting
@@ -334,6 +337,8 @@ server, is listed with a note and will not answer from the phone.
 - Replies written on the phone keep all their thinking in one block above the
   tool cards; thinking is shown per tool round only for replies saved that
   way, such as replies written in Full Studio.
+- Editing a sent message changes only its text; its attachments are kept as
+  they were and cannot be added or removed while editing.
 - Compare mode, temporary chats and audio input have no native screen; use
   Full Studio for those. The app is in English only.
 
