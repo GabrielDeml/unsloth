@@ -86,23 +86,9 @@ private struct SandboxFileChip: View {
             chat.banner = "\(file.fileName) is too large to open here. Download it from Full Studio."
             return
         }
-        let session = chat.session
         download = Task {
             defer { download = nil }
-            do {
-                let url = try await SandboxFileDownloads.fetch(file, api: chat.api)
-                guard !Task.isCancelled, chat.session == session else {
-                    SandboxFileDownloads.discard(url)
-                    return
-                }
-                preview = url
-            } catch APIError.server(404, _) {
-                guard chat.session == session else { return }
-                chat.banner = "\(file.fileName) is no longer on the server."
-            } catch {
-                guard !Task.isCancelled, chat.session == session else { return }
-                chat.report(error, prefix: "Couldn't open \(file.fileName). ")
-            }
+            preview = await SandboxFileDownloads.open(file, for: chat)
         }
     }
 }
@@ -136,6 +122,27 @@ enum SandboxFileDownloads {
             try data.write(to: target, options: .atomic)
         }.value
         return target
+    }
+
+    /// Fetches `file` to open in Quick Look. Nil when it could not be
+    /// fetched, which the chat's banner explains, or when cancelled.
+    static func open(_ file: SandboxFile, for chat: ChatStore) async -> URL? {
+        let session = chat.session
+        do {
+            let url = try await fetch(file, api: chat.api)
+            guard !Task.isCancelled, chat.session == session else {
+                discard(url)
+                return nil
+            }
+            return url
+        } catch APIError.server(404, _) {
+            guard chat.session == session else { return nil }
+            chat.banner = "\(file.fileName) is no longer on the server."
+        } catch {
+            guard !Task.isCancelled, chat.session == session else { return nil }
+            chat.report(error, prefix: "Couldn't open \(file.fileName). ")
+        }
+        return nil
     }
 
     static func discard(_ file: URL) {

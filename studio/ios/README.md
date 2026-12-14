@@ -70,6 +70,13 @@ Native:
 - Jump to a message: in a long chat, the "…" menu lists your messages (first
   line each) and scrolls the chat to the one you pick, loading earlier
   messages if needed
+- Rewind files to here: long-press one of your messages to put back the files
+  the chat's code tools changed from that turn on, after a preview of what
+  will be restored, removed or skipped
+- Links in a reply to files the tools wrote open in Quick Look, downloaded
+  with your session
+- Messages with only a photo or a file have the same long-press menu (Edit,
+  Fork, Rewind, Delete)
 - Deleting a chat offers the web app's "Delete files and sandbox folder"
   switch, which starts from the account's "always delete chat files"
   setting
@@ -339,6 +346,12 @@ server, is listed with a note and will not answer from the phone.
   way, such as replies written in Full Studio.
 - Editing a sent message changes only its text; its attachments are kept as
   they were and cannot be added or removed while editing.
+- Rewind on the phone restores files only; to also move the conversation back,
+  edit the message. There is no Undo for a file rewind on the phone (the web
+  app offers one).
+- Rewind needs a server that has it; on an older server the item is hidden
+  after the first try. File changes made in turns sent from an older version
+  of the app were not recorded and cannot be rewound.
 - Compare mode, temporary chats and audio input have no native screen; use
   Full Studio for those. The app is in English only.
 

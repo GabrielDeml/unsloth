@@ -16,6 +16,34 @@ enum MarkdownImageSource {
     static func resolve(_ source: String, session: String) -> ToolImage? {
         let trimmed = source.trimmingCharacters(in: .whitespaces)
         if trimmed.lowercased().hasPrefix("data:") { return dataImage(trimmed) }
+        guard let file = sandboxFile(trimmed, session: session),
+              let ext = fileExtension(file.path), imageExtensions.contains(ext) else { return nil }
+        return .sandbox(session: file.session, file: file.path)
+    }
+
+    /// The sandbox file a reply's link opens, as in the web app: a relative
+    /// path or the sandbox route, with an extension. A lone name needs a
+    /// known file's extension and a first folder cannot look like a host,
+    /// so `example.tech` and `docs.example.com/guide.html` stay sites.
+    static func linkedFile(_ href: String, session: String) -> SandboxFile? {
+        let trimmed = href.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.hasPrefix("#"), !trimmed.lowercased().hasPrefix("www."),
+              let file = sandboxFile(trimmed, session: session),
+              let ext = fileExtension(file.path), (1...8).contains(ext.count),
+              ext.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { return nil }
+        let segments = file.path.split(separator: "/")
+        if segments.count == 1 { return linkExtensions.contains(ext) ? file : nil }
+        let host = #"^(?:(?:[\p{L}\p{N}-]+\.)+(?:\p{L}{2,}|xn--[a-z\d-]+)|\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?$"#
+        return String(segments[0]).range(of: host, options: [.regularExpression, .caseInsensitive]) == nil ? file : nil
+    }
+
+    private static let linkExtensions = Set((
+        "csv tsv json jsonl txt md markdown html htm pdf png jpg jpeg gif webp svg bmp py ipynb js ts sh "
+            + "yaml yml toml xml log xlsx xls docx doc pptx odt ods zip tar gz parquet wav mp3 mp4 m4v webm mov"
+    ).split(separator: " ").map(String.init))
+
+    /// The sandbox file a relative path or the sandbox route names.
+    private static func sandboxFile(_ trimmed: String, session: String) -> SandboxFile? {
         if trimmed.hasPrefix("//") || trimmed.hasPrefix("\\\\") || hasScheme(trimmed) { return nil }
 
         let withoutFragment = trimmed.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first ?? ""
@@ -44,11 +72,16 @@ enum MarkdownImageSource {
         guard !decoded.contains(where: { $0 == ".." || $0.contains("/") || $0.contains("\\")
             || $0.unicodeScalars.contains { $0.value < 32 || $0.value == 127 } }) else { return nil }
         let parts = decoded.filter { $0 != "." }
-        guard let name = parts.last, let dot = name.lastIndex(of: "."),
-              imageExtensions.contains(name[name.index(after: dot)...].lowercased()) else { return nil }
         let sandbox = named.flatMap { $0.isEmpty ? nil : $0 } ?? session
-        guard !sandbox.isEmpty else { return nil }
-        return .sandbox(session: sandbox, file: parts.joined(separator: "/"))
+        guard !parts.isEmpty, !sandbox.isEmpty else { return nil }
+        return SandboxFile(session: sandbox, path: parts.joined(separator: "/"))
+    }
+
+    /// The lowercased extension of the path's last part, when it has a name before the dot.
+    private static func fileExtension(_ path: String) -> String? {
+        let name = path.split(separator: "/", omittingEmptySubsequences: false).last ?? ""
+        guard let dot = name.lastIndex(of: "."), dot > name.startIndex else { return nil }
+        return name[name.index(after: dot)...].lowercased()
     }
 
     private static func hasScheme(_ text: String) -> Bool {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026-present the Unsloth AI Inc. team. All rights reserved. See /studio/LICENSE.AGPL-3.0
 
+import QuickLook
 import SwiftUI
 
 /// The main screen: top bar, transcript, composer, with the thread list in a
@@ -369,6 +370,9 @@ private struct TranscriptView: View {
     /// How many of the latest messages are laid out. Older ones are added on
     /// request, which keeps opening a very long chat quick.
     @State private var shownCount = TranscriptView.pageSize
+    /// A file a link in a reply points at, open in Quick Look.
+    @State private var linkedFile: URL?
+    @State private var linkDownload: Task<Void, Never>?
 
     private static let pageSize = 40
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -441,6 +445,21 @@ private struct TranscriptView: View {
                 .onScrollMetricsChange(viewportHeight: viewport.size.height, updateFollowing)
                 .startingAtBottom()
                 .scrollDismissesKeyboard(.interactively)
+                .environment(\.openURL, OpenURLAction(handler: openLink))
+                .quickLookPreview($linkedFile)
+                .onChange(of: linkedFile) { old, new in
+                    if new == nil, let old { SandboxFileDownloads.discard(old) }
+                }
+                .presentsOverChat(linkedFile != nil)
+                .onDisappear { linkDownload?.cancel() }
+                .overlay {
+                    if linkDownload != nil {
+                        ProgressView()
+                            .padding(16)
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .accessibilityLabel("Opening the file")
+                    }
+                }
                 .overlay(alignment: .bottom) {
                     if !isFollowing {
                         Button {
@@ -507,6 +526,21 @@ private struct TranscriptView: View {
             }
             }
         }
+    }
+
+    /// A link to a file the chat's tools wrote is fetched with the session
+    /// and opened here; every other link opens as usual.
+    private func openLink(_ url: URL) -> OpenURLAction.Result {
+        guard let threadID = chat.currentThreadID,
+              let file = MarkdownImageSource.linkedFile(url.absoluteString, session: chat.sandboxSessionID(for: threadID))
+        else { return .systemAction }
+        guard linkDownload == nil else { return .handled }
+        let chat = chat
+        linkDownload = Task {
+            defer { linkDownload = nil }
+            linkedFile = await SandboxFileDownloads.open(file, for: chat)
+        }
+        return .handled
     }
 
     /// Lays out one more page of older messages, keeping the message that

@@ -44,6 +44,8 @@ private struct UserMessageView: View {
 
     /// How many messages a delete would remove, while it waits for confirmation.
     @State private var pendingDeleteCount: Int?
+    /// What a rewind to this message would change, while it waits for confirmation.
+    @State private var rewindPreview: FileRewind?
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 6) {
@@ -63,10 +65,12 @@ private struct UserMessageView: View {
                         }
                     }
                 }
+                .contextMenu { messageMenu }
             }
             let documents = message.attachments.filter { !$0.isImage }
             if !documents.isEmpty {
                 SentDocumentsView(attachments: documents)
+                    .contextMenu { messageMenu }
             }
             if !message.text.isEmpty {
                 Text(message.text)
@@ -78,31 +82,7 @@ private struct UserMessageView: View {
                     .padding(.vertical, 10)
                     .background(Theme.userBubble, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                     .accessibilityLabel("You: \(message.text)")
-                    .contextMenu {
-                        Button {
-                            UIPasteboard.general.string = message.text
-                        } label: {
-                            Label("Copy", systemImage: "doc.on.doc")
-                        }
-                        if let onEdit {
-                            Button(action: onEdit) {
-                                Label("Edit", systemImage: "pencil")
-                            }
-                        }
-                        ForkFromHereButton(message: message)
-                        if app.chat.canDeleteMessages {
-                            Button(role: .destructive) {
-                                let count = app.chat.idsRemovedByDeleting(message).count
-                                if count > 1 {
-                                    pendingDeleteCount = count
-                                } else {
-                                    Task { await app.chat.deleteMessage(message) }
-                                }
-                            } label: {
-                                Label("Delete", systemImage: "trash")
-                            }
-                        }
-                    }
+                    .contextMenu { messageMenu }
             }
             VersionPicker(messageID: message.id)
                 .padding(.trailing, -6)
@@ -132,8 +112,60 @@ private struct UserMessageView: View {
             Text("Messages that came after stay in the chat.")
         }
         .presentsOverChat(pendingDeleteCount != nil)
+        .alert(
+            "Rewind files to this message?",
+            isPresented: Binding(get: { rewindPreview != nil }, set: { if !$0 { rewindPreview = nil } }),
+            presenting: rewindPreview
+        ) { preview in
+            Button("Rewind", role: .destructive) {
+                Task { await app.chat.rewindFiles(preview, threadID: message.threadID) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { preview in
+            Text(preview.summary)
+        }
+        .presentsOverChat(rewindPreview != nil)
         .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.leading, 56)
+    }
+
+    /// The same menu on the text, the photos and the files, so a message
+    /// with only a photo or a file has one too.
+    @ViewBuilder private var messageMenu: some View {
+        if !message.text.isEmpty {
+            Button {
+                UIPasteboard.general.string = message.text
+            } label: {
+                Label("Copy", systemImage: "doc.on.doc")
+            }
+        }
+        if let onEdit {
+            Button(action: onEdit) {
+                Label("Edit", systemImage: "pencil")
+            }
+        }
+        ForkFromHereButton(message: message)
+        if app.chat.canRewindFiles(to: message) {
+            Button {
+                let chat = app.chat
+                Task { rewindPreview = await chat.previewRewind(to: message) }
+            } label: {
+                Label("Rewind files to here", systemImage: "arrow.uturn.backward")
+            }
+            .disabled(app.chat.replyingThreadIDs.contains(message.threadID))
+        }
+        if app.chat.canDeleteMessages {
+            Button(role: .destructive) {
+                let count = app.chat.idsRemovedByDeleting(message).count
+                if count > 1 {
+                    pendingDeleteCount = count
+                } else {
+                    Task { await app.chat.deleteMessage(message) }
+                }
+            } label: {
+                Label("Delete", systemImage: "trash")
+            }
+        }
     }
 
     private var deleteTitle: String {

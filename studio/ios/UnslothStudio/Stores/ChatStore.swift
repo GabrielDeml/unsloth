@@ -150,6 +150,8 @@ final class ChatStore {
     /// Request fields this server's chat runs do not know yet (an older
     /// server), left out of later runs so they are not refused first.
     @ObservationIgnored var runFieldsRefused: Set<String> = []
+    /// The server has no Rewind (an older server), so the item is hidden.
+    var rewindUnsupported = false
     let search: ChatSearch
 
     init(api: APIClient) {
@@ -243,6 +245,7 @@ final class ChatStore {
         abandonAllReplies()
         SandboxFileDownloads.discardAll()
         runFieldsRefused = []
+        rewindUnsupported = false
         messageLoadTask?.cancel()
         loadPollTask?.cancel()
         threads = []
@@ -1185,6 +1188,11 @@ final class ChatStore {
             "stream_options": ["include_usage": true],
             "thread_id": threadID,
         ]
+        // Names the turn whose file changes Rewind can put back; a
+        // continuation answers the same question.
+        if let question = history.last(where: { $0.role == .user }) {
+            payload["user_message_id"] = question.id
+        }
         // Calls the server's own tool loop made are marked as such, so the
         // server does not read them as a client's tool contract.
         let replayedCalls = kept.flatMap { history[$0].parts }.compactMap { part -> ToolCall? in
