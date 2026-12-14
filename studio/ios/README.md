@@ -100,6 +100,10 @@ Native:
   when that needs no loading, and offers a one-tap Load otherwise. The slider
   button on a GGUF model loads it with a chosen context length and KV cache
   type, showing the server's memory estimate
+- Models fine-tuned or exported in Studio (its outputs and exports folders)
+  are listed in the picker in their own "Fine-tuned in Studio" section, with
+  LoRA adapters marked "LoRA". They load, unload and show as loaded like the
+  other models on the server
 - When Full Studio keeps several models loaded at once, the model list
   shows each loaded model as its own row. Tap one to choose which model
   answers, or unload any of them on its own. Each chat remembers the loaded

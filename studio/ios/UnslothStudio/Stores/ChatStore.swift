@@ -546,10 +546,14 @@ final class ChatStore {
     /// Returns an error message when the list could not be fetched.
     @discardableResult
     func refreshModels() async -> String? {
+        // Studio's own fine-tunes and exports, which the local scan leaves
+        // out. Quiet on failure: an older server simply lists none.
+        async let trained = try? api.send("GET", "/api/hub/unsloth-models", timeout: 90)
         do {
             let json = try await api.send("GET", "/api/hub/local", timeout: 90)
             var seen = Set<String>()
-            models = json["models"].array
+            // A fine-tune a scan folder also finds is listed once, as a fine-tune.
+            models = (((await trained)?["models"].array ?? []) + json["models"].array)
                 .compactMap(LocalModel.init(json:))
                 .filter { seen.insert($0.loadID).inserted }
                 .sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
@@ -615,6 +619,8 @@ final class ChatStore {
         // so on) apply, as when it is loaded from the web app.
         var body: [String: Any] = ["model_path": model.loadID, "use_saved_settings": true]
         if let variant { body["gguf_variant"] = variant }
+        // As the web app's Hub sends it for an adapter row.
+        if model.isAdapter { body["is_lora"] = true }
         if let options { body.merge(options.requestFields) { _, chosen in chosen } }
         if stoppingReplies { body["force_cancel_active"] = true }
         do {

@@ -77,37 +77,28 @@ struct ModelPickerSheet: View {
                 }
 
                 Section {
-                    if chat.models.isEmpty {
+                    if !chat.models.contains(where: { !$0.isFineTuned }) {
                         Text(isRefreshing ? "Looking for models…" : "No chat models are downloaded on this server yet. Download one from Unsloth Studio on your computer.")
                             .font(.subheadline)
                             .foregroundStyle(Theme.mutedForeground)
                     }
-                    ForEach(filtered) { model in
-                        HStack(spacing: 8) {
-                            modelRow(model)
-                            if model.format == "gguf" { loadOptionsButton(model) }
-                        }
-                        // On the row, so iPad's popover points at the model that was tapped.
-                        .confirmationDialog(
-                            "Choose a quantization",
-                            isPresented: variantPresented(for: model),
-                            titleVisibility: .visible,
-                            presenting: variantChoice
-                        ) { choice in
-                            ForEach(choice.variants) { variant in
-                                Button("\(variant.quant) · \(ByteCountFormatter.string(fromByteCount: variant.sizeBytes, countStyle: .file))") {
-                                    start(choice.model, variant: variant.quant)
-                                }
-                            }
-                        } message: { choice in
-                            Text(choice.model.displayName)
-                        }
+                    ForEach(filtered.filter { !$0.isFineTuned }) { model in
+                        localRow(model)
                     }
                 } header: {
                     Text("On this server")
                 } footer: {
                     if !chat.models.isEmpty {
                         Text("Loading a model replaces the one currently in memory on the server.")
+                    }
+                }
+
+                let fineTuned = filtered.filter(\.isFineTuned)
+                if !fineTuned.isEmpty {
+                    Section("Fine-tuned in Studio") {
+                        ForEach(fineTuned) { model in
+                            localRow(model)
+                        }
                     }
                 }
 
@@ -272,6 +263,28 @@ struct ModelPickerSheet: View {
 
     private func serverModelTitle(_ status: InferenceStatus) -> String {
         chat.models.first(where: { status.isServing($0) })?.displayName ?? status.title
+    }
+
+    private func localRow(_ model: LocalModel) -> some View {
+        HStack(spacing: 8) {
+            modelRow(model)
+            if model.format == "gguf" { loadOptionsButton(model) }
+        }
+        // On the row, so iPad's popover points at the model that was tapped.
+        .confirmationDialog(
+            "Choose a quantization",
+            isPresented: variantPresented(for: model),
+            titleVisibility: .visible,
+            presenting: variantChoice
+        ) { choice in
+            ForEach(choice.variants) { variant in
+                Button("\(variant.quant) · \(ByteCountFormatter.string(fromByteCount: variant.sizeBytes, countStyle: .file))") {
+                    start(choice.model, variant: variant.quant)
+                }
+            }
+        } message: { choice in
+            Text(choice.model.displayName)
+        }
     }
 
     private func modelRow(_ model: LocalModel) -> some View {

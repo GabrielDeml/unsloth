@@ -499,7 +499,8 @@ struct ChatMessage: Identifiable, Equatable {
 
 // MARK: - Models & runtime status
 
-/// A model available on the server, from `GET /api/hub/local`.
+/// A model available on the server, from `GET /api/hub/local`, or one
+/// trained or exported in Studio, from `GET /api/hub/unsloth-models`.
 struct LocalModel: Identifiable, Equatable {
     /// Value for `model_path` in `POST /api/inference/load`.
     var loadID: String
@@ -511,6 +512,12 @@ struct LocalModel: Identifiable, Equatable {
     var supportsVision: Bool
 
     var id: String { loadID }
+
+    /// Trained or exported in Studio.
+    var isFineTuned: Bool { source == "unsloth" }
+
+    /// A LoRA adapter, loaded on top of its base model.
+    var isAdapter: Bool { format == "adapter" }
 
     init?(json: JSONValue) {
         guard let loadID = json["load_id"].string ?? json["id"].string else { return nil }
@@ -540,6 +547,7 @@ struct LocalModel: Identifiable, Equatable {
         switch format {
         case "gguf": pieces.append("GGUF")
         case "safetensors": pieces.append("Safetensors")
+        case "adapter": pieces.append("LoRA")
         default: break
         }
         switch source {
