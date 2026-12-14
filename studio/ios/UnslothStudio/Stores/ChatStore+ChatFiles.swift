@@ -120,6 +120,7 @@ extension ChatStore {
         guard session == self.session else { return }
         // The next reply in the project searches its sources without waiting for a read.
         settingsWrites.instructions.projects[projectID, default: ProjectContext()].hasSources = true
+        projectSourcesReads += 1
         showNotice("Saved to project sources.")
         if let job = json["jobId"].string {
             await watchIngestion(job, fileName: json["filename"].string ?? fileName, session: session)

@@ -1093,7 +1093,8 @@ server. These have not been run:
   while MCP is on, and a tool-loop or retrieval value in a live tool
   request. Saving each setting was checked on the server: tool call
   duration and Preserve thinking with the account, retrieval settings
-  with the chat, and a reasoning budget in the loaded model's status.
+  with the chat and, from a new project chat, with the account, and a
+  reasoning budget in the loaded model's status.
 - VoiceOver itself. Labels, values and traits were read from the
   accessibility tree, which is what VoiceOver speaks, but no one listened
   to it.

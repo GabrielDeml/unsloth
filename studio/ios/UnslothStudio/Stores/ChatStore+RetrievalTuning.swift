@@ -21,6 +21,7 @@ extension ChatStore {
     /// it picked a source, or its project has documents.
     var retrievalRunsHere: Bool {
         if openChatRetrieval != .off { return true }
+        _ = projectSourcesReads
         let project = currentThread.flatMap { projectID(ofThread: $0.id) } ?? newChatProject?.id
         return project.flatMap { settingsWrites.instructions.projects[$0]?.hasSources } ?? false
     }

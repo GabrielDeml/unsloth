@@ -52,6 +52,7 @@ extension ChatStore {
             context.hasSources = sources["documents"].array.contains { $0["status"].string != "failed" }
         }
         settingsWrites.instructions.projects[projectID] = context
+        projectSourcesReads += 1
     }
 
     func refreshSkills() async {

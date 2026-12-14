@@ -76,6 +76,7 @@ extension ChatStore {
         if session == self.session {
             settingsWrites.instructions.projects[projectID, default: ProjectContext()].hasSources =
                 sources.contains { !$0.failed }
+            projectSourcesReads += 1
         }
         return (sources, folders)
     }

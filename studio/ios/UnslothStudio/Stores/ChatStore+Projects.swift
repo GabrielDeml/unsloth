@@ -86,6 +86,8 @@ extension ChatStore {
     func newChat(inProject projectID: String) {
         newChat()
         newChatProjectID = projectID
+        // Whether the project has documents decides what the Tools menu offers.
+        projectRead(projectID)
     }
 
     /// The server can only move a chat it has.

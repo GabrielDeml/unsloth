@@ -107,6 +107,9 @@ final class ChatStore {
     /// The account's settings Settings can change (see ChatStore+AccountSettings).
     var accountSettings = AccountSettings()
     @ObservationIgnored let settingsWrites = ChatSettingsWrites()
+    /// Counts reads of which projects have documents: the holder above is not
+    /// observed, and the Tools menu has to follow them.
+    var projectSourcesReads = 0
     /// The open chat was last used with a model on the server that is not loaded.
     var modelHint: ChatModelHint?
     /// The account's favorite models (see ChatStore+Favorites); nil until
