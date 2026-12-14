@@ -631,6 +631,9 @@ server. These have not been run:
 - A real cloud provider. Connections were checked against a mock provider
   only, so a provider's own code sandbox, computer use and compaction have
   not been seen working.
+- The lock-screen and Control Center card for read-aloud and reply audio:
+  the simulator does not show one, so only the in-app side was checked.
+- "Always allow <app>" on a computer-use approval.
 - The camera (the simulator has none), drag and drop from another app, and
   recording from a microphone. An attached audio file was sent and stored
   correctly, but the test model's runtime refused audio, so no answer to a
