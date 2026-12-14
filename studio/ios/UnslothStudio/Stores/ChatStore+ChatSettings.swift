@@ -175,8 +175,8 @@ extension ChatStore {
         return values
     }
 
-    /// Only what "This chat" can change later is stored: the other sampling
-    /// values and the seed stay with this device's settings.
+    /// The other sampling values and the seed are stored only once changed
+    /// for the chat, so until then they follow this device's settings.
     private func snapshot(of resolved: ResolvedChatSettings) -> ThreadSettings {
         var values: [String: JSONValue] = [
             "systemPrompt": .string(resolved.systemPrompt),
@@ -359,5 +359,22 @@ extension ChatStore {
             }
             updateSettings(changes, ofThread: threadID)
         }
+    }
+
+    /// A chat's own value for a sampling value beyond temperature, marked as
+    /// chosen as the web app marks it. `nil` clears the chat's value, so this
+    /// device's setting or the model's default applies.
+    func setSampling(_ key: SamplingKey, to value: Double?, ofThread threadID: String) {
+        var changes: [String: JSONValue] = [
+            key.rawValue: value.map { .number(key == .topK ? $0.rounded() : $0) } ?? .null,
+        ]
+        if let marker = key.editedMarker { changes[marker] = value == nil ? .null : .bool(true) }
+        if key == .minP { changes["minPMode"] = value == nil ? .null : .string("custom") }
+        updateSettings(changes, ofThread: threadID)
+    }
+
+    /// `nil` draws a fresh seed for each reply, as a cleared seed does in the web app.
+    func setSeed(_ seed: Int?, ofThread threadID: String) {
+        updateSettings(["seed": seed.map { .number(Double($0)) } ?? .null], ofThread: threadID)
     }
 }

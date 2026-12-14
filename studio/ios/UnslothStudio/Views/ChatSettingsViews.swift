@@ -9,6 +9,7 @@ import SwiftUI
 /// apply wherever it is opened, as in the web app.
 struct ThisChatSettingsSection: View {
     @Environment(AppModel.self) private var app
+    @State private var samplingExpanded = false
 
     private var chat: ChatStore { app.chat }
 
@@ -49,6 +50,30 @@ struct ThisChatSettingsSection: View {
                         set: { chat.setThinking($0) }
                     ))
                 }
+
+                DisclosureGroup("Sampling for this chat", isExpanded: $samplingExpanded) {
+                    ForEach(AdvancedSamplingSection.rows) { row in
+                        samplingRow(row, threadID: thread.id)
+                    }
+                    Toggle("Fixed seed", isOn: Binding(
+                        get: { chat.resolvedSettings(for: chat.currentThread).seed != nil },
+                        set: { on in
+                            let seed = chat.resolvedSettings(for: chat.currentThread).seed ?? 42
+                            chat.setSeed(on ? seed : nil, ofThread: thread.id)
+                        }
+                    ))
+                    if let seed = resolved.seed {
+                        LabeledContent("Seed") {
+                            TextField("Seed", value: Binding(
+                                get: { seed },
+                                set: { chat.setSeed(min(max($0, 0), SamplingKey.seedRange.upperBound), ofThread: thread.id) }
+                            ), format: .number.grouping(.never))
+                            .keyboardType(.numberPad)
+                            .multilineTextAlignment(.trailing)
+                            .monospacedDigit()
+                        }
+                    }
+                }
             } header: {
                 Text("This chat")
             } footer: {
@@ -59,6 +84,48 @@ struct ThisChatSettingsSection: View {
 
     private var recommendedTemperature: Double {
         chat.status?.recommendedSampling["temperature"].double ?? 0.7
+    }
+
+    /// One sampling value, showing what replies use; moving the slider makes
+    /// it the chat's own, and "Use default" hands it back.
+    private func samplingRow(_ row: AdvancedSamplingSection.Row, threadID: String) -> some View {
+        let key = row.key
+        var ownValue: Double? {
+            if case .value(let value) = chat.currentThread?.settings?.sampling(key) { return value }
+            return nil
+        }
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(row.title)
+                Spacer()
+                if ownValue != nil {
+                    Button("Use default") { chat.setSampling(key, to: nil, ofThread: threadID) }
+                        .buttonStyle(.borderless)
+                } else {
+                    Text("Default")
+                        .foregroundStyle(Theme.mutedForeground)
+                }
+            }
+            SliderRow(
+                title: row.title,
+                showsTitle: false,
+                value: Binding(
+                    get: { ownValue ?? usedValue(key) },
+                    set: { chat.setSampling(key, to: $0, ofThread: threadID) }
+                ),
+                range: key == .topK ? 0...100 : key.bounds,
+                step: row.step
+            )
+        }
+    }
+
+    /// What a reply uses where the chat sets nothing: this device's value,
+    /// else the model's recommendation, else where the Advanced slider starts.
+    private func usedValue(_ key: SamplingKey) -> Double {
+        if let value = chat.resolvedSettings(for: chat.currentThread).sampling[key] { return value }
+        let recommended = chat.status?.recommendedSampling[key.requestField].double
+        return recommended.flatMap { key.bounds.contains($0) && !(key == .topK && $0 < 0) ? $0 : nil }
+            ?? AdvancedSamplingSection.startingValue(key)
     }
 }
 
@@ -73,14 +140,14 @@ struct AdvancedSamplingSection: View {
 
     private var settings: ChatSettings { app.chat.settings }
 
-    private struct Row: Identifiable {
+    struct Row: Identifiable {
         let key: SamplingKey
         let title: String
         let step: Double
         var id: SamplingKey { key }
     }
 
-    private static let rows = [
+    static let rows = [
         Row(key: .topP, title: "Top P", step: 0.01),
         Row(key: .topK, title: "Top K", step: 1),
         Row(key: .minP, title: "Min P", step: 0.01),
@@ -147,7 +214,7 @@ struct AdvancedSamplingSection: View {
         )
     }
 
-    private static func startingValue(_ key: SamplingKey) -> Double {
+    static func startingValue(_ key: SamplingKey) -> Double {
         switch key {
         case .topP: return 0.95
         case .topK: return 40

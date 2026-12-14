@@ -222,20 +222,34 @@ extension ChatStore {
 
     /// Saved with the open chat, as the web app does, so the web app shows it
     /// too; with no chat open it is this device's choice, for new chats and
-    /// chats that have none of their own.
+    /// chats that have none of their own. As in the web app, turning Deep
+    /// research on turns the other tools off, and turning web search, code,
+    /// images or MCP on turns Deep research off; turning one off restores
+    /// nothing.
     func setTool(_ tool: ToolSwitch, on: Bool) {
+        var changes = [tool: on]
+        if on, tool == .deepResearch {
+            for other: ToolSwitch in [.webSearch, .code, .images, .webFetch, .mcp] { changes[other] = false }
+        } else if on, tool != .webFetch {
+            changes[.deepResearch] = false
+        }
         if let thread = currentThread {
             guard on != isToolOn(tool, threadID: thread.id) else { return }
-            updateSettings([tool.rawValue: .bool(on)], ofThread: thread.id)
+            updateSettings(
+                Dictionary(uniqueKeysWithValues: changes.map { ($0.key.rawValue, JSONValue.bool($0.value)) }),
+                ofThread: thread.id
+            )
             return
         }
-        switch tool {
-        case .webSearch: settings.webSearchEnabled = on
-        case .code: tools.codeEnabled = on
-        case .images: tools.imagesEnabled = on
-        case .webFetch: tools.webFetchEnabled = on
-        case .mcp: tools.mcpEnabled = on
-        case .deepResearch: research.armed = on
+        for (tool, on) in changes {
+            switch tool {
+            case .webSearch: settings.webSearchEnabled = on
+            case .code: tools.codeEnabled = on
+            case .images: tools.imagesEnabled = on
+            case .webFetch: tools.webFetchEnabled = on
+            case .mcp: tools.mcpEnabled = on
+            case .deepResearch: research.armed = on
+            }
         }
     }
 
