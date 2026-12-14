@@ -490,6 +490,15 @@ struct ToolSummary {
             icon = "photo"
             title = tense("Making an image", "Made an image", "Image")
             detail = Self.firstLine(Self.imagePrompt(of: call))
+        // Studio's own image and video models.
+        case "generate_image":
+            icon = "photo"
+            title = tense("Making an image", "Made an image", "Image")
+            detail = Self.firstLine(call.argument("prompt"))
+        case "generate_video":
+            icon = "film"
+            title = tense("Making a video", "Made a video", "Video")
+            detail = Self.firstLine(call.argument("prompt"))
         case "update_memory":
             let forgetting = Self.forgetsMemory(call)
             icon = "brain"
@@ -595,6 +604,7 @@ struct ToolSummary {
         case "code_execution":
             return call.argument("kind") == "text_editor" ? "" : call.argument("code") ?? call.argument("command") ?? ""
         case "image_generation": return imagePrompt(of: call) ?? ""
+        case "generate_image", "generate_video": return call.argument("prompt") ?? call.formattedArguments
         // The card names the skill; the arguments are the server's bookkeeping.
         case "studio_load_skill": return ""
         case "web_search", "web_fetch":

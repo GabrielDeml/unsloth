@@ -95,8 +95,8 @@ struct ResponseDetailsSheet: View {
         NavigationStack {
             List {
                 Section {
-                    let requested = requestedModel
-                    LabeledContent("Model", value: requested?.answered ?? modelName ?? "Not recorded")
+                    let requested = message.requestedModel
+                    LabeledContent("Model", value: message.responseModelName(models: app.chat.models) ?? "Not recorded")
                     if let requested {
                         LabeledContent("Requested", value: requested.name)
                     }
@@ -132,14 +132,6 @@ struct ResponseDetailsSheet: View {
         .presentationDetents([.medium, .large])
     }
 
-    /// The model's name, as the web app shows it.
-    private var modelName: String? {
-        guard let stamp = message.modelStamp else { return nil }
-        if let label = stamp.label { return label }
-        if let external = stamp.external { return external.modelID }
-        return app.chat.models.first { $0.loadID == stamp.modelID }?.displayName ?? LocalModel.shortName(stamp.modelID)
-    }
-
     private var providerName: String? {
         guard let stamp = message.modelStamp else { return nil }
         if let external = stamp.external {
@@ -148,17 +140,6 @@ struct ResponseDetailsSheet: View {
                 ?? stamp.providerType
         }
         return "Local model"
-    }
-
-    /// The model asked for and the one that answered, when a provider
-    /// routed the request to another (a dated version of an alias, say).
-    /// Local replies are left out: the server names a model loaded from a
-    /// path by its public id, which is not a different model.
-    private var requestedModel: (name: String, answered: String)? {
-        guard let details = message.responseDetails, let requested = details["modelId"].string,
-              let name = ModelStamp(modelID: requested, providerType: nil).external?.modelID,
-              let answered = details["responseModelId"].string, !answered.isEmpty, name != answered else { return nil }
-        return (name, answered)
     }
 
     private var figures: [(label: String, value: String)] {

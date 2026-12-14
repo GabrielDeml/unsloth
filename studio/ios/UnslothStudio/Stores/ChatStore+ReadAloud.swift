@@ -29,7 +29,7 @@ extension ChatStore {
         // A recording holds the session as play-and-record.
         guard speaker.messageID == nil, !speaker.isPreviewing, !ReplyAudioPlayer.shared.isPlaying,
               !audio.isOtherAudioPlaying, audio.category != .playAndRecord,
-              !ReplySpeech.plainText(shown.text).isEmpty else { return }
+              !ReplySpeech.plainText(shown.displayText(speaker: speakerName(of: shown))).isEmpty else { return }
         speaker.read(shown, in: self)
     }
 }

@@ -21,6 +21,13 @@ extension ChatStore {
         return !castlessChatIDs.contains(id) && messages.contains { $0.threadID == id && $0.roleplayKind != nil }
     }
 
+    /// The character a reply is shown under. A chat whose characters were
+    /// all deleted is an ordinary one, whose replies the web app shows as
+    /// written.
+    func speakerName(of message: ChatMessage) -> String? {
+        castlessChatIDs.contains(message.threadID) ? nil : message.speakerName
+    }
+
     /// Reads which chats have a cast, and which lost all their characters.
     /// A server without characters has none; a failed read keeps what was
     /// known.

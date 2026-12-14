@@ -91,6 +91,8 @@ final class ChatStore {
 
     /// Which Return chord sends from a hardware keyboard (the account's web preference).
     var sendShortcut = SendShortcut.enter
+    /// The account's web setting that names the answering model on each reply.
+    var showsResponseModel = false
 
     let settings = ChatSettings()
     let tools = ChatTools()
@@ -346,6 +348,7 @@ final class ChatStore {
         clearUnread()
         resetSleep()
         deletesChatFilesByDefault = false
+        showsResponseModel = false
         characterChatIDs = []
         castlessChatIDs = []
         accountMemoryOn = nil

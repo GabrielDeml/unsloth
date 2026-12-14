@@ -70,6 +70,27 @@ extension GenerationStats {
 }
 
 extension ChatMessage {
+    /// The answering model's name, as Response details and the web app's
+    /// response model badge show it.
+    func responseModelName(models: [LocalModel]) -> String? {
+        if let answered = requestedModel?.answered { return answered }
+        guard let stamp = modelStamp else { return nil }
+        if let label = stamp.label { return label }
+        if let external = stamp.external { return external.modelID }
+        return models.first { $0.loadID == stamp.modelID }?.displayName ?? LocalModel.shortName(stamp.modelID)
+    }
+
+    /// The model asked for and the one that answered, when a provider
+    /// routed the request to another (a dated version of an alias, say).
+    /// Local replies are left out: the server names a model loaded from a
+    /// path by its public id, which is not a different model.
+    var requestedModel: (name: String, answered: String)? {
+        guard let details = responseDetails, let requested = details["modelId"].string,
+              let name = ModelStamp(modelID: requested, providerType: nil).external?.modelID,
+              let answered = details["responseModelId"].string, !answered.isEmpty, name != answered else { return nil }
+        return (name, answered)
+    }
+
     /// When the reply finished, as the web app works it out: its response
     /// details, or the end of its stream timing. A stopped reply's timing is
     /// its last round, so that comes first for it.

@@ -53,7 +53,7 @@ final class ReplySpeaker {
 
     func read(_ message: ChatMessage, in chat: ChatStore) {
         stop()
-        let text = ReplySpeech.plainText(message.text)
+        let text = ReplySpeech.plainText(message.displayText(speaker: chat.speakerName(of: message)))
         guard !text.isEmpty else {
             chat.banner = "This reply has no text to read aloud."
             return

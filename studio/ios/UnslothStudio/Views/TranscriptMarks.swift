@@ -26,6 +26,18 @@ struct ModelSwitchCaption: View {
     }
 }
 
+/// "Sent by scheduled task" above a question a task run sent.
+struct ScheduledTaskCaption: View {
+    var body: some View {
+        Label("Sent by scheduled task", systemImage: "clock")
+            .lineLimit(1)
+            .font(.caption)
+            .foregroundStyle(Theme.mutedForeground)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.leading, 56)
+    }
+}
+
 /// Closes the history a fork copied, naming the chat it came from, which
 /// it opens while that chat is still in the list.
 struct ForkDivider: View {

@@ -157,7 +157,7 @@ struct FindInChatBar: View {
         let fresh = query != searchedQuery
         let previous = fresh ? nil : active.flatMap(locate)
         searchedQuery = query
-        hits = query.isEmpty ? [] : counter.hits(for: query, in: chat.messages)
+        hits = query.isEmpty ? [] : counter.hits(for: query, in: chat.messages) { chat.speakerName(of: $0) }
         let total = total
         guard total > 0 else {
             active = nil
@@ -241,13 +241,13 @@ private final class FindCounter {
 
     private var folded: [String: (text: String, bytes: [UInt8])] = [:]
 
-    func hits(for query: String, in messages: [ChatMessage]) -> [FindHit] {
+    func hits(for query: String, in messages: [ChatMessage], speaker: (ChatMessage) -> String?) -> [FindHit] {
         let needle = Self.fold(query)
         var kept: [String: (text: String, bytes: [UInt8])] = [:]
         let hits = messages.compactMap { message -> FindHit? in
             // Turns the transcript does not draw.
             guard !message.isHiddenRoleplayTurn else { return nil }
-            let text = message.text
+            let text = message.displayText(speaker: speaker(message))
             let bytes = folded[message.id].flatMap { $0.text == text ? $0.bytes : nil } ?? Self.fold(text)
             kept[message.id] = (text, bytes)
             let count = Self.occurrences(of: needle, in: bytes)

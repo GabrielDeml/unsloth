@@ -300,6 +300,15 @@ Native:
   warns only when even the shortest context does not fit, and says whether
   layers move to the CPU. No warning on Apple silicon, shared-memory GPUs or
   CPU-only servers
+- A prompt that a scheduled task sent is marked "Sent by scheduled task" above
+  the question
+- Character-chat replies show the speaking character's name, and a leading
+  "Name:" is hidden as in the web app. Copy and Share give the text as the
+  model wrote it
+- With the web app's "Response model" chat preference on (off by default), a
+  finished reply's footer names the model that answered
+- Studio's own image and video tools show as "Made an image" and "Made a
+  video" cards with the prompt
 - Deleting a chat offers the web app's "Delete files and sandbox folder"
   switch, which starts from the account's "always delete chat files"
   setting
@@ -773,6 +782,10 @@ service.
   the web app's VRAM budget, and leaves out its free-memory and system-RAM
   warnings. On servers from before October 2026 it appears only for a fixed
   context.
+- Character replies are named as recorded on the reply, not by the character's
+  current name, and show no portrait.
+- A reply edited on the phone is saved without marks the phone does not track,
+  so a scheduled task's reply can lose its mark; the question keeps its own.
 - Response length is per device, not per chat. A chat's seed cannot be
   handed back to this device's seed: turning Fixed seed off in This chat
   means a new seed for each reply, as a cleared seed does in the web app. A

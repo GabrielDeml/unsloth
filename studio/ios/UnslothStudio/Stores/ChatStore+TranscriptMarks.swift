@@ -11,7 +11,8 @@ struct ModelSwitch: Equatable {
 }
 
 /// Notes between turns of the open chat that are not messages: a change of
-/// model, and where a fork's copied history ends.
+/// model, a question a scheduled task sent, and where a fork's copied
+/// history ends.
 extension ChatStore {
     /// Model changes on the branch on screen, by the id of the question
     /// whose reply came from the new model. Replies with no recorded model
@@ -33,6 +34,19 @@ extension ChatStore {
             prompt = nil
         }
         return switches
+    }
+
+    /// Questions a scheduled task sent, on the branch on screen: marked
+    /// themselves, or answered by a reply that is, as in the web app.
+    var scheduledTaskPrompts: Set<String> {
+        var prompts = Set<String>()
+        for (index, message) in messages.enumerated() where message.role == .user {
+            let next = messages.indices.contains(index + 1) ? messages[index + 1] : nil
+            if message.scheduledTaskID != nil || (next?.role == .assistant && next?.scheduledTaskID != nil) {
+                prompts.insert(message.id)
+            }
+        }
+        return prompts
     }
 
     private static func sameModel(_ a: ModelStamp, _ b: ModelStamp) -> Bool {

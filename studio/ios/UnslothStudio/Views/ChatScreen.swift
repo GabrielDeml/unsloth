@@ -474,6 +474,7 @@ private struct TranscriptView: View {
                         }
                         let compactionNotices = chat.compactionNotices
                         let modelSwitches = chat.modelSwitches
+                        let scheduledTaskPrompts = chat.scheduledTaskPrompts
                         let forkAnchorID = chat.forkAnchorID
                         // The web app's hidden character-chat turns are not drawn.
                         ForEach(chat.messages.suffix(shownCount).filter { !$0.isHiddenRoleplayTurn }) { message in
@@ -483,6 +484,10 @@ private struct TranscriptView: View {
                             if let change = modelSwitches[message.id] {
                                 // Sits with the question below it, not a full gap away.
                                 ModelSwitchCaption(change: change)
+                                    .padding(.bottom, -16)
+                            }
+                            if scheduledTaskPrompts.contains(message.id) {
+                                ScheduledTaskCaption()
                                     .padding(.bottom, -16)
                             }
                             let research = chat.researchRun(for: message)

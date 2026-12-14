@@ -211,6 +211,10 @@ struct ChatMessage: Identifiable, Equatable {
     /// What the message is in a chat made with the web app's characters
     /// ("opening", "turn" or "reply"); `nil` in ordinary chats.
     var roleplayKind: String?
+    /// The character who said a character-chat reply, as the web app recorded it.
+    var speakerName: String?
+    /// The scheduled task whose run wrote this message (`metadata.scheduledTask`).
+    var scheduledTaskID: String?
     /// Imported without a real time (`metadata.createdAtEstimated`), so
     /// `createdAt` is a guess the web app does not show.
     var createdAtIsEstimated = false
@@ -361,6 +365,12 @@ struct ChatMessage: Identifiable, Equatable {
         if metadata["contextTruncation"].object != nil { contextTruncation = metadata["contextTruncation"] }
         if !metadata["compactionMarkers"].array.isEmpty { compactionMarkers = metadata["compactionMarkers"] }
         roleplayKind = Self.roleplayKind(in: metadata)
+        if roleplayKind == "reply" {
+            speakerName = Self.roleplayRecord(in: metadata)["speakerName"].string
+                .flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+        }
+        scheduledTaskID = (metadata["scheduledTask"]["taskId"].string ?? metadata["custom"]["scheduledTask"]["taskId"].string)
+            .flatMap { $0.isEmpty ? nil : $0 }
         createdAtIsEstimated = json["createdAt"].double == nil || metadata["createdAtEstimated"].bool == true
         if metadata["responseDetails"].object != nil { responseDetails = metadata["responseDetails"] }
         if metadata["timing"].object != nil { streamTiming = metadata["timing"] }
@@ -398,12 +408,16 @@ struct ChatMessage: Identifiable, Equatable {
     /// `custom` when the message has one, else at the top of the metadata.
     /// A turn or a reply names who speaks; one that does not is ignored.
     private static func roleplayKind(in metadata: JSONValue) -> String? {
-        let record = (metadata["custom"].isNull ? metadata : metadata["custom"])["roleplay"]
+        let record = roleplayRecord(in: metadata)
         switch record["kind"].string {
         case "opening": return "opening"
         case let kind? where ["turn", "reply"].contains(kind): return record["speakerId"].string == nil ? nil : kind
         default: return nil
         }
+    }
+
+    private static func roleplayRecord(in metadata: JSONValue) -> JSONValue {
+        (metadata["custom"].isNull ? metadata : metadata["custom"])["roleplay"]
     }
 
     /// The web app stores thinking time in seconds, one entry per reasoning

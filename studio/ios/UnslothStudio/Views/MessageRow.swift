@@ -425,16 +425,32 @@ private struct AssistantMessageView: View {
         }
     }
 
-    /// The answer as Copy, Share and read-aloud take it: no picture tokens
-    /// and no spoken audio.
+    /// The answer as Copy and Share take it: no picture tokens and no
+    /// spoken audio.
     private var shownText: String {
         ToolEnvelope.removingImageTokens(from: AudioPlayerTag.removing(from: message.text))
+    }
+
+    /// The same for Select text, which keeps to what is shown: a character
+    /// reply without its speaker's name in front.
+    private var selectableText: String {
+        ToolEnvelope.removingImageTokens(from: AudioPlayerTag.removing(
+            from: message.displayText(speaker: app.chat.speakerName(of: message))
+        ))
     }
 
     var body: some View {
         let blocks = Self.thinkingBlocks(in: message.parts)
         let toolRuns = Self.toolCallRuns(in: message.parts)
+        let speaker = app.chat.speakerName(of: message)
         VStack(alignment: .leading, spacing: 12) {
+            if let speaker {
+                Text(speaker)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.foreground)
+                    .lineLimit(1)
+                    .padding(.bottom, -6)
+            }
             // One block of thinking is shown above the reply; several, from
             // rounds of tool calls, each where it happened.
             if blocks.count <= 1, !message.reasoning.isEmpty {
@@ -448,7 +464,8 @@ private struct AssistantMessageView: View {
 
             ForEach(Array(message.parts.enumerated()), id: \.offset) { offset, part in
                 switch part {
-                case .text(let text):
+                case .text(let part):
+                    let text = speaker.map { ChatMessage.strippingSpeakerPrefix(part, name: $0) } ?? part
                     if let pieces = AudioPlayerTag.pieces(of: text) {
                         ForEach(Array(pieces.enumerated()), id: \.offset) { index, piece in
                             switch piece {
@@ -562,7 +579,7 @@ private struct AssistantMessageView: View {
             ResponseDetailsSheet(message: message)
         }
         .presentsOverChat(showsDetails)
-        .sheet(isPresented: $selectingText) { SelectTextSheet(text: shownText) }
+        .sheet(isPresented: $selectingText) { SelectTextSheet(text: selectableText) }
         .presentsOverChat(selectingText)
         .sheet(isPresented: $editing) { EditReplySheet(message: message) }
         .presentsOverChat(editing)
@@ -680,6 +697,16 @@ private struct AssistantMessageView: View {
                 .foregroundStyle(Theme.iconForeground)
                 .accessibilityLabel("Response details")
                 .accessibilityValue(badge)
+            }
+            // The web app's opt-in response model badge.
+            if app.chat.showsResponseModel, let model = message.responseModelName(models: app.chat.models) {
+                Text(model)
+                    .font(.caption)
+                    .foregroundStyle(Theme.mutedForeground)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .padding(.leading, 6)
+                    .accessibilityLabel("Model: \(model)")
             }
             Spacer(minLength: 0)
         }
