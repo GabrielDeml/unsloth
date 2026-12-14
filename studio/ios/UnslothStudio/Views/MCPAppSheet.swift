@@ -156,10 +156,11 @@ struct MCPAppLink: Identifiable {
 /// first, waiting for the reader's answer.
 struct MCPAppToolAsk: Identifiable {
     let id = UUID()
+    /// The name the server will look up, with hidden characters spelled out.
     let name: String
-    /// The arguments an Allow would send, cut short when long.
+    /// The arguments an Allow would send, as the web app's card shows them.
     let arguments: String
-    fileprivate let decide: (Bool) -> Void
+    fileprivate let decide: (_ allow: Bool, _ always: Bool) -> Void
 }
 
 /// The host side of one view's JSON-RPC bridge. It answers what the web
@@ -170,10 +171,13 @@ final class MCPAppBridge {
     private static let heightRange: ClosedRange<Double> = 120...900
     /// Each call can hold a server worker for a minute.
     private static let maxInFlight = 8
+    /// As many questions wait as in the web app; the first is on screen.
+    private static let maxAsks = 8
+    private static let reviewLimit = 20_000
 
     private(set) var height: Double = 320
     var pendingLink: MCPAppLink?
-    private(set) var pendingTool: MCPAppToolAsk?
+    private(set) var asks: [MCPAppToolAsk] = []
 
     @ObservationIgnored weak var webView: WKWebView?
     @ObservationIgnored private let chat: ChatStore
@@ -184,6 +188,8 @@ final class MCPAppBridge {
     @ObservationIgnored private var initialized = false
     @ObservationIgnored private var viewOwnsSize = false
     @ObservationIgnored private var inFlight = 0
+    /// The sheet has closed: a call that comes back late asks nobody.
+    @ObservationIgnored private var closed = false
     /// After a declined link the view is not heard for a moment, so a view
     /// that keeps asking cannot keep the reader from reaching Done.
     @ObservationIgnored private var quietUntil = Date.distantPast
@@ -256,17 +262,22 @@ final class MCPAppBridge {
         ]))
     }
 
-    /// The reader's answer to a tool call the view asked for.
-    func answer(_ ask: MCPAppToolAsk, allow: Bool) {
-        guard pendingTool?.id == ask.id else { return }
-        pendingTool = nil
-        if !allow { quietUntil = .now.addingTimeInterval(2) }
-        ask.decide(allow)
+    /// The reader's answer to a tool call the view asked for. Always allow
+    /// covers later calls of the tool in this chat, as for the model's calls.
+    func answer(_ ask: MCPAppToolAsk, allow: Bool, always: Bool = false) {
+        guard let index = asks.firstIndex(where: { $0.id == ask.id }) else { return }
+        asks.remove(at: index)
+        ask.decide(allow, allow && always)
     }
 
-    /// The sheet is closing: a call still waiting for an answer is declined.
-    func declinePending() {
-        if let pendingTool { answer(pendingTool, allow: false) }
+    /// The sheet is closing: calls still waiting for an answer are declined,
+    /// and one that comes back from the server later is declined too.
+    func close() {
+        closed = true
+        pendingLink = nil
+        let waiting = asks
+        asks = []
+        for ask in waiting { ask.decide(false, false) }
     }
 
     // MARK: Messages
@@ -340,14 +351,18 @@ final class MCPAppBridge {
             throw RPCError(code: RPCError.invalidParams, message: "tools/call requires a tool name")
         }
         let arguments = params["arguments"]?.object ?? [:]
+        // The same list the model's calls use, so one Always allow covers both.
+        let toolKey = "mcp__\(serverID)__\(name)"
+        let remembered = chat.tools.alwaysAllowed[threadID]?.contains(toolKey) ?? false
         var response: JSONValue
         do {
             response = try await chat.callMCPAppTool(
-                serverID: serverID, name: name, arguments: arguments, approved: false, threadID: threadID
+                serverID: serverID, name: name, arguments: arguments, approved: remembered, threadID: threadID
             )
         } catch APIError.server(let status, _) where status == 409 {
             // The chat's approval mode asks about this call, as the web app does.
-            guard try await readerAllows(name, arguments) else {
+            let (allow, always) = try await readerAllows(name, arguments)
+            guard allow else {
                 return .object([
                     "content": .array([.object([
                         "type": .string("text"), "text": .string("The user declined to run this tool call."),
@@ -358,6 +373,8 @@ final class MCPAppBridge {
             response = try await chat.callMCPAppTool(
                 serverID: serverID, name: name, arguments: arguments, approved: true, threadID: threadID
             )
+            // After the call: a failed one must not approve later calls.
+            if always { chat.tools.alwaysAllowed[threadID, default: []].insert(toolKey) }
         }
         var result: [String: JSONValue] = [
             "content": .array(response["content"].array),
@@ -368,21 +385,52 @@ final class MCPAppBridge {
         return .object(result)
     }
 
-    /// One question at a time; a view that asks while one is waiting, or
-    /// right after a refusal, is told so.
-    private func readerAllows(_ name: String, _ arguments: [String: JSONValue]) async throws -> Bool {
-        guard pendingTool == nil, pendingLink == nil, Date.now >= quietUntil else {
+    /// Puts the call to the reader. Questions wait in line, as in the web
+    /// app; a view that asks for more than the line holds is told so.
+    private func readerAllows(_ name: String, _ arguments: [String: JSONValue]) async throws -> (Bool, Bool) {
+        guard !closed else { return (false, false) }
+        guard asks.count < Self.maxAsks else {
             throw RPCError(message: "Too many tool requests are waiting")
         }
-        let data = try? JSONSerialization.data(
-            withJSONObject: JSONValue.object(arguments).any, options: [.sortedKeys]
-        )
-        var preview = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
-        if preview == "{}" { preview = "" }
-        if preview.count > 300 { preview = preview.prefix(300) + "…" }
+        // The server looks the name up trimmed.
+        let shown = Self.forReview(name.trimmingCharacters(in: .whitespacesAndNewlines))
+        let preview = Self.argumentsForReview(arguments)
         return await withCheckedContinuation { done in
-            pendingTool = MCPAppToolAsk(name: name, arguments: preview) { done.resume(returning: $0) }
+            asks.append(MCPAppToolAsk(name: shown, arguments: preview) { done.resume(returning: ($0, $1)) })
         }
+    }
+
+    /// The web app's `forReview`: bidi and invisible characters as `\uXXXX`,
+    /// so what the card shows cannot read reordered or hide text.
+    static func forReview(_ text: String) -> String {
+        var out = String.UnicodeScalarView()
+        for scalar in text.unicodeScalars {
+            if scalar.properties.isDefaultIgnorableCodePoint || scalar.value == 0x2028 || scalar.value == 0x2029 {
+                for unit in String(scalar).utf16 {
+                    let hex = String(unit, radix: 16)
+                    out.append(contentsOf: ("\\u" + String(repeating: "0", count: 4 - hex.count) + hex).unicodeScalars)
+                }
+            } else {
+                out.append(scalar)
+            }
+        }
+        return String(out)
+    }
+
+    /// The web app's `toolArgsForReview`: the arguments as they will be
+    /// sent; a very long call says how much of it is not shown.
+    static func argumentsForReview(_ arguments: [String: JSONValue]) -> String {
+        guard !arguments.isEmpty else { return "" }
+        guard let data = try? JSONSerialization.data(
+            withJSONObject: JSONValue.object(arguments).any,
+            options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        ), let json = String(data: data, encoding: .utf8) else {
+            return "(the arguments cannot be shown)"
+        }
+        let text = forReview(json)
+        guard text.count > reviewLimit else { return text }
+        let hidden = (text.count - reviewLimit).formatted()
+        return text.prefix(reviewLimit) + "\n… \(hidden) more characters are sent but not shown"
     }
 
     private func readResource(_ params: [String: JSONValue]) async throws -> JSONValue {
@@ -407,7 +455,7 @@ final class MCPAppBridge {
             reply(id, error: RPCError(code: RPCError.invalidParams, message: "Only http(s) links can be opened"))
             return
         }
-        guard pendingLink == nil, pendingTool == nil, Date.now >= quietUntil else {
+        guard !closed, pendingLink == nil, Date.now >= quietUntil else {
             reply(id, error: RPCError(message: "Too many requests are waiting"))
             return
         }
@@ -507,22 +555,20 @@ struct MCPAppSheet: View {
             } message: { _ in
                 Text("The interactive view wants to open this site in your browser.")
             }
-            .alert(
-                "Allow \(bridge?.pendingTool?.name ?? "this tool")?",
-                // Both buttons answer; the alert closing must not answer for them.
-                isPresented: Binding(get: { bridge?.pendingTool != nil }, set: { _ in }),
-                presenting: bridge?.pendingTool
-            ) { ask in
-                Button("Allow") { bridge?.answer(ask, allow: true) }
-                Button("Deny", role: .cancel) { bridge?.answer(ask, allow: false) }
-            } message: { ask in
-                Text(
-                    "The interactive view wants to run this tool on its MCP server."
-                        + (ask.arguments.isEmpty ? "" : "\n\n\(ask.arguments)")
-                )
+            // A tool the chat's approval mode asks about waits here for an
+            // answer; Done stays in reach, and closing declines.
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if let bridge, let ask = bridge.asks.first {
+                    MCPAppToolAskCard(ask: ask, waiting: bridge.asks.count - 1) { allow, always in
+                        bridge.answer(ask, allow: allow, always: always)
+                    }
+                    .id(ask.id)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 8)
+                }
             }
         }
-        .onDisappear { bridge?.declinePending() }
+        .onDisappear { bridge?.close() }
         .onChange(of: colorScheme) { bridge?.setTheme(theme) }
         .task { await load() }
     }
@@ -543,6 +589,97 @@ struct MCPAppSheet: View {
         } catch {
             failure = error.localizedDescription
         }
+    }
+}
+
+/// Allow, Always allow and Deny for a tool the view asked to run, with
+/// the name and arguments an Allow would send.
+private struct MCPAppToolAskCard: View {
+    let ask: MCPAppToolAsk
+    /// Other questions in line behind this one.
+    let waiting: Int
+    let answer: (_ allow: Bool, _ always: Bool) -> Void
+
+    private var argumentsHeight: CGFloat {
+        let lines = ask.arguments.split(separator: "\n", omittingEmptySubsequences: false).count
+        return min(CGFloat(lines) * 17 + 16, 170)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Allow \(ask.name)?")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(Theme.foreground)
+                .lineLimit(3)
+            Text("The interactive view wants to run this tool on its MCP server.")
+                .font(.footnote)
+                .foregroundStyle(Theme.mutedForeground)
+            if !ask.arguments.isEmpty {
+                ScrollView {
+                    Text(ask.arguments)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(Theme.foreground)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(8)
+                }
+                .frame(height: argumentsHeight)
+                .background(Theme.codeBackground, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .accessibilityLabel("Arguments: \(ask.arguments)")
+            }
+            if waiting > 0 {
+                Text(waiting == 1 ? "1 more call is waiting." : "\(waiting) more calls are waiting.")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.mutedForeground)
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { buttons }
+                VStack(alignment: .leading, spacing: 8) { buttons }
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Theme.border, lineWidth: 0.5)
+        )
+        .shadow(color: .black.opacity(0.18), radius: 10, y: 2)
+    }
+
+    @ViewBuilder
+    private var buttons: some View {
+        Button {
+            answer(true, false)
+            Haptics.tap()
+        } label: {
+            capsule("Allow", primary: true)
+        }
+        Button {
+            answer(true, true)
+            Haptics.tap()
+        } label: {
+            capsule("Always allow", primary: false)
+        }
+        .accessibilityHint("Allows this tool for the rest of this chat without asking")
+        Button {
+            answer(false, false)
+            Haptics.tap()
+        } label: {
+            capsule("Deny", primary: false)
+        }
+    }
+
+    private func capsule(_ title: String, primary: Bool) -> some View {
+        Text(title)
+            .font(.subheadline.weight(.semibold))
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
+            .frame(minHeight: 34)
+            .foregroundStyle(primary ? Theme.primaryForeground : Theme.foreground)
+            .background(primary ? Theme.primary : Theme.secondary, in: Capsule())
     }
 }
 
@@ -574,6 +711,7 @@ private struct MCPAppWebView: UIViewRepresentable {
         controller.add(context.coordinator, contentWorld: .page, name: MCPApp.messageName)
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
+        webView.uiDelegate = context.coordinator
         webView.allowsLinkPreview = false
         // The sheet's background shows through a view that sets none.
         webView.isOpaque = false
@@ -592,7 +730,7 @@ private struct MCPAppWebView: UIViewRepresentable {
         )
     }
 
-    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         let bridge: MCPAppBridge
         /// The offline rule list holds every frame off the network.
         private let offline: Bool
@@ -601,6 +739,17 @@ private struct MCPAppWebView: UIViewRepresentable {
         init(bridge: MCPAppBridge, offline: Bool) {
             self.bridge = bridge
             self.offline = offline
+        }
+
+        /// No camera or microphone for a view, as in the web app's frame.
+        func webView(
+            _ webView: WKWebView,
+            requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+            initiatedByFrame frame: WKFrameInfo,
+            type: WKMediaCaptureType,
+            decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void
+        ) {
+            decisionHandler(.deny)
         }
 
         /// Only the view's own document speaks for it, not a frame inside.

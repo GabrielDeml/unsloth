@@ -61,11 +61,10 @@ struct RootView: View {
             guard app.phase == .ready, scenePhase == .active else { return }
             await app.chat.followRemoteChanges()
         }
-        .onChange(of: scenePhase) { _, phase in
-            if phase != .active {
-                app.chat.drafts.flush()
-                app.chat.liveSaveRequests += 1
-            }
+        .onChange(of: scenePhase) { old, phase in
+            if phase != .active { app.chat.drafts.flush() }
+            // Leaving the foreground, not the steps on the way back to it.
+            if old == .active { app.chat.liveSaveRequests += 1 }
             guard phase == .active else { return }
             app.chat.notifications.appBecameActive()
             // A window opened later (iPad) picks up the chosen appearance too.
