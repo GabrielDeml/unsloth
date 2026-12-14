@@ -174,6 +174,9 @@ private struct AccessWebView: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
+        // The sign-in page is shown in a sheet: an iPad would otherwise lay
+        // it out at desktop width and shrink it.
+        configuration.defaultWebpagePreferences.preferredContentMode = .mobile
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = true

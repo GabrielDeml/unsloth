@@ -302,6 +302,7 @@ struct ChatScreen: View {
         }
         .padding(.horizontal, 8)
         .frame(minHeight: 48)
+        .clearingWindowControls()
     }
 
     // MARK: Drawer
@@ -457,7 +458,7 @@ private struct TranscriptView: View {
                 }
                 .coordinateSpace(name: scrollSpace)
                 .onScrollMetricsChange(viewportHeight: viewport.size.height, updateFollowing)
-                .startingAtBottom()
+                .startingAtBottom { proxy.scrollTo(bottomID, anchor: .bottom) }
                 .scrollDismissesKeyboard(.interactively)
                 .environment(\.openURL, OpenURLAction(handler: openLink))
                 .quickLookPreview($linkedFile)
@@ -744,16 +745,29 @@ private struct TranscriptView: View {
     }
 }
 
-private extension View {
-    /// Opens a scroll view at its end. Where the system allows it, only the
-    /// starting position is anchored: anchoring size changes as well would
-    /// pull the reader back to the end every time a streaming reply grows.
+extension View {
+    /// Opens a scroll view at its end. Only the starting position is set:
+    /// anchoring size changes as well would move the text being read every
+    /// time a streaming reply grows or a card is opened. iOS 17 can only
+    /// anchor both, so there the view is scrolled to its end once instead.
     @ViewBuilder
-    func startingAtBottom() -> some View {
+    func startingAtBottom(_ scrollToEnd: @escaping () -> Void) -> some View {
         if #available(iOS 18.0, *) {
             defaultScrollAnchor(.bottom, for: .initialOffset)
         } else {
-            defaultScrollAnchor(.bottom)
+            onAppear(perform: scrollToEnd)
+        }
+    }
+
+    /// Keeps a bar the app draws itself clear of the window controls
+    /// iPadOS 26 puts in a window's top leading corner. They are not part
+    /// of the safe area; only system bars move aside for them on their own.
+    @ViewBuilder
+    func clearingWindowControls() -> some View {
+        if #available(iOS 26.0, *), UIDevice.current.userInterfaceIdiom == .pad {
+            containerCornerOffset(.leading, sizeToFit: true)
+        } else {
+            self
         }
     }
 }

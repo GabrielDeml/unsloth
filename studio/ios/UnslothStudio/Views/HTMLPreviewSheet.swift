@@ -169,6 +169,9 @@ private struct SandboxedHTMLView: UIViewRepresentable {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
+        // An iPad would otherwise lay the page out at desktop width and
+        // shrink it to fit the sheet.
+        configuration.defaultWebpagePreferences.preferredContentMode = .mobile
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         configuration.allowsInlineMediaPlayback = true
         configuration.userContentController.add(rules)

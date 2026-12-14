@@ -184,6 +184,7 @@ struct SidebarView: View {
         .padding(.horizontal, 18)
         .padding(.top, 10)
         .padding(.bottom, 12)
+        .clearingWindowControls()
     }
 
     private var newChatButton: some View {
