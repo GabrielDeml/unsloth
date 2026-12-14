@@ -55,16 +55,28 @@ enum MathText {
 }
 
 /// A display formula, centred, scrolling sideways when it is wider than
-/// the reply. Unconverted TeX shows as source in a code box.
+/// the reply. TeX the layout does not read is drawn as styled text, and
+/// TeX that does not convert shows as source in a code box.
 struct MathBlockView: View {
     let tex: String
+    /// The block may still be cut short, so it is drawn as styled text
+    /// until the reply moves past it.
+    var isStreaming = false
 
     /// Read so the formula is rebuilt, and its script offsets follow, when
     /// the text size changes.
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        if let runs = TeXConverter.convert(tex, display: true) {
+        if !isStreaming, let node = MathLayoutParser.parse(tex) {
+            let formula = MathFormulaView(node: node, tex: tex, size: UIFont.preferredFont(forTextStyle: .body).pointSize)
+                .equatable()
+            ViewThatFits(in: .horizontal) {
+                formula
+                ScrollView(.horizontal, showsIndicators: false) { formula }
+            }
+            .frame(maxWidth: .infinity)
+        } else if let runs = TeXConverter.convert(tex, display: true) {
             let formula = Text(MathText.attributed(runs))
                 .multilineTextAlignment(.center)
                 .lineSpacing(6)

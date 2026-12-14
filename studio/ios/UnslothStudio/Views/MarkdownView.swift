@@ -166,7 +166,7 @@ private struct MarkdownBlockView: View {
         case .code(let language, let text):
             CodeBlockView(language: language, code: text)
         case .math(let text):
-            MathBlockView(tex: text)
+            MathBlockView(tex: text, isStreaming: isStreamingTail)
         case .quote(let inner):
             HStack(alignment: .top, spacing: 12) {
                 RoundedRectangle(cornerRadius: 2)

@@ -17,6 +17,11 @@ Native:
 - Math in replies ($…$, \(…\), $$…$$, \[…\]) is drawn natively: Greek letters
   and operators as symbols, real superscripts and subscripts, fractions and
   roots on one line. Prices like $5 stay text
+- Display math ($$…$$, \[…\]) is typeset natively, with no web view:
+  stacked fractions, roots, limits above and below sums and products,
+  integrals, brackets that grow, matrices, cases and aligned equations. A
+  wide formula scrolls sideways; VoiceOver, Copy and Select text give the
+  TeX source
 - Pictures in replies: the web search pictures the model places in its
   answer (in text, lists, headings or tables) and the ones it looks up by
   name after answering, drawn where the answer first names them, as in the
@@ -470,8 +475,10 @@ server, is listed with a note and will not answer from the phone.
 - Drafts are kept on the device only and cleared on sign-out.
 - Documents are limited like the web app: 20 MB for text files, 200 MB for
   other documents.
-- Math is drawn as styled text, not typeset: fractions read as a/b, and
-  matrices, aligned equations and less common commands show as TeX source.
+- Inline math ($…$) is styled text, not typeset: fractions read as a/b. A
+  display formula that uses \begin{array}, \tag, \color, \overbrace,
+  \substack or an unknown command is drawn as styled text too, as is the
+  last formula of a reply while it is still streaming.
 - Markdown images that point at other websites are not loaded, as in the web
   app. HTML previews cannot load anything from the network, and React or JSX
   blocks and Mermaid diagrams have no preview.

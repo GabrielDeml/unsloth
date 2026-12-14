@@ -39,7 +39,7 @@ enum TeXConverter {
 
     // MARK: Tree
 
-    fileprivate enum Atom {
+    enum Atom {
         case letter, ordinary, binary, relation, open, close, punctuation, largeOperator, function, space
     }
 
@@ -530,7 +530,7 @@ enum TeXConverter {
 
     // MARK: Tables
 
-    private static let symbols: [String: (text: String, atom: Atom)] = {
+    static let symbols: [String: (text: String, atom: Atom)] = {
         var table: [String: (text: String, atom: Atom)] = [:]
         func add(_ atom: Atom, _ pairs: [(String, String)]) {
             for (name, text) in pairs { table[name] = (text, atom) }
@@ -582,13 +582,13 @@ enum TeXConverter {
         return table
     }()
 
-    private static let functions: Set<String> = [
+    static let functions: Set<String> = [
         "sin", "cos", "tan", "cot", "sec", "csc", "arcsin", "arccos", "arctan", "sinh", "cosh", "tanh", "coth",
         "log", "ln", "lg", "exp", "lim", "liminf", "limsup", "max", "min", "sup", "inf", "det", "gcd", "arg",
         "deg", "dim", "ker", "hom", "Pr",
     ]
 
-    private static let accents: [String: (mark: String, onEach: Bool)] = [
+    static let accents: [String: (mark: String, onEach: Bool)] = [
         "hat": ("\u{0302}", false), "widehat": ("\u{0302}", false), "bar": ("\u{0304}", false),
         "overline": ("\u{0305}", true), "underline": ("\u{0332}", true), "vec": ("\u{20D7}", false),
         "overrightarrow": ("\u{20D7}", false), "dot": ("\u{0307}", false), "ddot": ("\u{0308}", false),
@@ -596,16 +596,16 @@ enum TeXConverter {
         "breve": ("\u{0306}", false), "acute": ("\u{0301}", false), "grave": ("\u{0300}", false),
     ]
 
-    private static let negated: [String: String] = [
+    static let negated: [String: String] = [
         "=": "≠", "∈": "∉", "≡": "≢", "⊂": "⊄", "⊆": "⊈", "∼": "≁", "≈": "≉", "<": "≮", ">": "≯",
         "≤": "≰", "≥": "≱", "∣": "∤", "∃": "∄",
     ]
 
-    private static let doubleStruck: [String: String] = [
+    static let doubleStruck: [String: String] = [
         "C": "ℂ", "H": "ℍ", "N": "ℕ", "P": "ℙ", "Q": "ℚ", "R": "ℝ", "Z": "ℤ",
     ]
 
-    private static let scriptCapitals: [String: String] = [
+    static let scriptCapitals: [String: String] = [
         "B": "ℬ", "E": "ℰ", "F": "ℱ", "H": "ℋ", "I": "ℐ", "L": "ℒ", "M": "ℳ", "R": "ℛ",
     ]
 }
