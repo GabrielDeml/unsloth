@@ -86,6 +86,11 @@ final class ChatTools {
     /// Every call asks until the account's mode has been read.
     var accountPermissionMode = ToolPermissionMode.ask
 
+    /// New chats here follow the account's mode again.
+    func followAccountPermissionMode() {
+        chosenPermissionMode = nil
+    }
+
     /// MCP servers switched on for the account; MCP is offered only with one.
     var enabledMCPServers = 0
     /// Skills the model can read, and with Code on also create.

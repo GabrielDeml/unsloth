@@ -23,9 +23,7 @@ extension ChatStore {
         let session = self.session
         guard let json = try? await api.send("GET", "/api/settings/client-preferences", timeout: 20),
               session == self.session else { return }
-        let global = json["globalSystemPrompt"]
-        settingsWrites.instructions.globalPrompt = global["systemPrompt"].string ?? ""
-        settingsWrites.instructions.globalVariables = global["systemVariables"].string ?? ""
+        adoptGlobalPrompt(json)
     }
 
     /// Studio's AGENTS.md; for a project, the server adds the project folder's own.

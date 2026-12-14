@@ -345,6 +345,11 @@ Native:
   variables), temperature and thinking setting, shared with the web app.
   Settings also holds this device's defaults, the response length and the
   advanced sampling values (top-p, top-k, min-p, penalties, seed)
+- Account settings shared with the web app, in Settings: the "Global system
+  prompt" (edit and Save; it applies from the next message in every chat),
+  Permissions (the approval mode new chats start with: Ask for approval or
+  Approve for me) and Deep research (time per model request, and the
+  "Allow only" and "Always block" website lists)
 - Settings > This chat has "Sampling for this chat": the open chat's own
   Top P, Top K, Min P, Repetition penalty and Presence penalty, and a fixed
   seed. "Use default" on a value hands it back to this device's or the
@@ -495,8 +500,9 @@ server, is listed with a note and will not answer from the phone.
   lock-screen or Now Playing controls.
 - Character chats can be read but not continued: their replies are written
   from character cards, persona and lorebook, which only the web app builds.
-- Knowledge bases, skills, the global system prompt and AGENTS.md
-  are created and edited in the web app (Full Studio); the phone uses them.
+- Knowledge bases, skills, AGENTS.md and the global system prompt's custom
+  variables are created and edited in the web app (Full Studio); the phone
+  uses them.
 - The phone lists only sections that hold a chat, so an empty section is
   renamed or removed in the web app. A section's sort, Mark all as read,
   New chat in a section and hiding a section are set there too. Removing a
@@ -521,16 +527,14 @@ server, is listed with a note and will not answer from the phone.
   that can compact on demand or a local model that supports tools, and not
   while a reply is running. The request is kept for the current session
   only.
-- Research settings (allowed and blocked websites, MCP search sources,
-  model time limit) are set in Full Studio; the phone uses what is saved
-  there.
+- Deep Research's MCP search sources are chosen in Full Studio; the phone
+  uses what is saved there.
 - An MCP App interactive view opens in a sheet, not inline in the chat as
   on the web.
 - The web app's "Always allow <app>" for computer use is not offered on the
   phone; every computer-use call that asks is answered on its own.
-- Audio in replies plays only while the app is open. Spoken replies are made
-  in Full Studio; the phone plays the ones saved there but cannot ask a model
-  to speak.
+- Spoken replies are made in Full Studio; the phone plays the ones saved
+  there but cannot ask a model to speak.
 - A reply with a single block of thinking shows it above the reply even when
   that thinking came after some answer text (for example during Continue).
 - While editing a sent message, attachments the phone can't show (files
@@ -567,8 +571,10 @@ server, is listed with a note and will not answer from the phone.
   retrieval or pictures, Ask for approval, or a stopped or failed reply.
 - A chat the web app saved as "Run automatically" runs as "Approve for me"
   on the phone, which does not offer running without approval. A chat started
-  on the phone has no mode of its own until one is picked in it, and the
-  account's default mode cannot be changed from the phone. While MCP is on,
+  on the phone has no mode of its own until one is picked in it. Picking
+  the default in Settings > Permissions replaces a mode picked earlier in
+  the Tools menu with no chat open; one picked there afterwards applies to
+  this phone only. While MCP is on,
   the phone lifts the tool-call limit to its maximum.
 - Messages whose save failed are kept in memory only: quitting the app,
   signing out or switching servers before they are saved loses them.

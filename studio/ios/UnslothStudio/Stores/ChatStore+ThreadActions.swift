@@ -22,6 +22,7 @@ extension ChatStore {
         autoTitle = json["settings"]["autoTitle"].bool ?? false
         accountChatDefaults = AccountChatDefaults(json: json["settings"])
         tools.accountPermissionMode = ToolPermissionMode(accountSettings: json["settings"])
+        adoptAccountSettings(json["settings"])
     }
 
     // MARK: Fork

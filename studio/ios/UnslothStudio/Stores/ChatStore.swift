@@ -98,6 +98,8 @@ final class ChatStore {
     /// The chat defaults saved with the account, used where neither the
     /// chat nor this device sets a value.
     var accountChatDefaults = AccountChatDefaults()
+    /// The account's settings Settings can change (see ChatStore+AccountSettings).
+    var accountSettings = AccountSettings()
     @ObservationIgnored let settingsWrites = ChatSettingsWrites()
     /// The open chat was last used with a model on the server that is not loaded.
     var modelHint: ChatModelHint?
@@ -322,6 +324,7 @@ final class ChatStore {
         accountMemoryOn = nil
         autoTitle = false
         accountChatDefaults = AccountChatDefaults()
+        accountSettings = AccountSettings()
         settingsWrites.reset()
         compaction.reset()
         modelHint = nil

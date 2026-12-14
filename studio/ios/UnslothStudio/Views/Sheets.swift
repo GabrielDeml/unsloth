@@ -552,6 +552,8 @@ struct SettingsSheet: View {
 
                 ThisChatSettingsSection()
 
+                GlobalSystemPromptSection()
+
                 Section {
                     TextField(
                         "You are a helpful assistant.",
@@ -602,6 +604,8 @@ struct SettingsSheet: View {
 
                 AdvancedSamplingSection()
 
+                DefaultPermissionSection()
+
                 Section {
                     Toggle("Notify when a reply finishes", isOn: notifyBinding)
                     if notifications.isBlocked {
@@ -625,6 +629,11 @@ struct SettingsSheet: View {
                     if hasMemory {
                         NavigationLink("Memory") {
                             MemorySettingsView()
+                        }
+                    }
+                    if app.chat.research.supported, app.chat.accountSettings.research != nil {
+                        NavigationLink("Deep research") {
+                            DeepResearchSettingsView()
                         }
                     }
                 }
