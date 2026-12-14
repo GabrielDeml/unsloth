@@ -75,6 +75,14 @@ struct LoadMemoryEstimate: Equatable {
     /// False when the model file does not say enough to size the KV cache:
     /// the total then leaves the cache out and is only a lower bound.
     var kvEstimable: Bool
+    /// The share that lands on the GPU; `nil` from a server that does not say.
+    var gpuBytes: Double?
+    /// With Auto, the GPU share at the shortest context the loader tries.
+    var gpuFloorBytes: Double?
+    /// Whether a load still over the GPU at that floor moves layers to the CPU.
+    var floorCanOffload: Bool
+    /// A tensor override the server could not place, so the GPU share may be off.
+    var placementUnmodelled: Bool
 
     init?(json: JSONValue) {
         guard json["available"].bool == true, let total = json["total_bytes"].double, total > 0 else { return nil }
@@ -83,6 +91,27 @@ struct LoadMemoryEstimate: Equatable {
         contextIsPinned = json["context_is_pinned"].bool ?? true
         // Absent counts as unknown, as in the web app.
         kvEstimable = json["kv_estimable"].bool ?? false
+        gpuBytes = json["gpu_bytes"].double
+        gpuFloorBytes = json["gpu_floor_bytes"].double
+        floorCanOffload = json["floor_can_offload"].bool ?? false
+        placementUnmodelled = json["moe_offload_unmodelled"].bool ?? false
+    }
+
+    /// The web app's Model panel warning when the load is larger than the
+    /// server's GPU memory, or `nil` when it fits or the figures cannot say.
+    func gpuWarning(gpuMemoryBytes: Double, autoContext: Bool) -> String? {
+        guard kvEstimable, !placementUnmodelled, let gpuBytes, gpuBytes > 0, gpuBytes > gpuMemoryBytes else {
+            return nil
+        }
+        // Auto shrinks the context before it offloads, so only the floor counts.
+        if !contextIsPinned, let gpuFloorBytes {
+            guard gpuFloorBytes > gpuMemoryBytes else { return nil }
+            return floorCanOffload
+                ? "Exceeds GPU memory even at the shortest context the loader tries, so some layers will run on the CPU and generation will be slower."
+                : "Exceeds GPU memory even at the shortest context the loader tries, and these settings keep layers from moving to the CPU, so loading may fail."
+        }
+        // An older server prices Auto at the model's full context without a floor.
+        return autoContext ? nil : "Exceeds GPU memory. Try Auto context; loading may still fail."
     }
 }
 
@@ -112,5 +141,24 @@ extension ChatStore {
             return nil
         }
         return LoadMemoryEstimate(json: json)
+    }
+
+    /// The server's total dedicated GPU memory in bytes, from the GPUs
+    /// llama.cpp loads GGUF models on. `nil` when there is no GPU, a size is
+    /// unknown, or a GPU shares system memory (Apple, APUs), where a GPU
+    /// figure says nothing about fit.
+    func gpuMemoryTotal() async -> Double? {
+        guard let json = try? await api.send("GET", "/api/system", timeout: 20),
+              json["device_backend"].string != "mlx" else { return nil }
+        let gpu = json["inference_gpu"].isNull ? json["gpu"] : json["inference_gpu"]
+        let devices = gpu["devices"].array.filter { $0["no_llama_kernels"].bool != true }
+        guard gpu["available"].bool == true, !devices.isEmpty else { return nil }
+        var totalGB = 0.0
+        for device in devices {
+            guard device["shared_memory"].bool != true, device["unified_memory"].bool != true,
+                  let size = device["memory_total_gb"].double, size.isFinite, size > 0 else { return nil }
+            totalGB += size
+        }
+        return totalGB * 1_073_741_824
     }
 }

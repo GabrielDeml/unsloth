@@ -295,6 +295,11 @@ Native:
 - A sent document's sheet has Share original (Share text when the server kept
   only the extracted text) and Chat about this, which starts a new chat with
   the file attached. Nothing is downloaded until you tap one
+- Load options warns, as the web app's Load Model panel does, when the chosen
+  context needs more than the server's dedicated GPU memory; with Auto it
+  warns only when even the shortest context does not fit, and says whether
+  layers move to the CPU. No warning on Apple silicon, shared-memory GPUs or
+  CPU-only servers
 - Deleting a chat offers the web app's "Delete files and sandbox folder"
   switch, which starts from the account's "always delete chat files"
   setting
@@ -764,6 +769,10 @@ service.
   model-specific advice is left out.
 - If a sent document's original is no longer on the server, its sheet closes
   and the chat says so.
+- The GPU warning in Load options compares against the GPUs' full size, not
+  the web app's VRAM budget, and leaves out its free-memory and system-RAM
+  warnings. On servers from before October 2026 it appears only for a fixed
+  context.
 - Response length is per device, not per chat. A chat's seed cannot be
   handed back to this device's seed: turning Fixed seed off in This chat
   means a new seed for each reply, as a cleared seed does in the web app. A

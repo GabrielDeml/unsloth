@@ -22,6 +22,8 @@ struct LoadOptionsSheet: View {
     @State private var isReady = false
     @State private var estimate: LoadMemoryEstimate?
     @State private var isEstimating = false
+    /// The server's dedicated GPU memory, when it has a size that means anything.
+    @State private var gpuMemory: Double?
 
     private var chat: ChatStore { app.chat }
 
@@ -69,7 +71,17 @@ struct LoadOptionsSheet: View {
                     Text(model.displayName)
                         .textCase(nil)
                 } footer: {
-                    if isReady { footer }
+                    if isReady {
+                        VStack(alignment: .leading, spacing: 4) {
+                            footer
+                            if let gpuMemory, let warning = estimate?.gpuWarning(
+                                gpuMemoryBytes: gpuMemory, autoContext: options.contextLength == 0
+                            ) {
+                                Text(warning)
+                                    .foregroundStyle(Theme.destructive)
+                            }
+                        }
+                    }
                 }
             }
             .navigationTitle("Load options")
@@ -87,6 +99,7 @@ struct LoadOptionsSheet: View {
                 }
             }
             .task { await resolveVariants() }
+            .task { gpuMemory = await chat.gpuMemoryTotal() }
             .task(id: variantsResolved ? variant ?? "" : nil) {
                 guard variantsResolved else { return }
                 await readSaved()
@@ -142,10 +155,10 @@ struct LoadOptionsSheet: View {
         isReady = true
     }
 
+    /// Auto is priced too, for the GPU memory warning.
     private func refreshEstimate() async {
         estimate = nil
-        isEstimating = options.contextLength > 0
-        guard isEstimating else { return }
+        isEstimating = true
         // Picks in quick succession ask once.
         try? await Task.sleep(for: .milliseconds(250))
         guard !Task.isCancelled else { return }
