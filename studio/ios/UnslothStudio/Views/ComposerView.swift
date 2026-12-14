@@ -256,12 +256,11 @@ struct ComposerView: View {
                     Button {
                         rewriteDraft(option)
                     } label: {
-                        Label {
-                            Text(option.name)
-                            Text(option.hint)
-                        } icon: {
-                            Image(systemName: option.systemImage)
-                        }
+                        // A menu row draws a second Text as its hint only
+                        // when the two sit directly in the button's label.
+                        Image(systemName: option.systemImage)
+                        Text(option.name)
+                        Text(option.hint)
                     }
                 }
             } label: {
