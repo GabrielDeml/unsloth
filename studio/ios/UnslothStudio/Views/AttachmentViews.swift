@@ -248,6 +248,7 @@ struct TranscriptOfferRow: View {
 /// or plays an audio clip, as the web app does.
 struct SentDocumentsView: View {
     let attachments: [MessageAttachment]
+    let messageID: String
     @State private var shown: MessageAttachment?
     /// Clips the player could not read.
     @State private var unplayable = Set<String>()
@@ -258,7 +259,7 @@ struct SentDocumentsView: View {
             VStack(alignment: .trailing, spacing: 6) { chips }
         }
         .sheet(item: $shown) { attachment in
-            DocumentTextSheet(attachment: attachment)
+            DocumentTextSheet(attachment: attachment, messageID: messageID)
         }
         .presentsOverChat(shown != nil)
         .onDisappear {
@@ -296,10 +297,15 @@ struct SentDocumentsView: View {
     }
 }
 
-/// The text a document contributed to the message, read-only.
+/// The text a document contributed to the message, read-only. For a sent
+/// message it also shares the document and starts a chat about it.
 struct DocumentTextSheet: View {
     let attachment: MessageAttachment
+    /// The sent message, for the server's copy of the file; nil in the composer.
+    var messageID: String?
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppModel.self) private var app
+    @State private var startingChat: Task<Void, Never>?
 
     /// Long documents are cut for display; the full text was still sent.
     private static let displayLimit = 60_000
@@ -337,8 +343,121 @@ struct DocumentTextSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
+                if let file {
+                    ToolbarItemGroup(placement: .bottomBar) {
+                        ShareLink(item: file, preview: SharePreview(attachment.name)) {
+                            Label(attachment.original == nil ? "Share text" : "Share original", systemImage: "square.and.arrow.up")
+                                .labelStyle(.titleAndIcon)
+                        }
+                        Spacer()
+                        if startingChat != nil {
+                            ProgressView()
+                        } else {
+                            Button { chatAbout(file) } label: {
+                                Label("Chat about this", systemImage: "text.bubble")
+                                    .labelStyle(.titleAndIcon)
+                            }
+                        }
+                    }
+                }
+            }
+            .onDisappear { startingChat?.cancel() }
+        }
+    }
+
+    /// The server's copy of a sent document, or its text when the server
+    /// kept no original, as the web app offers it.
+    private var file: SentDocumentFile? {
+        guard let messageID, attachment.original != nil || attachment.text != nil else { return nil }
+        let path = attachment.original == nil ? nil
+            : "/api/chat/attachments/\(ChatStore.pathComponent(messageID))/\(ChatStore.pathComponent(attachment.id))/file"
+        let session = app.chat.session
+        return SentDocumentFile(path: path, name: attachment.name, text: attachment.text, api: app.chat.api) { error in
+            fail(error, session: session)
+        }
+    }
+
+    /// Opens a new chat with the document in its composer, as a file opened
+    /// in the app is added.
+    private func chatAbout(_ file: SentDocumentFile) {
+        let session = app.chat.session
+        startingChat = Task {
+            defer { startingChat = nil }
+            do {
+                let url = try await file.write()
+                guard !Task.isCancelled, app.chat.session == session else { return }
+                dismiss()
+                app.chat.newChat()
+                app.openedFiles.append(url)
+            } catch {
+                fail(error, session: session)
             }
         }
+    }
+
+    /// Closes the sheet so the chat's banner shows the failure.
+    private func fail(_ error: Error, session: UUID) {
+        guard !(error is CancellationError), app.chat.session == session else { return }
+        dismiss()
+        if case APIError.server(404, _) = error {
+            app.chat.banner = "This file is no longer stored on the server."
+        } else {
+            app.chat.report(error, prefix: "Couldn't download \(attachment.name). ")
+        }
+    }
+}
+
+/// A sent document for the share sheet or a new chat, downloaded only when
+/// asked for.
+struct SentDocumentFile: Transferable {
+    /// The server's file route; nil shares the stored text instead.
+    let path: String?
+    let name: String
+    let text: String?
+    let api: APIClient
+    let onFailure: @MainActor (Error) -> Void
+
+    private static let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("SentDocuments", isDirectory: true)
+    /// Files an earlier run shared or attached, removed once per launch
+    /// before the first new one is written.
+    private static let clearedLeftovers: Void = {
+        try? FileManager.default.removeItem(at: folder)
+    }()
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(exportedContentType: .data) { item in
+            do {
+                return SentTransferredFile(try await item.write())
+            } catch {
+                await item.onFailure(error)
+                throw error
+            }
+        }
+    }
+
+    /// Writes the file into a folder of its own, under its own name, so the
+    /// share sheet and the composer show that name.
+    func write() async throws -> URL {
+        let fileName = (name as NSString).lastPathComponent
+        let base = (fileName as NSString).deletingPathExtension
+        let textName = (base.isEmpty ? "Attachment" : base) + ".txt"
+        let file: (name: String, data: Data)
+        if let path {
+            let (data, contentType) = try await api.download(path, timeout: 120)
+            // An original the server no longer has comes back as its text.
+            file = contentType?.hasPrefix("text/") == true || base.isEmpty ? (textName, data) : (fileName, data)
+        } else {
+            file = (textName, Data(DocumentText.body(of: text ?? "").utf8))
+        }
+        try Task.checkCancellation()
+        _ = Self.clearedLeftovers
+        let target = Self.folder
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+            .appendingPathComponent(file.name)
+        try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try file.data.write(to: target, options: .atomic)
+        return target
     }
 }
 

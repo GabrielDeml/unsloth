@@ -70,7 +70,7 @@ private struct UserMessageView: View {
             }
             let documents = message.attachments.filter { !$0.isImage }
             if !documents.isEmpty {
-                SentDocumentsView(attachments: documents)
+                SentDocumentsView(attachments: documents, messageID: message.id)
                     .contextMenu { messageMenu }
             }
             if !message.text.isEmpty {

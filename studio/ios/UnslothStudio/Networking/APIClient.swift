@@ -346,6 +346,13 @@ actor APIClient {
     /// Downloads a file the server serves behind the session (an image a
     /// tool wrote, say) and returns its bytes.
     func data(_ path: String, query: [URLQueryItem] = [], timeout: TimeInterval = 60) async throws -> Data {
+        try await download(path, query: query, timeout: timeout).data
+    }
+
+    /// `data(_:)` with the content type the server gave the bytes.
+    func download(
+        _ path: String, query: [URLQueryItem] = [], timeout: TimeInterval = 60
+    ) async throws -> (data: Data, contentType: String?) {
         var didRefresh = false
         while true {
             let sentToken = accessToken
@@ -371,7 +378,7 @@ actor APIClient {
             guard (200..<300).contains(http.statusCode) else {
                 throw Self.error(status: http.statusCode, data: data, authenticated: true, refreshed: didRefresh)
             }
-            return data
+            return (data, http.value(forHTTPHeaderField: "Content-Type"))
         }
     }
 

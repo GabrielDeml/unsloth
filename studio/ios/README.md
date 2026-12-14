@@ -292,6 +292,9 @@ Native:
   files every chosen chat in a section in one step, makes a new section for
   them, or takes them out. Pinned chats it files lose their pin, as in the web
   app
+- A sent document's sheet has Share original (Share text when the server kept
+  only the extracted text) and Chat about this, which starts a new chat with
+  the file attached. Nothing is downloaded until you tap one
 - Deleting a chat offers the web app's "Delete files and sandbox folder"
   switch, which starts from the account's "always delete chat files"
   setting
@@ -759,6 +762,8 @@ service.
   response.
 - The Context sheet's near-limit advice is one general line; the web app's
   model-specific advice is left out.
+- If a sent document's original is no longer on the server, its sheet closes
+  and the chat says so.
 - Response length is per device, not per chat. A chat's seed cannot be
   handed back to this device's seed: turning Fixed seed off in This chat
   means a new seed for each reply, as a cleared seed does in the web app. A
