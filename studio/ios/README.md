@@ -761,7 +761,11 @@ server. These have not been run:
   not been seen working.
 - The lock-screen and Control Center card for read-aloud and reply audio:
   the simulator does not show one, so only the in-app side was checked.
-- "Always allow <app>" on a computer-use approval.
+- The sign-in screen's setup-code and owner hints and the default-password
+  warning (the test simulator stayed signed in), and the notice for a chat
+  whose cloud model is no longer offered.
+- Fast mode and per-provider sampling against a real provider, a video a
+  tool wrote playing in its card, and a preset that carries load settings.
 - The camera (the simulator has none), drag and drop from another app, and
   recording from a microphone. An attached audio file was sent and stored
   correctly, but the test model's runtime refused audio, so no answer to a
