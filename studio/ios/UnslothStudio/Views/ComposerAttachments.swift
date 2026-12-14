@@ -287,12 +287,17 @@ final class ComposerAttachments {
             Self.droppedType(provider).map { (provider, $0, provider.suggestedName) }
         }
         guard !items.isEmpty else { return false }
+        // The system hands out a drop's data only while the drop is being
+        // delivered, so every copy is asked for before this returns.
+        let copies = items.map { Self.copyDropped($0.0, type: $0.1, name: $0.2) }
         // Counted as an import while copied, so the strip shows it and Send waits.
         imageImports += 1
         run("drop-" + UUID().uuidString) { [weak self] in
             var urls: [URL] = []
-            for (provider, type, name) in items {
-                if let url = await Self.copyDropped(provider, type: type, name: name) { urls.append(url) }
+            for copy in copies {
+                for await url in copy {
+                    if let url { urls.append(url) }
+                }
             }
             guard let self, !Task.isCancelled else { return }
             self.imageImports = max(0, self.imageImports - 1)
@@ -315,12 +320,17 @@ final class ComposerAttachments {
         return types.first { $0.conforms(to: .data) }
     }
 
-    /// Copies a dropped item to a file of its own, since the one the system
-    /// hands over is deleted once read.
-    private nonisolated static func copyDropped(_ provider: NSItemProvider, type: UTType, name: String?) async -> URL? {
-        await withCheckedContinuation { continuation in
+    /// Starts copying a dropped item to a file of its own, since the one the
+    /// system hands over is deleted once read. The stream gives the copy, or
+    /// nil if it failed.
+    private nonisolated static func copyDropped(_ provider: NSItemProvider, type: UTType, name: String?) -> AsyncStream<URL?> {
+        AsyncStream { continuation in
             _ = provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, _ in
-                guard let url else { return continuation.resume(returning: nil) }
+                defer { continuation.finish() }
+                guard let url else {
+                    continuation.yield(nil)
+                    return
+                }
                 var fileName = (name ?? url.deletingPathExtension().lastPathComponent)
                     .replacingOccurrences(of: "/", with: "-")
                 let ext = url.pathExtension.isEmpty ? type.preferredFilenameExtension ?? "" : url.pathExtension
@@ -334,9 +344,9 @@ final class ComposerAttachments {
                 do {
                     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                     try FileManager.default.copyItem(at: url, to: copy)
-                    continuation.resume(returning: copy)
+                    continuation.yield(copy)
                 } catch {
-                    continuation.resume(returning: nil)
+                    continuation.yield(nil)
                 }
             }
         }
