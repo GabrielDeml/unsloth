@@ -260,6 +260,11 @@ Native:
   OpenDocument, RTF, HTML, text and source files). Documents are saved in the
   format the web app uses, so they open in either app. Images and files
   dragged from another app onto the composer are attached the same way
+- Audio clips, for a loaded model that takes audio: Attach > Record audio
+  (record, check with Play, then Attach), or choose an audio file. A clip
+  is a 16 kHz mono WAV, sent and stored as the web app's, so the chat opens
+  and re-sends the same there. A sent clip shows as an Audio chip that
+  plays when tapped
 - A YouTube link in a message offers to attach the video's transcript, also
   when it is typed while editing a sent message
 - Saved prompts from Studio can be added to a message
@@ -442,7 +447,7 @@ server, is listed with a note and will not answer from the phone.
 - There is no push service. The reply-finished notification only works during
   the short time iOS lets the app run after you leave it; a reply that takes
   longer keeps running on the server and is waiting when you come back.
-- Turns with photos, and servers or connections that refuse server-owned
+- Turns with photos or audio clips, and servers or connections that refuse server-owned
   replies, use a live stream instead. Those stop if iOS suspends the app; the
   part received so far is kept.
 - Replies that use tools also run on a live stream, as the server requires,
@@ -520,16 +525,21 @@ server, is listed with a note and will not answer from the phone.
   to speak.
 - A reply with a single block of thinking shows it above the reply even when
   that thinking came after some answer text (for example during Continue).
-- While editing a sent message, attachments the phone can't show (audio clips,
-  or files with no readable text) appear as fixed chips: they can be kept or
+- While editing a sent message, attachments the phone can't show (files
+  with no readable text) appear as fixed chips: they can be kept or
   removed but not opened.
 - Rewind on the phone restores files only; to also move the conversation back,
   edit the message.
 - Rewind needs a server that has it; on an older server the item is hidden
   after the first try. File changes made in turns sent from an older version
   of the app were not recorded and cannot be rewound.
-- Compare mode and audio input have no native screen; use Full Studio for
-  those. The app is in English only.
+- Compare mode has no native screen; use Full Studio for it. The app is in
+  English only.
+- A model that can answer in speech answers a clip from the phone in text.
+  Voice settings and the web's dictation engines are in Full Studio; for
+  speech-to-text use the iOS keyboard's dictation. A recording stops,
+  keeping what was recorded, when the app leaves the foreground. Clips in
+  formats iOS can't play still go to the model.
 - Unlike the web app's temporary chat, which is never written to the
   server, the phone's is stored on the server while it is open and shows in
   the web app's chat list until the phone deletes it. On a server without a

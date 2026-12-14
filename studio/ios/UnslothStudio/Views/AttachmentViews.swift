@@ -62,8 +62,8 @@ struct ComposerAttachmentStrip: View {
         } else if case .attachment(let attachment) = item {
             DocumentChip(
                 name: attachment.name,
-                detail: DocumentText.kind(name: attachment.name, storedText: attachment.text),
-                state: attachment.text == nil ? .fixed : .ready
+                detail: attachment.audioClipData != nil ? "Audio" : DocumentText.kind(name: attachment.name, storedText: attachment.text),
+                state: attachment.audioClipData != nil ? .audio : attachment.text == nil ? .fixed : .ready
             )
             .frame(minHeight: 64)
         }
@@ -79,6 +79,7 @@ struct ComposerAttachmentStrip: View {
         case .reading: return "Reading…"
         case .ready: return document.kind
         case .failed(let reason): return reason
+        case .audio: return "Audio"
         }
     }
 
@@ -87,6 +88,7 @@ struct ComposerAttachmentStrip: View {
         case .reading: return .reading
         case .ready: return .ready
         case .failed: return .failed
+        case .audio: return .audio
         }
     }
 }
@@ -110,7 +112,7 @@ private struct RemoveBadge: View {
 /// A document's name and type, in the composer or in a sent message.
 struct DocumentChip: View {
     /// `fixed`: kept as it was sent, without text the phone can show.
-    enum State { case reading, ready, failed, fixed }
+    enum State { case reading, ready, failed, fixed, audio }
 
     let name: String
     let detail: String
@@ -134,6 +136,10 @@ struct DocumentChip: View {
                         .foregroundStyle(Theme.destructive)
                 case .fixed:
                     Image(systemName: "paperclip")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Theme.primary)
+                case .audio:
+                    Image(systemName: "waveform")
                         .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(Theme.primary)
                 }
@@ -214,10 +220,13 @@ struct TranscriptOfferRow: View {
 
 // MARK: - Sent messages
 
-/// Documents in a sent message. Tapping one shows the text that was sent.
+/// Documents in a sent message. Tapping one shows the text that was sent,
+/// or plays an audio clip, as the web app does.
 struct SentDocumentsView: View {
     let attachments: [MessageAttachment]
     @State private var shown: MessageAttachment?
+    /// Clips the player could not read.
+    @State private var unplayable = Set<String>()
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -228,21 +237,38 @@ struct SentDocumentsView: View {
             DocumentTextSheet(attachment: attachment)
         }
         .presentsOverChat(shown != nil)
+        .onDisappear {
+            for attachment in attachments { ReplyAudioPlayer.shared.stop(attachment.id) }
+        }
     }
 
     private var chips: some View {
         ForEach(attachments) { attachment in
+            let clip = attachment.audioClipData
             Button {
-                if attachment.text != nil { shown = attachment }
+                if let clip {
+                    if !ReplyAudioPlayer.shared.toggle(attachment.id, source: "data:\(attachment.contentType);base64,\(clip)") {
+                        unplayable.insert(attachment.id)
+                    }
+                } else if attachment.text != nil {
+                    shown = attachment
+                }
             } label: {
                 DocumentChip(
                     name: attachment.name,
-                    detail: DocumentText.kind(name: attachment.name, storedText: attachment.text)
+                    detail: clip == nil ? DocumentText.kind(name: attachment.name, storedText: attachment.text) : clipDetail(attachment),
+                    state: clip == nil ? .ready : .audio
                 )
             }
             .buttonStyle(.plain)
-            .disabled(attachment.text == nil)
+            .disabled(attachment.text == nil && clip == nil)
         }
+    }
+
+    private func clipDetail(_ attachment: MessageAttachment) -> String {
+        let player = ReplyAudioPlayer.shared
+        if unplayable.contains(attachment.id) { return "Can't be played here" }
+        return player.clipID == attachment.id && player.isPlaying ? "Playing" : "Audio"
     }
 }
 

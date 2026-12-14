@@ -25,6 +25,8 @@ struct PendingDocument: Identifiable, Equatable {
         /// The text to store and send, already in the web app's wrapped form.
         case ready(String)
         case failed(String)
+        /// An audio clip for a model that takes audio, as it is stored.
+        case audio(MessageAttachment)
     }
 
     let id = UUID().uuidString.lowercased()
@@ -38,6 +40,7 @@ struct PendingDocument: Identifiable, Equatable {
     var kind: String { DocumentText.kind(name: name, storedText: nil) }
 
     var attachment: MessageAttachment? {
+        if case .audio(let clip) = state { return clip }
         guard case .ready(let text) = state else { return nil }
         return MessageAttachment(id: id, name: name, contentType: contentType, text: text, original: freshOriginal)
     }

@@ -585,6 +585,8 @@ struct InferenceStatus: Equatable {
     /// "always". Nil from a server that does not report it.
     var multiModelMode: String?
     var isVision: Bool
+    /// Whether the model takes audio clips (`has_audio_input`).
+    var hasAudioInput: Bool
     var isGGUF: Bool
     var isMLX: Bool
     var isNPU: Bool
@@ -610,6 +612,7 @@ struct InferenceStatus: Equatable {
         loaded = json["loaded"].stringArray
         multiModelMode = json["multi_model_mode"].string
         isVision = json["is_vision"].bool ?? false
+        hasAudioInput = json["has_audio_input"].bool ?? false
         isGGUF = json["is_gguf"].bool ?? false
         isMLX = json["is_mlx"].bool ?? false
         isNPU = json["is_npu"].bool ?? false

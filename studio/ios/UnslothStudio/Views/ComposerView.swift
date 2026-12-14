@@ -20,6 +20,9 @@ struct ComposerView: View {
     @State private var showCamera = false
     @State private var showFiles = false
     @State private var showPrompts = false
+    @State private var showRecorder = false
+    /// The room the message's other clips leave for a recording.
+    @State private var recordingRoom = 0
     /// The "Improve writing" request in progress, if any.
     @State private var rewriting: RunningRewrite?
     /// The "Describe your change" alert, with what is typed in it.
@@ -207,6 +210,11 @@ struct ComposerView: View {
         .sheet(isPresented: $showPrompts) {
             SavedPromptsSheet(onPick: insertPrompt)
         }
+        .sheet(isPresented: $showRecorder) {
+            AudioClipSheet(maxBytes: recordingRoom) { clip, name in
+                attachments.addAudio(clip, name: name, contentType: "audio/wav", chat: chat)
+            }
+        }
         .alert("Describe your change", isPresented: $describingChange) {
             TextField("e.g. Translate into English, politely", text: $describedChange)
             Button("Cancel", role: .cancel) {}
@@ -216,7 +224,7 @@ struct ComposerView: View {
                 rewriteDraft(instruction: instruction, verb: "Rewriting")
             }
         }
-        .presentsOverChat(showPhotos || showFiles || showCamera || showPrompts || describingChange)
+        .presentsOverChat(showPhotos || showFiles || showCamera || showPrompts || describingChange || showRecorder)
         .onChange(of: pickerItems) { _, items in
             guard !items.isEmpty else { return }
             attachments.addPhotos(items, chat: chat)
@@ -229,6 +237,11 @@ struct ComposerView: View {
             cancelRewrite()
             // The model may have changed while another chat was open.
             if !chat.canAttachImages { discardImages() }
+            // A recording belongs to the chat it was started in, as in the web app.
+            if showRecorder {
+                showRecorder = false
+                chat.banner = "Recording discarded because the chat changed."
+            }
         }
         .onChange(of: editing?.id) { _, id in
             cancelRewrite()
@@ -267,6 +280,10 @@ struct ComposerView: View {
             }
         }
         Button("Choose files", systemImage: "folder") { showFiles = true }
+        // As in the web app, only a loaded model that takes audio gets clips.
+        if chat.canAttachAudio {
+            Button("Record audio", systemImage: "waveform", action: recordAudio)
+        }
         // Always offered: nothing tells the app when another app beside it
         // (Split View, Stage Manager) copies an image.
         if chat.canAttachImages {
@@ -296,6 +313,18 @@ struct ComposerView: View {
             }
             .disabled(rewriting != nil)
         }
+    }
+
+    /// Opens the recorder with the room the message's other clips leave,
+    /// unless there is none.
+    private func recordAudio() {
+        let clips = attachments.audioClips
+        if let error = chat.audioAddError(attached: clips, bytes: AudioClip.minRecordingBytes) {
+            chat.banner = error
+            return
+        }
+        recordingRoom = AudioClip.maxBytes - clips.reduce(0) { $0 + $1.audioClipBytes }
+        showRecorder = true
     }
 
     /// Rewrites the draft, or the sent message being edited, with the

@@ -261,12 +261,16 @@ final class ComposerAttachments {
 
     // MARK: Files
 
-    /// Files picked in the Files app: pictures join the images, everything
-    /// else is read as a document.
+    /// Files picked in the Files app: pictures join the images, audio
+    /// becomes a clip, everything else is read as a document.
     func addFiles(_ urls: [URL], chat: ChatStore) {
         var pictures: [ImageSource] = []
         for url in urls {
             let name = url.lastPathComponent
+            if AudioClip.isAudio(name) {
+                addAudioFile(url, chat: chat)
+                continue
+            }
             guard DocumentText.isPicture(name) else {
                 addDocument(url, chat: chat)
                 continue
@@ -508,6 +512,76 @@ final class ComposerAttachments {
             }
             return result
         }.value
+    }
+
+    // MARK: Audio clips
+
+    /// The audio clips in the composer, an edited message's own included.
+    var audioClips: [MessageAttachment] {
+        let keptClips = kept.compactMap { item -> MessageAttachment? in
+            guard case .attachment(let attachment) = item, attachment.audioClipData != nil else { return nil }
+            return attachment
+        }
+        return keptClips + documents.compactMap { document -> MessageAttachment? in
+            guard case .audio(let clip) = document.state else { return nil }
+            return clip
+        }
+    }
+
+    /// Adds a recording or an audio file as a clip. Returns why it was
+    /// refused, if it was.
+    @discardableResult
+    func addAudio(_ data: Data, name: String, contentType: String, chat: ChatStore) -> String? {
+        if let refusal = clipRefusal(bytes: data.count, chat: chat) { return refusal }
+        var document = PendingDocument(name: name, contentType: contentType)
+        document.state = .audio(AudioClip.attachment(id: document.id, name: name, contentType: contentType, data: data))
+        documents.append(document)
+        return nil
+    }
+
+    private func clipRefusal(bytes: Int, chat: ChatStore) -> String? {
+        guard chat.canAttachAudio else { return "The selected model can't take audio." }
+        return chat.audioAddError(attached: audioClips, bytes: bytes)
+    }
+
+    /// An audio file is sent as it is, as the web app sends one; the server
+    /// reads its format.
+    private func addAudioFile(_ url: URL, chat: ChatStore) {
+        let name = url.lastPathComponent
+        guard chat.canAttachAudio else {
+            chat.banner = "The selected model can't take audio, so \(name) wasn't attached."
+            return
+        }
+        let contentType = AudioClip.contentType(of: name)
+        // Shown as being read, so Send waits for it.
+        let reading = PendingDocument(name: name, contentType: contentType)
+        documents.append(reading)
+        run(reading.id) { [weak self] in
+            let read = await Self.read(url, limit: AudioClip.maxBytes)
+            guard let self, !Task.isCancelled,
+                  let index = self.documents.firstIndex(where: { $0.id == reading.id }) else { return }
+            var refusal: String?
+            switch read {
+            case .tooLarge:
+                refusal = "\(name) wasn't attached. Audio size exceeds the \(AudioClip.maxBytesLabel) limit."
+            case .failed:
+                refusal = "Couldn't open \(name)."
+            case .data(let data) where data.isEmpty:
+                refusal = "\(name) has no audio."
+            case .data(let data):
+                if let reason = self.clipRefusal(bytes: data.count, chat: chat) {
+                    refusal = "\(name) wasn't attached. \(reason)"
+                } else {
+                    self.documents[index].state = .audio(
+                        AudioClip.attachment(id: reading.id, name: name, contentType: contentType, data: data)
+                    )
+                }
+            }
+            if let refusal {
+                self.documents.remove(at: index)
+                chat.banner = refusal
+            }
+        }
     }
 
     // MARK: YouTube transcripts
