@@ -17,6 +17,8 @@ struct ReplyPicture: Identifiable, Equatable {
     var name: String
     /// The page a search picture came from.
     var sourcePage: URL?
+    /// Set on a picture OpenAI made in the open chat, which can be changed.
+    var imageEdit: ImageEditReference?
 
     /// The same picture drawn twice in a reply (under a tool card and in
     /// the text) is one page.
@@ -149,6 +151,15 @@ struct ReplyPictureViewer: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Done") { dismiss() }
+                }
+                if let edit = current.imageEdit {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("Edit") {
+                            app.chat.editImage(edit)
+                            dismiss()
+                        }
+                        .accessibilityHint("Your next message describes the change")
+                    }
                 }
                 ToolbarItem(placement: .primaryAction) {
                     if let image = images[current.id] {

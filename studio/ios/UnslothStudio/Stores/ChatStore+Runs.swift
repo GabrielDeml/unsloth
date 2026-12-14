@@ -55,6 +55,8 @@ struct ReplyRequest {
     var payload: [String: Any]
     var carriesImages: Bool
     var firstQuestion: String?
+    /// The generated picture this turn changes, put back when the payload is built again.
+    var imageEdit: ImageEditReference?
 }
 
 /// One reply this device is writing or following. Owned by `ChatStore` and
@@ -309,7 +311,9 @@ extension ChatStore {
         // model was selected meanwhile (opening another chat does that): the
         // reply then goes to the model it was sent to, as built at the tap.
         if modelRecord?.id == reply.modelID, modelRecord?.variant == reply.modelVariant {
-            request.payload = completionPayload(history: reply.history, cancelID: reply.runID, threadID: thread.id)
+            request.payload = completionPayload(
+                history: reply.history, cancelID: reply.runID, threadID: thread.id, imageEdit: request.imageEdit
+            )
         }
 
         if !request.carriesImages {

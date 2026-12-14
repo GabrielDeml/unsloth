@@ -58,6 +58,8 @@ struct ComposerView: View {
 
     private var canSubmit: Bool {
         guard chat.canSend, chat.hasModel, rewriting == nil else { return false }
+        // A picture's change is written out, as in the web app.
+        if editing == nil, chat.imageEdit != nil { return attachments.isReadyToSend && hasText }
         return attachments.isReadyToSend && (hasText || !attachments.isEmpty)
     }
 
@@ -92,6 +94,9 @@ struct ComposerView: View {
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(Theme.mutedForeground)
                 .padding(.leading, 6)
+            }
+            if editing == nil, chat.imageEdit != nil {
+                ImageEditRow { chat.imageEdit = nil }
             }
             if let rewriting {
                 HStack(spacing: 8) {
@@ -169,7 +174,8 @@ struct ComposerView: View {
                 }
                 .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
 
-                if editing == nil, rewriting == nil, chat.canQueueFollowUp, hasText || !attachments.isEmpty {
+                if editing == nil, rewriting == nil, chat.imageEdit == nil, chat.canQueueFollowUp,
+                   hasText || !attachments.isEmpty {
                     Button(action: queueFollowUp) {
                         Image(systemName: "arrow.up")
                             .font(.system(size: 16, weight: .bold))
@@ -589,7 +595,10 @@ struct ComposerView: View {
         // Sending a new chat's first message opens that chat, so these are
         // the attachments to clear.
         let sent = attachments
-        guard chat.send(text: text, images: sent.images, documents: sent.readyDocuments) else { return }
+        let accepted = chat.imageEdit != nil
+            ? chat.sendImageEdit(text, images: sent.images, documents: sent.readyDocuments)
+            : chat.send(text: text, images: sent.images, documents: sent.readyDocuments)
+        guard accepted else { return }
         Haptics.tap()
         text = ""
         sent.discardAll()
@@ -606,7 +615,8 @@ struct ComposerView: View {
     /// Queues the field's text, with the photos and files once they are
     /// read, to go out when the reply ends, or next if the account steers.
     private func queueFollowUp() {
-        guard editing == nil, rewriting == nil else { return }
+        // A picture's change goes out with the picture, not queued without it.
+        guard editing == nil, rewriting == nil, chat.imageEdit == nil else { return }
         let queued = attachments
         guard queued.isReadyToSend,
               chat.queueFollowUp(text, images: queued.images, documents: queued.documents) else { return }

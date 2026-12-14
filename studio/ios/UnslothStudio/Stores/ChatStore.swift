@@ -26,8 +26,10 @@ final class ChatStore {
 
     /// `nil` means a fresh chat that has not been saved yet.
     private(set) var currentThreadID: String? {
-        didSet { if currentThreadID != oldValue { rewindUndo = nil; cancelPictureLookups(); rememberOpenChat() } }
+        didSet { if currentThreadID != oldValue { rewindUndo = nil; imageEdit = nil; cancelPictureLookups(); rememberOpenChat() } }
     }
+    /// The generated picture the next message changes (ChatStore+ImageEdit).
+    var imageEdit: ImageEditReference?
     var messages: [ChatMessage] = []
     private(set) var isLoadingMessages = false
     /// The open chat's history could not be fetched. Sending is held until a
@@ -968,6 +970,7 @@ final class ChatStore {
 
     func selectCloudModel(_ model: CloudModel?) {
         cloudModel = model
+        if !canEditImages { imageEdit = nil }
         CloudModel.persist(model)
     }
 
@@ -1001,7 +1004,10 @@ final class ChatStore {
     /// Returns whether the message was accepted, so the composer keeps the
     /// draft when it was not.
     @discardableResult
-    func send(text: String, images: [PendingImage] = [], documents: [MessageAttachment] = []) -> Bool {
+    func send(
+        text: String, images: [PendingImage] = [], documents: [MessageAttachment] = [],
+        imageEdit: ImageEditReference? = nil
+    ) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard canSend, !(trimmed.isEmpty && images.isEmpty && documents.isEmpty) else { return false }
         guard hasModel else {
@@ -1056,7 +1062,7 @@ final class ChatStore {
         user.attachments = images.map(\.attachment) + documents
         messages.append(user)
 
-        startGeneration(thread: thread, unsavedUserMessage: user)
+        startGeneration(thread: thread, unsavedUserMessage: user, imageEdit: imageEdit)
         return true
     }
 
@@ -1195,7 +1201,9 @@ final class ChatStore {
         }
     }
 
-    private func startGeneration(thread: ChatThread, unsavedUserMessage: ChatMessage?) {
+    private func startGeneration(
+        thread: ChatThread, unsavedUserMessage: ChatMessage?, imageEdit: ImageEditReference? = nil
+    ) {
         if unsavedUserMessage != nil { forgetSleep(rowOf: thread) }
         // The chat reopens with the model that answered last, on every device.
         rememberModel(inThread: thread.id)
@@ -1226,12 +1234,13 @@ final class ChatStore {
             userMessageID: history.last?.id ?? "",
             // Built again once what the server adds to the reply has been
             // read (see produceReply).
-            payload: completionPayload(history: history, cancelID: runID, threadID: thread.id),
+            payload: completionPayload(history: history, cancelID: runID, threadID: thread.id, imageEdit: imageEdit),
             // Photos, audio clips and videos in this turn go out on the live
             // stream, as in the web app.
             carriesImages: !(history.last?.imageSources.isEmpty ?? true) || !(history.last?.audioClips.isEmpty ?? true)
                 || !(history.last?.videoClips.isEmpty ?? true),
-            firstQuestion: history.first { $0.role == .user }?.text
+            firstQuestion: history.first { $0.role == .user }?.text,
+            imageEdit: imageEdit
         )
         register(reply)
         reply.task = Task { [weak self] in
@@ -1327,7 +1336,9 @@ final class ChatStore {
 
     // MARK: Request building
 
-    func completionPayload(history: [ChatMessage], cancelID: String, threadID: String) -> [String: Any] {
+    func completionPayload(
+        history: [ChatMessage], cancelID: String, threadID: String, imageEdit: ImageEditReference? = nil
+    ) -> [String: Any] {
         var apiMessages: [[String: Any]] = []
         let resolved = resolvedSettings(for: threads.first { $0.id == threadID })
         let systemPrompt = systemMessage(resolved, threadID: threadID)
@@ -1410,6 +1421,11 @@ final class ChatStore {
             case .system:
                 continue
             }
+        }
+        // The picture being changed goes in just before the question, as in the web app.
+        if let imageEdit {
+            let question = apiMessages.lastIndex { $0["role"] as? String == "user" } ?? apiMessages.count
+            apiMessages.insert(imageEdit.message, at: question)
         }
 
         var payload: [String: Any] = [

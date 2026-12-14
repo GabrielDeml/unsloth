@@ -71,7 +71,9 @@ struct ToolCallCard: View {
             }
             let images = call.images
             if !images.isEmpty {
-                ToolImagesView(images: images, callID: call.id)
+                let edit = imageEdit
+                ToolImagesView(images: images, callID: call.id, imageEdit: edit)
+                if let edit { editImageButton(edit) }
             }
             let files = call.createdFiles
             ForEach(files.filter(SandboxVideoView.plays)) { file in
@@ -152,6 +154,32 @@ struct ToolCallCard: View {
         case .stopped: return "Stopped"
         case .done: return nil
         }
+    }
+
+    // MARK: Image edit
+
+    /// A picture OpenAI made in the open chat can be changed by the next
+    /// message, as in the web app's image viewer.
+    private var imageEdit: ImageEditReference? {
+        guard phase == .done, let threadID, threadID == app.chat.currentThreadID else { return nil }
+        return ImageEditReference(call: call, threadID: threadID)
+    }
+
+    private func editImageButton(_ edit: ImageEditReference) -> some View {
+        Button {
+            app.chat.editImage(edit)
+        } label: {
+            Label("Edit image", systemImage: "pencil")
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(Theme.foreground)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .frame(minHeight: 34)
+                .background(Theme.secondary, in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Your next message describes the change")
     }
 
     // MARK: Interactive view
@@ -948,12 +976,13 @@ private struct ToolLinkBox: View {
 private struct ToolImagesView: View {
     let images: [ToolImage]
     let callID: String
+    var imageEdit: ImageEditReference?
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(images) { image in
-                    ToolImageThumbnail(image: image, callID: callID, large: images.count == 1)
+                    ToolImageThumbnail(image: image, callID: callID, large: images.count == 1, imageEdit: imageEdit)
                 }
             }
         }
@@ -967,6 +996,7 @@ private struct ToolImageThumbnail: View {
     let image: ToolImage
     let callID: String
     let large: Bool
+    let imageEdit: ImageEditReference?
 
     @State private var loaded: UIImage?
     @State private var failed = false
@@ -1020,7 +1050,7 @@ private struct ToolImageThumbnail: View {
     }
 
     private var picture: ReplyPicture {
-        ReplyPicture(source: .tool(image, cacheKey: callID), name: image.name)
+        ReplyPicture(source: .tool(image, cacheKey: callID), name: image.name, imageEdit: imageEdit)
     }
 
     private func load() async {

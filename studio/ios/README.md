@@ -326,6 +326,10 @@ Native:
   the photo library, and Choose files also takes video files. One video per
   message, up to 100 MB. It is stored as the web app stores it, and a sent
   video shows as a named chip with its size
+- Edit an image made by OpenAI's hosted image generation by describing the
+  change: "Edit image" under the picture, or Edit in the full-screen viewer,
+  puts an "Editing image" row above the message field, and the next message is
+  sent with a reference to that picture, as the web app sends it
 - Deleting a chat offers the web app's "Delete files and sandbox folder"
   switch, which starts from the account's "always delete chat files"
   setting
@@ -811,6 +815,11 @@ service.
   MB), because it is held in memory while it is sent. A sent video does not
   play in the app, and the composer cannot record one. Whether a connection
   takes video follows its provider type, as on the server.
+- Image editing works only for pictures from OpenAI's hosted image generation
+  that kept OpenAI's ids, with an OpenAI image model selected. The edit
+  request is saved as the visible message, as in the web app; regenerating it
+  sends the text without the picture reference, and an edit cannot be queued
+  while a reply is running.
 - Response length is per device, not per chat. A chat's seed cannot be
   handed back to this device's seed: turning Fixed seed off in This chat
   means a new seed for each reply, as a cleared seed does in the web app. A
@@ -866,8 +875,7 @@ service.
   own Fork still makes an ordinary chat from it.
 - Images: whether an image or video model is ready in Studio is read at
   launch, on return to the app and after a model is loaded from the phone,
-  so a model loaded elsewhere shows up at the next of these. Editing an
-  earlier generated image is not available.
+  so a model loaded elsewhere shows up at the next of these.
 - A chat the web app saved as "Run automatically" runs as "Approve for me"
   on the phone, which does not offer running without approval. A chat started
   on the phone has no mode of its own until one is picked in it. Picking

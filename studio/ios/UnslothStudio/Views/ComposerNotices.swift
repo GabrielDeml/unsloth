@@ -71,3 +71,31 @@ struct QueuedFollowUpRow: View {
         .padding(.leading, 6)
     }
 }
+
+/// The generated picture the next message changes, until it is sent or
+/// taken off.
+struct ImageEditRow: View {
+    let onRemove: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "photo")
+                .accessibilityHidden(true)
+            Text("Editing image")
+            Spacer()
+            Button(action: onRemove) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .bold))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            // Laid out as 28 by 28; taps land on all 44 points.
+            .padding(-8)
+            .accessibilityLabel("Stop editing image")
+        }
+        .font(.footnote.weight(.medium))
+        .foregroundStyle(Theme.mutedForeground)
+        .padding(.leading, 6)
+    }
+}
