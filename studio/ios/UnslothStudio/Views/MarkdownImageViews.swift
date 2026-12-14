@@ -15,29 +15,37 @@ struct SearchImage: Equatable {
     var page: URL?
 }
 
-extension ChatMessage {
-    /// The pictures this reply's web searches returned, in order. Only these
-    /// tokens are drawn: one the model made up shows nothing, as on the web.
-    var searchImageList: [SearchImage] {
-        var images: [SearchImage] = []
+extension ToolCall {
+    /// The pictures a web search returned, in order.
+    var searchImages: [SearchImage] {
+        guard name == "web_search", let stored = resultObject, ToolEnvelope.isSearchImagesResult(stored) else { return [] }
         var seen: Set<String> = []
-        for case .toolCall(let call) in parts where call.name == "web_search" {
-            guard let stored = call.resultObject, ToolEnvelope.isSearchImagesResult(stored) else { continue }
-            for entry in stored["webImages"].array {
-                guard let id = entry["id"].string, seen.insert(id).inserted else { continue }
-                images.append(SearchImage(
-                    id: id, title: entry["title"].string ?? "", domain: entry["domain"].string ?? "",
-                    subject: entry["subject"].string, page: Self.webPage(entry["source"].string)
-                ))
-            }
+        return stored["webImages"].array.compactMap { entry in
+            guard let id = entry["id"].string, seen.insert(id).inserted else { return nil }
+            return SearchImage(
+                id: id, title: entry["title"].string ?? "", domain: entry["domain"].string ?? "",
+                subject: entry["subject"].string, page: Self.webPage(entry["source"].string)
+            )
         }
-        return images
     }
 
     private static func webPage(_ text: String?) -> URL? {
         guard let text, let url = URL(string: text), let scheme = url.scheme?.lowercased(),
               scheme == "http" || scheme == "https", url.host() != nil else { return nil }
         return url
+    }
+}
+
+extension ChatMessage {
+    /// The pictures this reply's web searches returned, in order. Only these
+    /// tokens are drawn: one the model made up shows nothing, as on the web.
+    var searchImageList: [SearchImage] {
+        var images: [SearchImage] = []
+        var seen: Set<String> = []
+        for case .toolCall(let call) in parts {
+            images += call.searchImages.filter { seen.insert($0.id).inserted }
+        }
+        return images
     }
 
     /// Each text part of a finished reply as it is drawn: with the pictures
@@ -188,6 +196,54 @@ private struct SearchImageCard: View {
                 EmptyView()
             }
         }
+    }
+}
+
+/// A web search's pictures as small squares in its tool card, as the web
+/// app's strip shows them. A picture the server no longer has is left out.
+struct SearchImageStrip: View {
+    let images: [SearchImage]
+
+    private static let side: CGFloat = 64
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(images, id: \.id) { entry in
+                    ReplyImage(
+                        source: .search(entry.id), cacheKey: entry.id,
+                        label: entry.title.isEmpty ? (entry.domain.isEmpty ? "Image" : entry.domain) : entry.title,
+                        sourcePage: entry.page
+                    ) { phase in
+                        switch phase {
+                        case .loaded(let picture):
+                            Image(uiImage: picture)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: Self.side, height: Self.side)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                // A filled picture spills past its square; only the square takes taps.
+                                .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .strokeBorder(Theme.border, lineWidth: 0.5)
+                                )
+                        case .loading:
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(Theme.secondary)
+                                .frame(width: Self.side, height: Self.side)
+                                .accessibilityHidden(true)
+                        case .failed:
+                            EmptyView()
+                        }
+                    }
+                    .fixedSize()
+                }
+            }
+        }
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Images")
     }
 }
 

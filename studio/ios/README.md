@@ -241,6 +241,16 @@ Native:
 - The model list's "Also in memory" section lists the image, video, dictation
   and embedding models the server holds, each with Unload. Unload first checks
   the server still holds that model and leaves one that took its place alone
+- Two or more tool calls in a row fold under one "N tool calls" row, as on the
+  web. A run that drew something (Python, a canvas, pictures, files) is never
+  folded, and a group opens while a call in it runs, waits for approval or has
+  failed
+- Code tool cards show the code a Python, terminal or provider code-execution
+  call ran as a highlighted block with Copy, Wrap lines and Share as file, and
+  finished output has a Copy for the whole output
+- Image-only web searches read "Finding images for…" / "Found images for…"
+  with a strip of thumbnails; search and page-read cards list their results as
+  tappable source chips
 - Deleting a chat offers the web app's "Delete files and sandbox folder"
   switch, which starts from the account's "always delete chat files"
   setting
@@ -687,6 +697,10 @@ service.
 - A cloud model's Info shows max output and reasoning levels only when the
   provider's catalog publishes them. "Also in memory" is read when the model
   list opens or is pulled to refresh.
+- Source chips show the site's initial, not its favicon: the web app loads
+  favicons from a third-party service the app does not contact. The web app's
+  tool visibility setting (Collapsed, Auto, Expanded) is not offered; groups
+  behave like Auto.
 - Response length is per device, not per chat. A chat's seed cannot be
   handed back to this device's seed: turning Fixed seed off in This chat
   means a new seed for each reply, as a cleared seed does in the web app. A

@@ -433,6 +433,7 @@ private struct AssistantMessageView: View {
 
     var body: some View {
         let blocks = Self.thinkingBlocks(in: message.parts)
+        let toolRuns = Self.toolCallRuns(in: message.parts)
         VStack(alignment: .leading, spacing: 12) {
             // One block of thinking is shown above the reply; several, from
             // rounds of tool calls, each where it happened.
@@ -461,7 +462,21 @@ private struct AssistantMessageView: View {
                         replyText(text)
                     }
                 case .toolCall(let call):
-                    ToolCallCard(call: call, isStreaming: message.isStreaming, threadID: message.threadID)
+                    if let run = toolRuns.first(where: { $0.contains(offset) }) {
+                        if run.lowerBound == offset {
+                            ToolCallGroup(
+                                calls: run.compactMap { index in
+                                    if case .toolCall(let call) = message.parts[index] { return call }
+                                    return nil
+                                },
+                                isStreaming: message.isStreaming,
+                                threadID: message.threadID,
+                                endsReply: run.upperBound == message.parts.count
+                            )
+                        }
+                    } else {
+                        ToolCallCard(call: call, isStreaming: message.isStreaming, threadID: message.threadID)
+                    }
                 case .image(let source):
                     MessageImage(source: source, side: 280)
                         .frame(maxWidth: 280, maxHeight: 280)
@@ -582,6 +597,29 @@ private struct AssistantMessageView: View {
             }
         }
         return blocks
+    }
+
+    /// Runs of two or more tool calls in a row that fold into a group, as the
+    /// web app folds them. A run with a call that shows its own output (code,
+    /// a canvas, pictures, files) is left open, call by call.
+    private static func toolCallRuns(in parts: [MessagePart]) -> [Range<Int>] {
+        var runs: [Range<Int>] = []
+        var start: Int?
+        for index in 0...parts.count {
+            if index < parts.count, case .toolCall = parts[index] {
+                if start == nil { start = index }
+                continue
+            }
+            guard let first = start else { continue }
+            start = nil
+            let run = first..<index
+            let foldable = run.allSatisfy { index in
+                guard case .toolCall(let call) = parts[index] else { return false }
+                return !call.holdsOwnOutput
+            }
+            if run.count > 1, foldable { runs.append(run) }
+        }
+        return runs
     }
 
     /// The saved time of one block. A reply saved with only a total has it

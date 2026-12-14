@@ -279,13 +279,117 @@ struct ToolCallCard: View {
         }
         if let page = pageLink {
             ToolLinkBox(title: ToolSummary.inputTitle(of: call), url: page)
+        } else if !input.isEmpty, let cell = ToolSummary.codeCell(of: call) {
+            CodeBlockView(language: cell.language, code: input, fileName: cell.fileName)
         } else if !input.isEmpty {
             ToolTextBox(title: ToolSummary.inputTitle(of: call), text: input)
         }
+        // A web search's pages as chips and its pictures as a strip, as the
+        // web app's card shows them in place of the raw result.
+        let pages = call.name == "web_search" || call.name == "web_fetch"
+            ? SourceLink.parse(searchResult: call.searchResultText ?? "") : []
+        let pictures = call.searchImages
         if !sources.isEmpty {
             KnowledgeSourcesView(results: KnowledgeResults(sources: sources))
-        } else if !output.isEmpty {
-            ToolTextBox(title: phase == .failed ? "Error" : "Output", text: output, followsTail: call.result == nil)
+        } else if !pages.isEmpty {
+            SourcesRow(sources: pages)
+            if !pictures.isEmpty { SearchImageStrip(images: pictures) }
+        } else {
+            if !pictures.isEmpty { SearchImageStrip(images: pictures) }
+            if !output.isEmpty {
+                ToolTextBox(
+                    title: phase == .failed ? "Error" : "Output", text: output, followsTail: call.result == nil,
+                    copyable: call.result != nil && ["python", "terminal", "code_execution"].contains(call.name)
+                )
+            }
+        }
+    }
+}
+
+// MARK: - Groups
+
+/// A run of tool calls in a reply folded under one "N tool calls" row, as
+/// the web app folds them, so a long agent run does not bury the answer. A
+/// call waiting for approval keeps the group open; one running or failed
+/// opens it until the user closes it.
+struct ToolCallGroup: View {
+    @Environment(AppModel.self) private var app
+    let calls: [ToolCall]
+    let isStreaming: Bool
+    var threadID: String?
+    /// Nothing follows the run yet, so the next round's calls may join it.
+    var endsReply = false
+
+    /// Set once the user opens or closes the group.
+    @State private var userOpen: Bool?
+
+    private var awaitsApproval: Bool {
+        calls.contains { call in
+            guard let approvalID = call.approvalID, call.result == nil else { return false }
+            return !app.chat.decidedApprovals.contains(approvalID)
+        }
+    }
+
+    private var isRunning: Bool { isStreaming && calls.contains { $0.result == nil } }
+    private var hasFailure: Bool { calls.contains { $0.outcome == .failed } }
+    /// A streaming run stays open between rounds rather than closing and
+    /// reopening with each round's calls.
+    private var isOpen: Bool {
+        awaitsApproval || (userOpen ?? (isRunning || (isStreaming && endsReply) || hasFailure))
+    }
+
+    var body: some View {
+        let open = isOpen
+        VStack(alignment: .leading, spacing: 12) {
+            Button {
+                withAnimation(.snappy(duration: 0.25)) { userOpen = !open }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "wrench.and.screwdriver")
+                        .font(.caption.weight(.medium))
+                        .frame(minWidth: 16)
+                        .accessibilityHidden(true)
+                    Text("\(calls.count) tool calls")
+                        .font(.subheadline.weight(.medium))
+                        .lineLimit(1)
+                    if isRunning {
+                        ProgressView().controlSize(.mini).accessibilityHidden(true)
+                    } else if hasFailure {
+                        Image(systemName: "exclamationmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(Theme.destructive)
+                            .accessibilityHidden(true)
+                    }
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                        .accessibilityHidden(true)
+                }
+                .foregroundStyle(Theme.mutedForeground)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(isRunning ? "In progress" : hasFailure ? "A call failed" : "")
+            .accessibilityHint(open ? "Hides the tool calls" : "Shows the tool calls")
+
+            if open {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(Array(calls.enumerated()), id: \.offset) { _, call in
+                        ToolCallCard(call: call, isStreaming: isStreaming, threadID: threadID)
+                    }
+                }
+                .padding(.leading, 14)
+                .overlay(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 1)
+                        .fill(Theme.border)
+                        .frame(width: 2)
+                }
+                .transition(.opacity)
+            }
+        }
+        // A call the user allows runs in view, even in a group they closed.
+        .onChange(of: awaitsApproval) { _, waiting in
+            if waiting { userOpen = nil }
         }
     }
 }
@@ -311,10 +415,41 @@ struct ToolSummary {
                 icon = "link"
                 title = tense("Reading", "Read", "Page")
                 detail = URL(string: url)?.host() ?? url
+            } else if call.isImageOnlySearch, let label = call.imageQueryLabel {
+                icon = "photo.on.rectangle"
+                title = inProgress ? "Finding images for" : !didRun ? "Image search"
+                    : call.foundSearchImages ? "Found images for" : "No images for"
+                detail = label
             } else {
                 icon = "globe"
                 title = tense("Searching", "Searched", "Search")
-                detail = call.argument("query") ?? call.argument("q")
+                let query = call.argument("query") ?? call.argument("q")
+                if let query, !inProgress, call.foundSearchImages, let label = call.imageQueryLabel {
+                    detail = "\(query) · images for \(label)"
+                } else {
+                    detail = query
+                }
+            }
+        case "code_execution":
+            // A provider's own sandbox: Anthropic's and OpenAI's shell and file
+            // tools, or Gemini's Python.
+            if call.argument("kind") == "text_editor" {
+                icon = "doc.text"
+                switch call.argument("command") {
+                case "view": title = tense("Viewing", "Viewed", "View")
+                case "create": title = tense("Writing", "Wrote", "Write")
+                case "str_replace": title = tense("Editing", "Edited", "Edit")
+                default: title = tense("Running a file operation", "File operation", "File operation")
+                }
+                detail = call.argument("path")
+            } else if let code = call.argument("code") {
+                icon = "chevron.left.forwardslash.chevron.right"
+                title = tense("Running code", "Ran code", "Code")
+                detail = Self.firstLine(code)
+            } else {
+                icon = "terminal"
+                title = tense("Running a command", "Ran a command", "Command")
+                detail = Self.firstLine(call.argument("command"))
             }
         case "python":
             icon = "chevron.left.forwardslash.chevron.right"
@@ -456,12 +591,14 @@ struct ToolSummary {
         case "python": return call.argument("code") ?? call.formattedArguments
         case "terminal": return call.argument("command") ?? call.formattedArguments
         // Their arguments can hold Gemini's own copy of the code or picture.
-        case "code_execution": return call.argument("code") ?? call.argument("command") ?? ""
+        // A file operation's header names the file; its command is a verb.
+        case "code_execution":
+            return call.argument("kind") == "text_editor" ? "" : call.argument("code") ?? call.argument("command") ?? ""
         case "image_generation": return imagePrompt(of: call) ?? ""
         // The card names the skill; the arguments are the server's bookkeeping.
         case "studio_load_skill": return ""
         case "web_search", "web_fetch":
-            return call.argument("url") ?? call.argument("query") ?? call.formattedArguments
+            return call.argument("url") ?? call.argument("query") ?? call.imageQueryLabel ?? call.formattedArguments
         case "search_knowledge_base": return call.argument("query") ?? call.formattedArguments
         case "deep_research": return call.argument("question") ?? call.formattedArguments
         case "update_memory": return memoryFact(of: call) ?? call.formattedArguments
@@ -479,6 +616,20 @@ struct ToolSummary {
         let input = input(of: call)
         guard call.name == "computer", !call.computerSteps.isEmpty, call.computerStepsSayAll else { return input }
         return input + "\n\n" + call.computerCallAsSent
+    }
+
+    /// How a code tool's input is shown and shared, with the web app's file
+    /// names (script.py, command.sh); nil for other tools.
+    static func codeCell(of call: ToolCall) -> (language: String, fileName: String)? {
+        switch call.name {
+        case "python" where call.argument("code") != nil: return ("python", "script.py")
+        case "terminal" where call.argument("command") != nil: return ("bash", "command.sh")
+        case "code_execution" where call.argument("kind") != "text_editor":
+            // Gemini's sandbox runs only Python, whatever language it names.
+            if call.argument("code") != nil { return ("python", "script.py") }
+            return call.argument("command") == nil ? nil : ("bash", "command.sh")
+        default: return nil
+        }
     }
 
     static func inputTitle(of call: ToolCall) -> String {
@@ -669,8 +820,11 @@ struct ToolTextBox: View {
     let text: String
     /// Output still arriving: the end is the part worth seeing.
     var followsTail = false
+    /// Offers Copy, which takes the whole text however much is shown.
+    var copyable = false
 
     @State private var showAll = false
+    @State private var copied = false
 
     private static let previewLimit = 3_000
     private static let fullLimit = 100_000
@@ -680,9 +834,15 @@ struct ToolTextBox: View {
         let limit = showAll ? Self.fullLimit : Self.previewLimit
         let shown = length <= limit ? text : String(followsTail ? text.suffix(limit) : text.prefix(limit))
         VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(Theme.mutedForeground)
+            HStack {
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.mutedForeground)
+                if copyable {
+                    Spacer()
+                    copyButton
+                }
+            }
             // As tall as its text, up to a limit; longer text scrolls.
             ScrollView { monospaced(shown) }
                 .scrollBounceBehavior(.basedOnSize)
@@ -705,6 +865,29 @@ struct ToolTextBox: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.codeBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private var copyButton: some View {
+        Button {
+            UIPasteboard.general.string = text
+            copied = true
+            Haptics.tap()
+            Task {
+                try? await Task.sleep(for: .seconds(1.6))
+                copied = false
+            }
+        } label: {
+            Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+                .font(.caption.weight(.medium))
+                .labelStyle(.titleAndIcon)
+                .contentTransition(.symbolEffect(.replace))
+                .frame(minHeight: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Theme.mutedForeground)
+        .padding(.vertical, -6)
+        .accessibilityLabel(copied ? "Copied" : "Copy \(title.lowercased())")
     }
 
     private func monospaced(_ value: String) -> some View {

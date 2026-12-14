@@ -115,6 +115,38 @@ extension ToolCall {
         guard let object = resultObject else { return result }
         return object["webImages"].array.isEmpty ? nil : result
     }
+
+    /// The things a web search was asked to find pictures of, as the web app
+    /// names them: the first five, joined by commas.
+    var imageQueryLabel: String? {
+        guard name == "web_search" else { return nil }
+        let queries = argumentValues["image_queries"].array.compactMap { value -> String? in
+            let text = (value.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.isEmpty ? nil : text
+        }
+        return queries.isEmpty ? nil : queries.prefix(5).joined(separator: ", ")
+    }
+
+    /// A web search that only looked for pictures.
+    var isImageOnlySearch: Bool {
+        argument("url") == nil && imageQueryLabel != nil
+            && (argument("query") ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// The search returned pictures, so the card can say it found them.
+    var foundSearchImages: Bool {
+        resultObject.map(ToolEnvelope.isSearchImagesResult) ?? false
+    }
+
+    /// Whether the call shows its own output (a canvas, code, pictures or
+    /// files), which the web app never folds into a group of calls.
+    var holdsOwnOutput: Bool {
+        if ["render_html", "python", "image_generation", "generate_image", "generate_video"].contains(name) { return true }
+        if !createdFiles.isEmpty { return true }
+        guard let object = resultObject, object["text"].string != nil else { return false }
+        let images = object["images"].array
+        return !images.isEmpty && images.allSatisfy { $0["data"].string != nil && $0["mimeType"].string != nil }
+    }
 }
 
 // MARK: - Replaying tool calls

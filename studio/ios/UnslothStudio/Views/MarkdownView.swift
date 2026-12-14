@@ -286,6 +286,9 @@ enum InlineMarkdown {
 struct CodeBlockView: View {
     let language: String
     let code: String
+    /// What Share as file names the file; by default `snippet.` and the
+    /// language's extension.
+    var fileName: String?
 
     @Environment(\.isStreamingTail) private var isStreamingTail
     @Environment(\.isReplyStreaming) private var isReplyStreaming
@@ -364,7 +367,7 @@ struct CodeBlockView: View {
                         Label("Wrap lines", systemImage: "text.justify.left")
                     }
                     Button("Share as file", systemImage: "square.and.arrow.up") {
-                        TableShare.present(code, named: Self.fileName(language: language))
+                        TableShare.present(code, named: fileName ?? Self.fileName(language: language))
                     }
                     // A half-written block is not saved, as on the web.
                     .disabled(isStreamingTail)
