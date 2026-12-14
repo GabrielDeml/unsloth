@@ -91,13 +91,12 @@ struct SidebarView: View {
             }
             buckets[key, default: []].append(row)
         }
-        let sectioned = custom.compactMap { section in
-            filed[section.id].map {
-                ChatGroup(
-                    id: "section:" + section.id, title: section.name,
-                    rows: layout.ordered($0, in: section, id: \.id), sectionID: section.id
-                )
-            }
+        // An empty section shows too, as in the web app, so it can be renamed or removed here.
+        let sectioned = custom.map { section in
+            ChatGroup(
+                id: "section:" + section.id, title: section.name,
+                rows: layout.ordered(filed[section.id] ?? [], in: section, id: \.id), sectionID: section.id
+            )
         }
         let dated = order.compactMap { key in buckets[key].map { ChatGroup(id: "date:" + key, title: key, rows: $0) } }
         return SidebarGroups(
@@ -448,6 +447,16 @@ struct SidebarView: View {
             if !collapsed {
                 ForEach(group.rows) { row in
                     self.row(for: row)
+                }
+                if group.rows.isEmpty, group.sectionID != nil, selection == nil {
+                    Text("No chats")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.mutedForeground)
+                        .padding(.leading, 12)
+                        .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                        .listRowInsets(EdgeInsets(top: 1, leading: 8, bottom: 1, trailing: 8))
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
                 }
             }
         } header: {

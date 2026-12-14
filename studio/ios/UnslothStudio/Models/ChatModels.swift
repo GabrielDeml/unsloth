@@ -120,6 +120,9 @@ struct ToolCall: Equatable, Identifiable {
     var sandboxNote: String?
     /// Why the server asks before a computer-use call. Transient.
     var computerUseNote: String?
+    /// The one app a computer-use call asks about when nothing else makes
+    /// it ask, which "Always allow" can add to the account's apps. Transient.
+    var computerUseApp: String?
 }
 
 enum MessagePart: Equatable {

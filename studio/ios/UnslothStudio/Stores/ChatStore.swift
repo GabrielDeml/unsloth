@@ -1065,7 +1065,9 @@ final class ChatStore {
 
     /// Allows or denies a tool call that is waiting for approval. `always`
     /// also allows later calls of the same tool in this chat, until the app
-    /// quits, once the server has taken this answer.
+    /// quits, once the server has taken this answer; for a computer-use call
+    /// it adds the one app the call asks about to the account's
+    /// always-allowed apps, as the web app does.
     func decide(_ call: ToolCall, allow: Bool, always: Bool = false) {
         guard let approvalID = call.approvalID, decidedApprovals.insert(approvalID).inserted else { return }
         let threadID = currentThreadID
@@ -1082,6 +1084,10 @@ final class ChatStore {
                     self.tools.alwaysAllowed[threadID, default: []].insert(call.name)
                     // Other calls of the tool already waiting are answered too.
                     if let last = self.messages.last { self.allowRemembered(in: last) }
+                }
+                if always, allow, call.name == "computer", call.imageDisclosure == nil, let app = call.computerUseApp {
+                    // The call is allowed either way; a failed save only means the app asks again.
+                    _ = try? await api.send("POST", "/api/computer-use/allowed-apps", body: ["name": app], timeout: 20)
                 }
             } catch APIError.server(status: 404, message: _) {
                 // Answered elsewhere, timed out, or the reply ended: the

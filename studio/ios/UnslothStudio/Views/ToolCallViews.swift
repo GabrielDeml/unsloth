@@ -490,7 +490,19 @@ private struct ToolApprovalCard: View {
         } label: {
             capsule(call.imageDisclosure == nil ? "Allow" : "Share once", primary: true)
         }
-        // A computer-use call is answered one at a time.
+        // The server decides when a computer-use call asks, so only the one
+        // app it asks about can be always allowed, and not while the chat asks
+        // about everything, as in the web app.
+        if call.imageDisclosure == nil, call.name == "computer", let name = call.computerUseApp,
+           app.chat.openChatPermissionMode != .ask {
+            Button {
+                app.chat.decide(call, allow: true, always: true)
+                Haptics.tap()
+            } label: {
+                capsule("Always allow \(name)", primary: false)
+            }
+            .accessibilityHint("Lets models use this app without asking, in every chat")
+        }
         if call.imageDisclosure == nil, call.name != "computer" {
             Button {
                 app.chat.decide(call, allow: true, always: true)

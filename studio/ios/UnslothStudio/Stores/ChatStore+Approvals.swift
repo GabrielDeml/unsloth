@@ -33,6 +33,13 @@ extension ToolCall {
         return reasons.isEmpty ? nil : "Asking first because: \(reasons.joined(separator: "; "))."
     }
 
+    /// The app a computer-use call may always allow, as the web app offers
+    /// it: only when the call asks about one new app and no risk.
+    static func alwaysAllowableApp(_ value: JSONValue) -> String? {
+        let apps = value["apps"].stringArray.prefix(8)
+        return value["risks"].stringArray.isEmpty && apps.count == 1 ? apps.first : nil
+    }
+
     static let computerUseDefaultNote =
         "Allowing lets the model use the mouse and keyboard on this computer in this chat."
 }

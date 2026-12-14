@@ -64,8 +64,9 @@ Native:
   (Move to) moves it into a section or a project, or takes it out, and
   "New section…" there makes a section and moves the chat into it. A long
   press on a section's title renames it, moves it up or down, or removes it
-  (its chats go back to the chat list). Edits from the phone and the web
-  app merge on the server
+  (its chats go back to the chat list). Empty sections show too, and
+  filing a pinned chat in a section unpins it, as in the web app. Edits
+  from the phone and the web app merge on the server
 - Projects show in the chat list between the sections and the date groups:
   the five most recently used, then "Show more", each with its newest chats.
   The pencil beside a project starts a chat in it, so the project's
@@ -105,7 +106,9 @@ Native:
   stay when the chat is reopened on the phone or the web
 - Computer-use approvals say why the server is asking (its risks, and apps not
   yet used in the chat) and never offer Always allow, so each computer call is
-  answered on its own
+  answered on its own. When the only reason is one new
+  app, the card also offers "Always allow <app>", which adds it to the
+  account's allowed apps, the list the web app uses
 - Spoken replies from audio models, saved in Full Studio, play on the phone
   with a play/pause control and elapsed time
 - Regenerate any earlier reply from its "…" menu; the old reply and the turns
@@ -467,8 +470,9 @@ rather than rebuilt natively.
 - A tool call waiting for approval is denied by the server a few minutes
   after no device is following the reply. "Run automatically" and Full
   access are left to the web app (Full Studio).
-- The web app's "Always allow <app>" for computer use is not offered on the
-  phone; every computer-use call that asks is answered on its own.
+- "Always allow <app>" on a computer-use approval appears only while the
+  chat's mode is "Approve for me"; a web mode the phone does not know
+  counts as Ask for approval there.
 - Spoken replies are made in Full Studio; the phone plays the ones saved
   there but cannot ask a model to speak.
 - A model that can answer in speech answers a clip from the phone in text.
@@ -479,10 +483,10 @@ rather than rebuilt natively.
 - Knowledge bases, skills, AGENTS.md and the global system prompt's custom
   variables are created and edited in the web app (Full Studio); the phone
   uses them.
-- The phone lists only sections that hold a chat, so an empty section is
-  renamed or removed in the web app. A section's sort, Mark all as read,
-  New chat in a section and hiding a section are set there too. Removing a
-  section on the phone asks first; there is no Undo as in the web app.
+- A section's sort, Mark all as read, New chat in a section and hiding a
+  section are set in the web app. Removing a section on the phone asks
+  first; there is no Undo as in the web app. A chat filed in a manual-sort
+  section is placed by the server's usual rule, not at an exact spot.
 - Deep Research's MCP search sources are chosen in Full Studio; the phone
   uses what is saved there.
 - Project details on the phone covers a project's instructions and

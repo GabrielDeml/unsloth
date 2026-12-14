@@ -688,5 +688,8 @@ extension StreamAccumulator {
         }
         if let note = ToolCall.sandboxNote(frame["sandbox_paths"]) { call.sandboxNote = note }
         if let note = ToolCall.computerUseNote(frame["computer_use"]) { call.computerUseNote = note }
+        // Only the frame that asks names the app, as in the web app: an earlier
+        // start of the same call may have asked about less.
+        call.computerUseApp = call.approvalID == nil ? nil : ToolCall.alwaysAllowableApp(frame["computer_use"])
     }
 }

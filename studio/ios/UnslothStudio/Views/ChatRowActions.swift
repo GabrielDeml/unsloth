@@ -24,7 +24,9 @@ struct ChatMoveMenu: View {
         // A server that keeps sections can take a new one.
         let hasSections = chat.sidebarSections.confirmed != nil
         if hasSections || (!chat.projects.isEmpty && canMove) {
-            let currentSection = chat.sidebarSections.sectionID(forRow: thread.rowID)
+            // A pinned chat shows in Pinned, not its section, as in the web
+            // app; filing it back there is how it returns.
+            let currentSection = chat.isPinned(thread) ? nil : chat.sidebarSections.sectionID(forRow: thread.rowID)
             Menu {
                 if !chat.projects.isEmpty, canMove {
                     Section("Projects") {
