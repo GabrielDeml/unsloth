@@ -368,6 +368,12 @@ Native:
   both show and send the same values. With a cloud model the group shows only
   when its provider takes Unsloth's tools, and Auto-healing and Nudge are
   hidden
+- Retrieval settings, from the Tools menu under the Retrieval picker: search
+  mode (Hybrid, Semantic only, BM25 only), passages per search (1 to 20),
+  auto-retrieve (Auto, On, Off) and its threshold, with the web app's labels
+  and ranges. It shows when the chat has a retrieval source or its project has
+  documents. Changes are saved with the open chat, or with the account when no
+  chat is open, as the web app saves them
 - Deleting a chat offers the web app's "Delete files and sandbox folder"
   switch, which starts from the account's "always delete chat files"
   setting
@@ -910,9 +916,6 @@ service.
 - The widget and the app share the model list through an App Group
   (group.<bundle id>), which the signing team must be able to register;
   Xcode's automatic signing does this.
-- Retrieval tuning (search mode, number of passages, auto-retrieve and its
-  threshold) is set in Full Studio; the phone uses the chat's or the account's
-  stored values and only picks the retrieval source.
 - With no model loaded, or a cloud model in use, the Fixed seed rows are
   hidden, so the device's seed can be set only while a GGUF, MLX or vLLM model
   is in use.
@@ -933,6 +936,8 @@ service.
   the next refresh. While MCP is on in the open chat, Max tool calls per
   message shows Max and cannot be changed, because the phone then sends no
   cap; the web app's memory of the cap from before MCP is kept in its browser.
+- The web app's OCR scanned pages and Describe figures & charts switches,
+  which apply when a document is uploaded, are not on the phone.
 - Response length is per device, not per chat. A chat's seed cannot be
   handed back to this device's seed: turning Fixed seed off in This chat
   means a new seed for each reply, as a cleared seed does in the web app. A

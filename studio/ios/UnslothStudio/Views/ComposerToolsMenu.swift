@@ -11,6 +11,7 @@ struct ComposerToolsMenu: View {
     @Environment(\.openChatInStudio) private var openChatInStudio
     @State private var showMCPServers = false
     @State private var showSkills = false
+    @State private var showRetrievalSettings = false
     /// The chat whose documents sheet is open.
     @State private var documentsThread: String?
 
@@ -88,6 +89,11 @@ struct ComposerToolsMenu: View {
                         Label("Retrieval", systemImage: "doc.text.magnifyingglass")
                     }
                     .pickerStyle(.menu)
+                    if chat.retrievalRunsHere {
+                        Button { showRetrievalSettings = true } label: {
+                            Label("Retrieval settings", systemImage: "gearshape")
+                        }
+                    }
                     // A chat not saved yet has no documents to add to.
                     if chat.openChatRetrieval == .thread, let thread = chat.currentThread,
                        !chat.unsyncedThreadIDs.contains(thread.id) {
@@ -138,6 +144,7 @@ struct ComposerToolsMenu: View {
         .accessibilityValue(count == 0 ? "Off" : "\(count) on")
         .sheet(isPresented: $showMCPServers) { MCPServersSheet() }
         .sheet(isPresented: $showSkills) { SkillsSheet() }
+        .sheet(isPresented: $showRetrievalSettings) { RetrievalSettingsSheet() }
         .sheet(isPresented: Binding(get: { documentsThread != nil }, set: { if !$0 { documentsThread = nil } })) {
             if let documentsThread { ThreadDocumentsSheet(threadID: documentsThread) }
         }
