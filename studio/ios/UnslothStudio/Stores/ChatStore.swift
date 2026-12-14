@@ -1222,7 +1222,8 @@ final class ChatStore {
         }
         // With python running in Studio, attached files are copied into the
         // chat's sandbox and each one's text says where to find it.
-        let sandbox = pythonRunsInStudio ? SandboxAttachments(messages: kept.map { history[$0] }) : SandboxAttachments()
+        let pythonInStudio = codeToolNames(threadID: threadID).local.contains("python")
+        let sandbox = pythonInStudio ? SandboxAttachments(messages: kept.map { history[$0] }) : SandboxAttachments()
 
         for index in kept {
             let message = history[index]

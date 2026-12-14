@@ -30,6 +30,8 @@ struct ThreadSettings: Equatable {
     var reasoningEffort: String? { values["reasoningEffort"]?.string }
     /// How the chat's tool calls are approved, when the chat keeps its own mode.
     var permissionMode: ToolPermissionMode? { values["permissionMode"]?.string.map(ToolPermissionMode.init(webMode:)) }
+    /// Whether the chat keeps one of the Tools menu's switches on, when it keeps its own choice.
+    func tool(_ tool: ToolSwitch) -> Bool? { values[tool.rawValue]?.bool }
 
     mutating func merge(_ changes: [String: JSONValue]) {
         values.merge(changes) { _, new in new }

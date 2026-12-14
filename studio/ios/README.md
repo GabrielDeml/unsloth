@@ -212,6 +212,10 @@ Native:
   dragged from another app onto the composer are attached the same way
 - A YouTube link in a message offers to attach the video's transcript
 - Saved prompts from Studio can be added to a message
+- The Tools menu's switches (web search, code, images, fetch pages, MCP,
+  deep research) are saved with the open chat and shared with the web app; a
+  chat that has none of its own uses this device's switches, which new chats
+  start with
 - Tool approvals follow the open chat's own mode when it has one, as the web
   app does, and the Approvals row shows the mode that is sent. Picking a mode
   with a chat open saves it with that chat, so the web app shows it too. A
@@ -391,8 +395,12 @@ server, is listed with a note and will not answer from the phone.
 - Turning "Keep multiple models loaded" on or off is done in Full Studio.
   Loading a model from the phone still replaces the server's active model
   rather than adding one beside it.
-- Response length and the advanced sampling values are per device, not per
-  chat. Which tools are on is per device too.
+- Response length is per device, not per chat. The advanced sampling values
+  in Settings are edited for this device only; a chat's own sampling values
+  and seed saved in the web app are still used for its replies. A chat
+  started on the phone keeps no tool switches of its own until one is
+  flipped in it. Turning Deep research on does not turn the other tools off,
+  as it does in the web app.
 - Drafts are kept on the device only and cleared on sign-out.
 - Documents are limited like the web app: 20 MB for text files, 200 MB for
   other documents.

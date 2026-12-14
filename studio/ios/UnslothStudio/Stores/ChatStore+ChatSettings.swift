@@ -323,6 +323,7 @@ extension ChatStore {
     /// Thinking on or off for the open chat, or for new chats when none is open.
     func setThinking(_ enabled: Bool) {
         if let thread = currentThread {
+            guard enabled != thinkingEnabled else { return }
             updateSettings(["reasoningEnabled": .bool(enabled)], ofThread: thread.id)
         } else {
             settings.reasoningEnabled = enabled
@@ -333,6 +334,7 @@ extension ChatStore {
 
     func setReasoningEffort(_ level: String) {
         if let thread = currentThread, SamplingKey.storableEfforts.contains(level) {
+            guard level != chosenReasoningEffort else { return }
             updateSettings(["reasoningEffort": .string(level)], ofThread: thread.id)
         } else {
             settings.reasoningEffort = level

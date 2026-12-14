@@ -13,7 +13,8 @@ import Observation
 // again when it ends.
 
 /// Deep Research as this device uses it: whether new replies are offered it
-/// (kept per device, like the other tools), and the runs it knows of.
+/// (this device's choice, for chats that keep none of their own, like the
+/// other tools), and the runs it knows of.
 @MainActor
 @Observable
 final class ChatResearch {
@@ -60,7 +61,7 @@ extension ChatStore {
     /// The switch in the Tools menu is shown for the open chat.
     var canDeepResearchHere: Bool { canDeepResearch(in: currentThreadID) }
 
-    var researchArmedHere: Bool { research.armed && canDeepResearchHere }
+    var researchArmedHere: Bool { isToolOnHere(.deepResearch) && canDeepResearchHere }
 
     func activeResearchRun(in threadID: String) -> ResearchRun? {
         research.runs.values.first { $0.threadID == threadID && !$0.isTerminal }
@@ -89,7 +90,7 @@ extension ChatStore {
     /// Called as a reply is sent: remembers to offer it the deep_research
     /// tool, with the model it goes to.
     func noteResearchHandoff(runID: String, threadID: String) {
-        guard research.armed, canDeepResearch(in: threadID),
+        guard isToolOn(.deepResearch, threadID: threadID), canDeepResearch(in: threadID),
               let inference = researchInferenceRequest(threadID: threadID) else { return }
         research.handoffs[runID] = inference
     }

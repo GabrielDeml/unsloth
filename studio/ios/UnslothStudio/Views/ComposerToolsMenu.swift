@@ -4,8 +4,8 @@
 import SwiftUI
 
 /// The composer's Tools button: switches the server's tools on and off for
-/// the next messages and picks how their calls are approved. Lit, with a
-/// count, while any tool is on.
+/// the open chat's next messages and picks how their calls are approved.
+/// Lit, with a count, while any tool is on.
 struct ComposerToolsMenu: View {
     @Environment(AppModel.self) private var app
 
@@ -16,35 +16,32 @@ struct ComposerToolsMenu: View {
         Menu {
             Section {
                 if chat.canSearchWeb {
-                    Toggle(isOn: Binding(
-                        get: { chat.settings.webSearchEnabled },
-                        set: { chat.settings.webSearchEnabled = $0 }
-                    )) {
+                    Toggle(isOn: toolBinding(.webSearch)) {
                         Label("Web search", systemImage: "globe")
                     }
                 }
                 if chat.canRunCode {
-                    Toggle(isOn: Binding(get: { tools.codeEnabled }, set: { tools.codeEnabled = $0 })) {
+                    Toggle(isOn: toolBinding(.code)) {
                         Label("Code", systemImage: "chevron.left.forwardslash.chevron.right")
                     }
                 }
                 if chat.canMakeImages {
-                    Toggle(isOn: Binding(get: { tools.imagesEnabled }, set: { tools.imagesEnabled = $0 })) {
+                    Toggle(isOn: toolBinding(.images)) {
                         Label("Images", systemImage: "photo")
                     }
                 }
                 if chat.canFetchPages {
-                    Toggle(isOn: Binding(get: { tools.webFetchEnabled }, set: { tools.webFetchEnabled = $0 })) {
+                    Toggle(isOn: toolBinding(.webFetch)) {
                         Label("Fetch pages", systemImage: "arrow.down.doc")
                     }
                 }
                 if chat.canUseMCP {
-                    Toggle(isOn: Binding(get: { tools.mcpEnabled }, set: { tools.mcpEnabled = $0 })) {
+                    Toggle(isOn: toolBinding(.mcp)) {
                         Label("MCP servers", systemImage: "server.rack")
                     }
                 }
                 if chat.canDeepResearchHere {
-                    Toggle(isOn: Binding(get: { chat.research.armed }, set: { chat.research.armed = $0 })) {
+                    Toggle(isOn: toolBinding(.deepResearch)) {
                         Label("Deep research", systemImage: "binoculars")
                     }
                 }
@@ -86,5 +83,10 @@ struct ComposerToolsMenu: View {
         .menuOrder(.fixed)
         .accessibilityLabel("Tools")
         .accessibilityValue(count == 0 ? "Off" : "\(count) on")
+    }
+
+    /// The open chat's switch, or this device's when no chat is open.
+    private func toolBinding(_ tool: ToolSwitch) -> Binding<Bool> {
+        Binding(get: { app.chat.isToolOnHere(tool) }, set: { app.chat.setTool(tool, on: $0) })
     }
 }

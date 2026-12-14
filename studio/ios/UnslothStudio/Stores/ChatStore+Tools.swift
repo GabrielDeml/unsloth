@@ -39,8 +39,20 @@ enum ToolPermissionMode: String, CaseIterable, Identifiable {
     }
 }
 
-/// The server's tools as this device uses them: which are switched on (kept
-/// per device, like web search), and what the account offers.
+/// The Tools menu's switches a chat can keep for itself, under the web app's
+/// names for them in a chat's settings.
+enum ToolSwitch: String {
+    case webSearch = "toolsEnabled"
+    case code = "codeToolsEnabled"
+    case images = "imageToolsEnabled"
+    case webFetch = "webFetchToolsEnabled"
+    case mcp = "mcpEnabledForChat"
+    case deepResearch = "deepResearchEnabled"
+}
+
+/// The server's tools as this device uses them: which are switched on here
+/// (for new chats and chats that keep no choice of their own, like web
+/// search), and what the account offers.
 @MainActor
 @Observable
 final class ChatTools {
@@ -124,16 +136,20 @@ extension ChatStore {
     /// The code tools the next message sends. Providers with their own
     /// sandbox (OpenAI, Anthropic, Gemini) run code there, never on the
     /// computer Studio is installed on, as in the web app.
-    var codeToolNames: CodeToolNames {
+    func codeToolNames(threadID: String?) -> CodeToolNames {
+        let codeOn = isToolOn(.code, threadID: threadID)
         guard let cloudModel else {
-            return CodeToolNames.select(codeOn: tools.codeEnabled && canRunCode, runsHostedCode: false, providerHostsCode: false)
+            return CodeToolNames.select(codeOn: codeOn && canRunCode, runsHostedCode: false, providerHostsCode: false)
         }
         var names = CodeToolNames.select(
-            codeOn: tools.codeEnabled, runsHostedCode: runsHostedCode(cloudModel), providerHostsCode: cloudModel.providerHostsCode
+            codeOn: codeOn, runsHostedCode: runsHostedCode(cloudModel), providerHostsCode: cloudModel.providerHostsCode
         )
         if !cloudModel.supportsStudioTools { names.local = [] }
         return names
     }
+
+    /// The code tools the open chat's next message sends.
+    var codeToolNames: CodeToolNames { codeToolNames(threadID: currentThreadID) }
 
     /// Asked only once this session has read the connection: a model
     /// restored from the last launch does not know whether its connection
@@ -176,12 +192,51 @@ extension ChatStore {
 
     /// How many tools the next message can use.
     var activeToolCount: Int {
-        (settings.webSearchEnabled && canSearchWeb ? 1 : 0)
-            + (tools.codeEnabled && canRunCode ? 1 : 0)
-            + (tools.mcpEnabled && canUseMCP ? 1 : 0)
-            + (tools.webFetchEnabled && canFetchPages ? 1 : 0)
-            + (tools.imagesEnabled && canMakeImages ? 1 : 0)
+        (isToolOnHere(.webSearch) && canSearchWeb ? 1 : 0)
+            + (isToolOnHere(.code) && canRunCode ? 1 : 0)
+            + (isToolOnHere(.mcp) && canUseMCP ? 1 : 0)
+            + (isToolOnHere(.webFetch) && canFetchPages ? 1 : 0)
+            + (isToolOnHere(.images) && canMakeImages ? 1 : 0)
             + (canSearchWeb && openChatRetrieval != .off ? 1 : 0)
+    }
+
+    /// Whether a tool is switched on for a chat's requests and its Tools
+    /// menu, as the web app picks it: the chat's own choice when it has one,
+    /// else this device's. Whether the model and server can use the tool
+    /// now is checked apart, so a chat's "on" never sends a tool that is not
+    /// available.
+    func isToolOn(_ tool: ToolSwitch, threadID: String?) -> Bool {
+        let thread = threadID.flatMap { id in threads.first { $0.id == id } }
+        if let own = thread?.settings?.tool(tool) { return own }
+        switch tool {
+        case .webSearch: return settings.webSearchEnabled
+        case .code: return tools.codeEnabled
+        case .images: return tools.imagesEnabled
+        case .webFetch: return tools.webFetchEnabled
+        case .mcp: return tools.mcpEnabled
+        case .deepResearch: return research.armed
+        }
+    }
+
+    func isToolOnHere(_ tool: ToolSwitch) -> Bool { isToolOn(tool, threadID: currentThreadID) }
+
+    /// Saved with the open chat, as the web app does, so the web app shows it
+    /// too; with no chat open it is this device's choice, for new chats and
+    /// chats that have none of their own.
+    func setTool(_ tool: ToolSwitch, on: Bool) {
+        if let thread = currentThread {
+            guard on != isToolOn(tool, threadID: thread.id) else { return }
+            updateSettings([tool.rawValue: .bool(on)], ofThread: thread.id)
+            return
+        }
+        switch tool {
+        case .webSearch: settings.webSearchEnabled = on
+        case .code: tools.codeEnabled = on
+        case .images: tools.imagesEnabled = on
+        case .webFetch: tools.webFetchEnabled = on
+        case .mcp: tools.mcpEnabled = on
+        case .deepResearch: research.armed = on
+        }
     }
 
     /// The sandbox a chat's tools run in: the project's for a project chat,
@@ -222,24 +277,24 @@ extension ChatStore {
     /// skill let the model read that skill.
     func toolRequestFields(threadID: String, history: [ChatMessage]) -> [String: Any] {
         let retrieval = canSearchWeb ? retrievalScope(threadID: threadID) : nil
-        let codeOn = tools.codeEnabled && canRunCode
-        let code = codeToolNames
+        let codeOn = isToolOn(.code, threadID: threadID) && canRunCode
+        let code = codeToolNames(threadID: threadID)
         var names: [String] = retrieval == nil ? [] : ["search_knowledge_base"]
-        if settings.webSearchEnabled, canSearchWeb { names.append("web_search") }
+        if isToolOn(.webSearch, threadID: threadID), canSearchWeb { names.append("web_search") }
         if canSearchWeb {
             let texts = history.filter { $0.role == .user }.map(\.text)
             names += UsableSkill.toolNames(tools.skills, codeOn: codeOn, userTexts: texts)
         }
         names += code.local
-        let images = tools.imagesEnabled && canMakeImages
+        let images = isToolOn(.images, threadID: threadID) && canMakeImages
         if images, makesImagesLocally {
             if tools.localImageModelReady { names.append("generate_image") }
             if tools.localVideoModelReady { names.append("generate_video") }
         }
         // Tools the provider runs itself ride along with Studio's.
-        let hosted = (tools.webFetchEnabled && canFetchPages ? ["web_fetch"] : []) + code.hosted
+        let hosted = (isToolOn(.webFetch, threadID: threadID) && canFetchPages ? ["web_fetch"] : []) + code.hosted
             + (images && makesImagesHosted ? ["image_generation"] : [])
-        let mcp = tools.mcpEnabled && canUseMCP
+        let mcp = isToolOn(.mcp, threadID: threadID) && canUseMCP
         let mode = permissionMode(threadID: threadID)
         let account = accountChatDefaults
         guard !names.isEmpty || mcp else {
