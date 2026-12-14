@@ -248,6 +248,12 @@ first time a page uses them.
 - Xcode 16 or later, iOS 17 or later
 - A reachable Unsloth Studio server and its password
 
+What it has been run on: iPhone simulators with iOS 18, in light and dark
+mode. The iPad layout (docked sidebar, window controls on iPadOS 26, drag and
+drop), iOS 17 and iOS 26 or later were checked by reading the code and, for
+the iOS 17 scrolling path, by forcing it on iOS 18; they have not been run.
+The camera cannot be tried in a simulator.
+
 ## Build and run
 
 Open `UnslothStudio.xcodeproj`, pick a simulator, and run. There are no package
