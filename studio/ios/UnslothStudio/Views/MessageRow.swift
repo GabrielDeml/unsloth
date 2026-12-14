@@ -136,6 +136,13 @@ private struct UserMessageView: View {
     /// The same menu on the text, the photos and the files, so a message
     /// with only a photo or a file has one too.
     @ViewBuilder private var messageMenu: some View {
+        if !message.createdAtIsEstimated {
+            Section {
+                Button {} label: { Text(Self.sentLabel(message.createdAt)) }
+                    .disabled(true)
+                    .accessibilityLabel("Sent \(Self.sentLabel(message.createdAt))")
+            }
+        }
         if !message.text.isEmpty {
             Button {
                 UIPasteboard.general.string = message.text
@@ -171,6 +178,17 @@ private struct UserMessageView: View {
                 Label("Delete", systemImage: "trash")
             }
         }
+    }
+
+    /// When the message was sent, in the web app's words: "Today, 4:45 PM",
+    /// "Yesterday, 9:12 PM", then the date, with the year only when it differs.
+    private static func sentLabel(_ date: Date, now: Date = Date()) -> String {
+        let calendar = Calendar.current
+        let time = date.formatted(date: .omitted, time: .shortened)
+        if calendar.isDateInToday(date) { return "Today, \(time)" }
+        if calendar.isDateInYesterday(date) { return "Yesterday, \(time)" }
+        let style = Date.FormatStyle.dateTime.month(.abbreviated).day().hour().minute()
+        return date.formatted(calendar.isDate(date, equalTo: now, toGranularity: .year) ? style : style.year())
     }
 
     private var deleteTitle: String {
@@ -471,6 +489,13 @@ private struct AssistantMessageView: View {
                 } else if message.isEmpty {
                     TypingIndicator()
                 }
+                // Where the finished reply's speed will be.
+                if let rate = message.liveTokensPerSecond {
+                    Text(String(format: "%.1f tok/s", rate))
+                        .font(.caption.monospaced())
+                        .foregroundStyle(Theme.iconForeground)
+                        .accessibilityLabel(String(format: "%.1f tokens per second", rate))
+                }
             }
 
             if let error = message.errorText {
@@ -634,6 +659,18 @@ private struct AssistantMessageView: View {
                     app.chat.regenerate(reply: message)
                 } label: {
                     Label("Regenerate", systemImage: "arrow.clockwise")
+                }
+            }
+            // A question with audio is heard again and answered afresh, so
+            // the web app does not continue its reply.
+            if isLast, app.chat.canSend, app.chat.hasModel,
+               app.chat.messages.last(where: { $0.role == .user })?.audioClips.isEmpty != false,
+               ChatStore.continuationText(of: message, finished: true) != nil {
+                Button {
+                    app.chat.continueReply(message)
+                    Haptics.tap()
+                } label: {
+                    Label("Continue response", systemImage: "arrow.forward")
                 }
             }
             ForkFromHereButton(message: message)

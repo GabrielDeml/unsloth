@@ -448,10 +448,17 @@ private struct TranscriptView: View {
                             earlierMessagesButton(proxy)
                         }
                         let compactionNotices = chat.compactionNotices
+                        let modelSwitches = chat.modelSwitches
+                        let forkAnchorID = chat.forkAnchorID
                         // The web app's hidden character-chat turns are not drawn.
                         ForEach(chat.messages.suffix(shownCount).filter { !$0.isHiddenRoleplayTurn }) { message in
                             if let truncation = compactionNotices[message.id] {
                                 CompactionDivider(truncation: truncation)
+                            }
+                            if let change = modelSwitches[message.id] {
+                                // Sits with the question below it, not a full gap away.
+                                ModelSwitchCaption(change: change)
+                                    .padding(.bottom, -16)
                             }
                             let research = chat.researchRun(for: message)
                             if let research, !research.isTerminal {
@@ -473,6 +480,9 @@ private struct TranscriptView: View {
                                 if let research, research.canRetry {
                                     ResearchRetryButton(run: research)
                                 }
+                            }
+                            if message.id == forkAnchorID {
+                                ForkDivider()
                             }
                         }
                         if chat.openChatCompactionPending, let threadID = chat.currentThreadID {

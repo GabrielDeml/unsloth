@@ -1274,6 +1274,7 @@ final class ChatStore {
         if let seed = reply.continuation { finished.parts = seed.merged(finished.parts) }
         finished.isStreaming = false
         finished.activity = nil
+        finished.liveTokensPerSecond = nil
         finished.stats = stats
         finished.serverTimings = timings.isNull ? nil : timings
         applyContextRecords(of: reply, to: &finished)
@@ -1732,6 +1733,9 @@ struct StreamAccumulator {
     /// The status line reports waiting or prompt progress, which the first
     /// token ends; a tool's status stays until the tool is done.
     private var activityIsProgress = false
+    /// The server's decode speed for the pass being written, from its
+    /// progress frames; none while the prompt is read or a tool runs.
+    private(set) var liveRate: Double?
     /// Older turns the server left out of the model's context, merged over
     /// the reply, and where in the reply each cut happened.
     private(set) var truncation: JSONValue?
@@ -1908,10 +1912,15 @@ struct StreamAccumulator {
                 guard let processed = frame["processed"].int, let total = frame["total"].int,
                       total > cached else { break }
                 let percent = min(99, max(0, (processed - cached) * 100 / (total - cached)))
+                liveRate = nil
                 showProgress("Reading the conversation… \(percent)%")
             case "compacting":
+                liveRate = nil
                 showProgress("Condensing older messages…")
-            case "decode", "compaction_failed":
+            case "decode":
+                if let rate = frame["tok_per_s"].double, rate.isFinite, rate > 0 { liveRate = rate }
+                clearProgress()
+            case "compaction_failed":
                 clearProgress()
             default:
                 break
@@ -1953,6 +1962,7 @@ struct StreamAccumulator {
             let serverID = frame["tool_call_id"].string ?? ""
             // Time spent in tools is not thinking time.
             endThinking(at: now)
+            liveRate = nil
             let approvalID = frame["awaiting_confirmation"].bool == true ? frame["approval_id"].string : nil
             let arguments = Self.argumentsText(frame)
             if approvalID != nil {

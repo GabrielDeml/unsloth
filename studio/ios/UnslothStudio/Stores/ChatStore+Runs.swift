@@ -732,9 +732,11 @@ extension ChatStore {
         }
         reply.lastPublish = now
         let shown = reply.accumulator.shown()
-        guard reply.message.parts != shown.parts || reply.message.activity != reply.accumulator.activity else { return }
+        guard reply.message.parts != shown.parts || reply.message.activity != reply.accumulator.activity
+            || reply.message.liveTokensPerSecond != reply.accumulator.liveRate else { return }
         reply.message.parts = shown.parts
         reply.message.activity = reply.accumulator.activity
+        reply.message.liveTokensPerSecond = reply.accumulator.liveRate
         if !shown.thinkingTimes.isEmpty {
             // Blocks of thinking that have ended show their time while the reply streams.
             var stats = reply.message.stats ?? GenerationStats()
@@ -774,6 +776,7 @@ extension ChatStore {
         if reply.cursor > 0 { finished.parts = accumulator.parts(final: true) }
         finished.isStreaming = false
         finished.activity = nil
+        finished.liveTokensPerSecond = nil
         finished.unsettledRunID = nil
 
         let timings = accumulator.timings

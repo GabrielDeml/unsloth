@@ -95,7 +95,11 @@ struct ResponseDetailsSheet: View {
         NavigationStack {
             List {
                 Section {
-                    LabeledContent("Model", value: modelName ?? "Not recorded")
+                    let requested = requestedModel
+                    LabeledContent("Model", value: requested?.answered ?? modelName ?? "Not recorded")
+                    if let requested {
+                        LabeledContent("Requested", value: requested.name)
+                    }
                     if let providerName {
                         LabeledContent("Provider", value: providerName)
                     }
@@ -103,14 +107,17 @@ struct ResponseDetailsSheet: View {
                         Text(message.finishedAt ?? message.createdAt, format: .dateTime.day().month().year().hour().minute())
                     }
                 }
-                if let stats = message.stats {
-                    let rows = Self.figures(stats)
-                    if !rows.isEmpty {
-                        Section {
-                            ForEach(rows, id: \.label) { row in
-                                LabeledContent(row.label, value: row.value)
-                            }
+                let rows = figures
+                if !rows.isEmpty {
+                    Section {
+                        ForEach(rows, id: \.label) { row in
+                            LabeledContent(row.label, value: row.value)
                         }
+                    }
+                }
+                if let tools = toolsCalled {
+                    Section {
+                        LabeledContent("Tools called", value: tools)
                     }
                 }
             }
@@ -143,22 +150,91 @@ struct ResponseDetailsSheet: View {
         return "Local model"
     }
 
-    private static func figures(_ stats: GenerationStats) -> [(label: String, value: String)] {
+    /// The model asked for and the one that answered, when a provider
+    /// routed the request to another (a dated version of an alias, say).
+    /// Local replies are left out: the server names a model loaded from a
+    /// path by its public id, which is not a different model.
+    private var requestedModel: (name: String, answered: String)? {
+        guard let details = message.responseDetails, let requested = details["modelId"].string,
+              let name = ModelStamp(modelID: requested, providerType: nil).external?.modelID,
+              let answered = details["responseModelId"].string, !answered.isEmpty, name != answered else { return nil }
+        return (name, answered)
+    }
+
+    private var figures: [(label: String, value: String)] {
         var rows: [(label: String, value: String)] = []
-        if let tokens = stats.completionTokens {
+        let stats = message.stats
+        let timings = message.serverTimings ?? .null
+        if let tokens = stats?.completionTokens {
             rows.append(("Output tokens", tokens.formatted()))
         }
-        if let tokens = stats.promptTokens {
+        if let tokens = stats?.promptTokens {
             rows.append(("Prompt tokens", tokens.formatted()))
         }
-        if let rate = stats.tokensPerSecond {
+        // An explicit cache_n of 0 is not replaced by the context usage, as in the web app.
+        if let cached = timings["cache_n"].int ?? message.contextUsage?.cachedTokens, cached > 0 {
+            rows.append(("Cache hits", cached.formatted()))
+        }
+        if let written = message.contextUsage?.cacheWriteTokens, written > 0 {
+            rows.append(("Cache writes", written.formatted()))
+        }
+        if let rate = stats?.tokensPerSecond {
             rows.append(("Speed", String(format: "%.1f tok/s", rate)))
         }
-        if let seconds = stats.durationSeconds, seconds.isFinite, seconds > 0 {
+        if let first = message.streamTiming?["firstTokenTime"].double, first.isFinite, first >= 0 {
+            rows.append(("First token", first < 1000 ? "\(Int(first.rounded())) ms" : String(format: "%.2f s", first / 1000)))
+        }
+        if (timings["prompt_n"].double ?? 0) > 1, let rate = timings["prompt_per_second"].double, rate.isFinite, rate > 0 {
+            rows.append(("Prompt speed", String(format: "%.1f tok/s", rate)))
+        }
+        if let seconds = stats?.durationSeconds, seconds.isFinite, seconds > 0 {
             rows.append(("Generation time", seconds < 60
                 ? String(format: "%.1f s", seconds)
                 : "\(Int(seconds) / 60) min \(Int(seconds) % 60) s"))
         }
+        if let reason = stopReason {
+            rows.append(("Stop reason", reason))
+        }
         return rows
     }
+
+    /// How the model ended, in the web app's words; a stop by the user wins.
+    private var stopReason: String? {
+        if message.incompleteReason == "cancelled" { return "Stopped by you" }
+        switch message.stats?.finishReason {
+        case "stop": return "End of turn"
+        case "length": return "Length limit"
+        case "tool_calls", "function_call": return "Tool call"
+        case "content_filter": return "Content filter"
+        // Other early ends already have their note under the reply.
+        case let reason? where reason != message.incompleteReason: return reason
+        default: return nil
+        }
+    }
+
+    /// The tools the reply called, named as the web app names them.
+    private var toolsCalled: String? {
+        var calls: [(name: String, provenance: JSONValue?)] = []
+        for case .toolCall(let call) in message.parts where !calls.contains(where: { $0.name == call.name }) {
+            calls.append((call.name, call.provenance))
+        }
+        let recorded = message.responseDetails?["toolCalls"].array.compactMap(\.string) ?? []
+        if !recorded.isEmpty {
+            calls = recorded.map { name in (name, calls.first { $0.name == name }?.provenance) }
+        }
+        var names: [String] = []
+        for call in calls where !call.name.isEmpty {
+            let name = Self.toolLabels[call.name.lowercased()]
+                ?? ToolEnvelope.mcpTitle(toolName: call.name, provenance: call.provenance).map { "MCP: \($0)" }
+                ?? ToolSummary.readableName(call.name)
+            if !names.contains(name) { names.append(name) }
+        }
+        return names.isEmpty ? nil : names.joined(separator: ", ")
+    }
+
+    private static let toolLabels = [
+        "web_search": "Search", "web_fetch": "Fetch", "code_execution": "Code", "python": "Python",
+        "terminal": "Terminal", "edit_file": "Edit", "image_generation": "Images", "generate_image": "Images",
+        "generate_video": "Video", "search_knowledge_base": "Docs", "render_html": "Canvas",
+    ]
 }

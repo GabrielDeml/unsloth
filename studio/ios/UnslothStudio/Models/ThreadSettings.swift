@@ -317,6 +317,8 @@ struct ContextUsage: Equatable {
     var totalTokens: Int
     var contextTokens: Int?
     var cachedTokens: Int
+    /// Prompt tokens a cloud provider wrote to its cache.
+    var cacheWriteTokens = 0
     /// The model the figures belong to; another model counts differently.
     var modelID: String?
 
@@ -329,6 +331,7 @@ struct ContextUsage: Equatable {
         totalTokens = json["totalTokens"].int ?? prompt + completion
         contextTokens = json["contextTokens"].int
         cachedTokens = json["cachedTokens"].int ?? 0
+        cacheWriteTokens = json["cacheWriteTokens"].int ?? 0
         modelID = json["modelId"].string
     }
 
@@ -343,6 +346,9 @@ struct ContextUsage: Equatable {
             ?? usage["prompt_tokens_details"]["cached_tokens"].int
             ?? usage["cache_read_input_tokens"].int
             ?? 0
+        cacheWriteTokens = usage["cache_creation_input_tokens"].int
+            ?? usage["prompt_tokens_details"]["cache_write_tokens"].int
+            ?? 0
         self.modelID = modelID
     }
 
@@ -354,6 +360,7 @@ struct ContextUsage: Equatable {
             "cachedTokens": cachedTokens,
         ]
         if let contextTokens { payload["contextTokens"] = contextTokens }
+        if cacheWriteTokens > 0 { payload["cacheWriteTokens"] = cacheWriteTokens }
         if let modelID { payload["modelId"] = modelID }
         return payload
     }

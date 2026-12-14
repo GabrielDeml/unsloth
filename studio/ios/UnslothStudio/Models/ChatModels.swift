@@ -26,6 +26,9 @@ struct ChatThread: Identifiable, Equatable {
     var modelGgufVariant: String?
     /// The chat's own system prompt, sampling values and thinking settings.
     var settings: ThreadSettings?
+    /// A fork's source chat, and the last message it copied from there.
+    var forkedFromThreadID: String?
+    var forkBoundaryMessageID: String?
 
     static let untitled = "New Chat"
 
@@ -62,6 +65,8 @@ struct ChatThread: Identifiable, Equatable {
         pairID = json["pairId"].string.flatMap { $0.isEmpty ? nil : $0 }
         modelType = json["modelType"].string
         projectID = json["projectId"].string.flatMap { $0.isEmpty ? nil : $0 }
+        forkedFromThreadID = json["forkedFromThreadId"].string.flatMap { $0.isEmpty ? nil : $0 }
+        forkBoundaryMessageID = json["forkBoundaryMessageId"].string.flatMap { $0.isEmpty ? nil : $0 }
         let sleepUntil = Date(milliseconds: json["sleepUntil"].double)
         let sleepsUntilRunEnds = json["sleepEvent"].string != nil
         self.sleepUntil = sleepUntil
@@ -201,12 +206,21 @@ struct ChatMessage: Identifiable, Equatable {
     /// What the message is in a chat made with the web app's characters
     /// ("opening", "turn" or "reply"); `nil` in ordinary chats.
     var roleplayKind: String?
+    /// Imported without a real time (`metadata.createdAtEstimated`), so
+    /// `createdAt` is a guess the web app does not show.
+    var createdAtIsEstimated = false
+    /// The web app's `responseDetails` and `timing` records, read for the
+    /// details sheet only.
+    var responseDetails: JSONValue?
+    var streamTiming: JSONValue?
 
     // Transient, never persisted.
     var isStreaming = false
     var errorText: String?
     /// What the server is doing right now ("Searching the web…").
     var activity: String?
+    /// The server's latest decode speed while the reply streams.
+    var liveTokensPerSecond: Double?
 
     init(
         id: String = UUID().uuidString.lowercased(),
@@ -342,6 +356,9 @@ struct ChatMessage: Identifiable, Equatable {
         if metadata["contextTruncation"].object != nil { contextTruncation = metadata["contextTruncation"] }
         if !metadata["compactionMarkers"].array.isEmpty { compactionMarkers = metadata["compactionMarkers"] }
         roleplayKind = Self.roleplayKind(in: metadata)
+        createdAtIsEstimated = json["createdAt"].double == nil || metadata["createdAtEstimated"].bool == true
+        if metadata["responseDetails"].object != nil { responseDetails = metadata["responseDetails"] }
+        if metadata["timing"].object != nil { streamTiming = metadata["timing"] }
         let timings = metadata["serverTimings"]
         if !timings.isNull {
             serverTimings = timings
@@ -475,6 +492,7 @@ struct ChatMessage: Identifiable, Equatable {
         }
 
         var metadata: [String: Any] = ["client": "ios"]
+        if createdAtIsEstimated { metadata["createdAtEstimated"] = true }
         if let serverTimings { metadata["serverTimings"] = serverTimings.any }
         if role == .assistant, let modelStamp { metadata["modelStamp"] = modelStamp.payload }
         if let contextUsage { metadata["contextUsage"] = contextUsage.storagePayload }

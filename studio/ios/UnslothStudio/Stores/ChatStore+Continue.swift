@@ -3,9 +3,10 @@
 
 import Foundation
 
-// Continue resumes a reply that stopped early, the way the web app does: the
-// conversation goes out again with the partial reply as the last assistant
-// turn and `continue_final_message`, so the model picks up mid-sentence. The
+// Continue resumes a reply that stopped early, or extends a finished one
+// ("Continue response"), the way the web app does: the conversation goes out
+// again with the partial reply as the last assistant turn and
+// `continue_final_message`, so the model picks up mid-sentence. The
 // result is a new version of the reply (a sibling under the same question)
 // holding the partial plus the new text, so the original stays reachable.
 // Like the web app, it runs on the live stream, never as a server run.
@@ -82,9 +83,17 @@ extension ChatStore {
 
     /// The answer text a reply can be resumed from: replies with tool calls,
     /// images or files cannot be, since the resumed turn would lack them.
-    static func continuationText(of message: ChatMessage) -> String? {
-        guard message.role == .assistant, let reason = message.incompleteReason,
-              resumableReasons.contains(reason) else { return nil }
+    /// `finished` asks about a reply that ended on its own, which the web
+    /// app's "Continue response" also extends, unless it cites sources: the
+    /// new version would restart their numbering.
+    static func continuationText(of message: ChatMessage, finished: Bool = false) -> String? {
+        guard message.role == .assistant else { return nil }
+        if finished {
+            guard message.incompleteReason == nil, message.errorText == nil, message.researchRunID == nil,
+                  message.sources.isEmpty else { return nil }
+        } else {
+            guard let reason = message.incompleteReason, resumableReasons.contains(reason) else { return nil }
+        }
         var text = ""
         for part in message.parts {
             switch part {
@@ -93,13 +102,16 @@ extension ChatStore {
             default: return nil
             }
         }
+        // A spoken reply holds its audio in the text; the web app does not
+        // continue those either.
+        guard AudioPlayerTag.pieces(of: text) == nil else { return nil }
         return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
     }
 
     /// Resumes the last reply on screen as a new version of it.
     func continueReply(_ partial: ChatMessage) {
         guard canSend, hasModel, let thread = currentThread, !partial.isStreaming,
-              let text = Self.continuationText(of: partial),
+              let text = Self.continuationText(of: partial) ?? Self.continuationText(of: partial, finished: true),
               messages.last?.id == partial.id, messages.count >= 2,
               messages[messages.count - 2].role == .user, !refusesImages(in: messages) else { return }
         messages.removeLast()
