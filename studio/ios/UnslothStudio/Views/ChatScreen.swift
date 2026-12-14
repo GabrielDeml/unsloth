@@ -99,6 +99,10 @@ struct ChatScreen: View {
             .gesture(drawerGesture(width: sidebarWidth), including: docked ? .subviews : .all)
         }
         .onPreferenceChange(ChatPresentingKey.self) { childPresenting = $0 }
+        .environment(\.openChatInStudio, OpenChatInStudioAction { threadID in
+            studioThreadID = threadID
+            showStudio = true
+        })
         .background(Theme.background.ignoresSafeArea())
         .sheet(isPresented: $showModels) {
             ModelPickerSheet()

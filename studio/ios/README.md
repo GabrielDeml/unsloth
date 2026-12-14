@@ -338,8 +338,9 @@ server, is listed with a note and will not answer from the phone.
   phone. Research settings (allowed and blocked websites, MCP search
   sources, model time limit) are set in Full Studio; the phone uses what is
   saved there.
-- MCP App interactive views (ui:// results) are not shown on the phone; the
-  tool card says to open the chat in Full Studio to use them.
+- MCP App interactive views (ui:// results) are not drawn in the native chat;
+  the tool card's "Open interactive view" button opens the chat in Full
+  Studio, where the view runs.
 - The web app's "Always allow <app>" for computer use is not offered on the
   phone; every computer-use call that asks is answered on its own.
 - Audio in replies plays only while the app is open. Spoken replies are made

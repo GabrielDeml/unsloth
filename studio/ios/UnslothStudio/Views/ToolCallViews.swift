@@ -9,6 +9,7 @@ import UIKit
 /// while the server holds the call, and shows the images the call produced.
 struct ToolCallCard: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.openChatInStudio) private var openChatInStudio
     let call: ToolCall
     /// The reply is still being written, so a call without a result is running.
     let isStreaming: Bool
@@ -68,9 +69,7 @@ struct ToolCallCard: View {
                 SandboxFilesRow(files: files)
             }
             if call.name.hasPrefix("mcp__"), call.resultObject?["ui"]["resourceUri"].string != nil {
-                Text("This tool has an interactive view. Open the chat in Full Studio to use it.")
-                    .font(.footnote)
-                    .foregroundStyle(Theme.mutedForeground)
+                interactiveViewRow
             }
         }
         // A new call in this place starts with nothing known about its task.
@@ -139,6 +138,37 @@ struct ToolCallCard: View {
         case .declined: return "Not run"
         case .stopped: return "Stopped"
         case .done: return nil
+        }
+    }
+
+    // MARK: Interactive view
+
+    /// MCP App views run in the web app's sandboxed bridge, so the button
+    /// opens Full Studio at this chat, where the card shows the view.
+    @ViewBuilder
+    private var interactiveViewRow: some View {
+        if let threadID, let openChatInStudio {
+            VStack(alignment: .leading, spacing: 4) {
+                Button {
+                    openChatInStudio(threadID)
+                } label: {
+                    Label("Open interactive view", systemImage: "macwindow")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(Theme.foreground)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .frame(minHeight: 34)
+                        .background(Theme.secondary, in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens this chat in Full Studio")
+                Text("Opens in Full Studio.")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.mutedForeground)
+                    // The button's hint says the same.
+                    .accessibilityHidden(true)
+            }
         }
     }
 
@@ -718,5 +748,29 @@ private struct ZoomableImage: UIViewRepresentable {
                 scrollView.zoom(to: CGRect(origin: CGPoint(x: point.x - size.width / 2, y: point.y - size.height / 2), size: size), animated: true)
             }
         }
+    }
+}
+
+// MARK: - Full Studio
+
+/// Opens Full Studio at the chat with this id; set by the chat screen.
+/// Always equal, so the new closure each chat-screen update makes (one per
+/// streamed token) does not redraw every tool card in the transcript.
+struct OpenChatInStudioAction: Equatable {
+    let handler: (String) -> Void
+
+    func callAsFunction(_ threadID: String) { handler(threadID) }
+
+    static func == (lhs: Self, rhs: Self) -> Bool { true }
+}
+
+private struct OpenChatInStudioKey: EnvironmentKey {
+    static let defaultValue: OpenChatInStudioAction? = nil
+}
+
+extension EnvironmentValues {
+    var openChatInStudio: OpenChatInStudioAction? {
+        get { self[OpenChatInStudioKey.self] }
+        set { self[OpenChatInStudioKey.self] = newValue }
     }
 }
