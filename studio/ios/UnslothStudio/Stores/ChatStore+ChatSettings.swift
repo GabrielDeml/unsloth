@@ -356,8 +356,7 @@ extension ChatStore {
             updateSettings(["temperature": .number(value), "temperatureEdited": .bool(true)], ofThread: threadID)
         } else {
             var changes: [String: JSONValue] = ["temperatureEdited": .bool(false)]
-            if let recommended = status?.recommendedSampling["temperature"].double,
-               SamplingKey.temperature.bounds.contains(recommended) {
+            if let recommended = recommendedSampling(.temperature) {
                 changes["temperature"] = .number(recommended)
             }
             updateSettings(changes, ofThread: threadID)

@@ -800,6 +800,8 @@ struct SettingsSheet: View {
 
                 AdvancedSamplingSection()
 
+                ModelSamplingSection()
+
                 DefaultPermissionSection()
 
                 Section {

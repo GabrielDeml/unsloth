@@ -80,6 +80,28 @@ extension ChatStore {
         return updated
     }
 
+    /// The memories saved from the open chat and how many its context limit
+    /// leaves out, sized as the web app's context panel sizes them. `nil` on
+    /// a server without it, or with no saved chat open.
+    func openChatMemoryContext() async -> ChatMemoryContext? {
+        guard let threadID = currentThreadID, !openChatIsTemporary,
+              !unsyncedThreadIDs.contains(threadID) else { return nil }
+        var query = [URLQueryItem(name: "thread_id", value: threadID)]
+        if let cloudModel {
+            // The server sizes a connection chat's memory as its requests.
+            query += [
+                URLQueryItem(name: "provider_type", value: cloudModel.providerType),
+                URLQueryItem(name: "provider_id", value: cloudModel.providerID),
+                URLQueryItem(name: "model", value: cloudModel.modelID),
+            ]
+        } else {
+            query.append(URLQueryItem(name: "context_length", value: String(status?.contextLength ?? 4096)))
+        }
+        guard let json = try? await api.send("GET", "/api/chat/memory-context", query: query, timeout: 20),
+              threadID == currentThreadID else { return nil }
+        return ChatMemoryContext(json: json)
+    }
+
     /// A key for a memory added by hand, made as the web app makes it.
     nonisolated static func newMemoryKey() -> String {
         "note_" + String(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(59))

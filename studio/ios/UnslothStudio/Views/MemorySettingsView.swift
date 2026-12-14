@@ -19,6 +19,8 @@ struct MemorySettingsView: View {
     @State private var isSaving = false
     @State private var confirmClear = false
     @State private var draft: MemoryDraft?
+    /// The open chat's own memories, when it has any to show.
+    @State private var fromThisChat: ChatMemoryContext?
 
     /// Opens on the memories of `projectID`, or the personal ones.
     init(projectID: String = "") {
@@ -132,6 +134,10 @@ struct MemorySettingsView: View {
                 Text(footer(memory))
             }
 
+            if let fromThisChat, fromThisChat.enabled, !fromThisChat.savedHere.isEmpty || fromThisChat.omitted > 0 {
+                chatSection(fromThisChat)
+            }
+
             if !memory.entries.isEmpty {
                 Section {
                     Button("Delete all memories", role: .destructive) {
@@ -149,6 +155,8 @@ struct MemorySettingsView: View {
         } message: {
             Text("This removes all saved memories \(projectID.isEmpty ? "from your personal memory" : "for this project"). Your chats and custom instructions will stay. This can't be undone.")
         }
+        // Read again after each change, which may remove one of them.
+        .task(id: memory) { fromThisChat = await app.chat.openChatMemoryContext() }
         .sheet(item: $draft) { draft in
             MemoryDraftSheet(
                 draft: draft,
@@ -156,6 +164,33 @@ struct MemorySettingsView: View {
                     ? "e.g. I prefer concise answers with code examples."
                     : "e.g. This project uses FastAPI and pytest."
             ) { await save(draft, value: $0) }
+        }
+    }
+
+    /// The memories saved from the open chat, as the web app's "Memory in
+    /// this chat" lists them, and how many the chat's context leaves out.
+    private func chatSection(_ context: ChatMemoryContext) -> some View {
+        Section {
+            if context.savedHere.isEmpty {
+                Text("No current memories were last saved by this chat.")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.mutedForeground)
+            }
+            ForEach(context.savedHere) { fact in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(fact.scope == "project" ? "Project" : "Personal")
+                        .font(.caption)
+                        .foregroundStyle(Theme.mutedForeground)
+                    Text(fact.value)
+                        .textSelection(.enabled)
+                }
+            }
+        } header: {
+            Text("From this chat")
+        } footer: {
+            if context.omitted > 0 {
+                Text("\(context.omitted) \(context.omitted == 1 ? "memory is" : "memories are") left out of this chat because of its context limit.")
+            }
         }
     }
 

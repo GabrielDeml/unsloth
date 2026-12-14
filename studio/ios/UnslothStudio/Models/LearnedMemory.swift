@@ -75,3 +75,31 @@ struct LearnedMemory: Equatable {
         return keys
     }
 }
+
+/// The memories behind one chat (`/api/chat/memory-context`): those saved
+/// from it, and how many the chat's context limit leaves out.
+struct ChatMemoryContext: Equatable {
+    struct Fact: Identifiable, Equatable {
+        /// "personal" or "project".
+        let scope: String
+        let key: String
+        let value: String
+        var id: String { scope + "." + key }
+    }
+
+    /// Whether memory is used in the chat.
+    var enabled: Bool
+    var savedHere: [Fact]
+    var omitted: Int
+
+    init?(json: JSONValue) {
+        guard let status = json["status"].string, let omitted = json["omitted"].int else { return nil }
+        enabled = status == "enabled"
+        savedHere = json["saved_here"].array.compactMap { fact in
+            guard let scope = fact["scope"].string, let key = fact["key"].string,
+                  let value = fact["value"].string else { return nil }
+            return Fact(scope: scope, key: key, value: value)
+        }
+        self.omitted = omitted
+    }
+}

@@ -276,6 +276,14 @@ Native:
 - A chat a scheduled task wrote to gets an unread dot when the chat list
   refreshes, from the web app's finished-runs record
 - Drawer search also finds projects by name; tapping one starts a chat in it
+- The model list's tokens-used line opens a Context sheet: how full the window
+  is and, for a server model, what fills it (system, tools, messages, free,
+  reserved for the reply), counted by the server as the web app's breakdown is
+- Settings > This model (server models): Save for this model and Forget saved
+  sampling, stored where the web app's sampling footer stores them.
+  Recommended sampling for Qwen models follows thinking on or off
+- Settings > Memory lists the memories saved from the open chat and how many
+  the context limit leaves out
 - Deleting a chat offers the web app's "Delete files and sandbox folder"
   switch, which starts from the account's "always delete chat files"
   setting
@@ -737,6 +745,10 @@ service.
 - No message when a scheduled task finishes or fails, only the unread dot at
   the next refresh. Search finds chats and projects, not the web app's Files
   and Models tabs.
+- The Context sheet leaves out the web app's separate memory, skill and MCP
+  rows and Show prompt. There is no automatic continue when a reply stops at
+  the response length (the web app continues up to three times); use Continue
+  response.
 - Response length is per device, not per chat. A chat's seed cannot be
   handed back to this device's seed: turning Fixed seed off in This chat
   means a new seed for each reply, as a cleared seed does in the web app. A

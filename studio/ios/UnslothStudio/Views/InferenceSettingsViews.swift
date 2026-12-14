@@ -94,6 +94,97 @@ struct FastModeSection: View {
     }
 }
 
+// MARK: - Sampling saved for the model
+
+/// The web app's "Save settings" and "Forget settings" for the local model
+/// in use: the sampling values in use are saved on the server as the
+/// model's own, for every chat that doesn't set its own.
+struct ModelSamplingSection: View {
+    @Environment(AppModel.self) private var app
+    /// The model `saved` was read for, once read.
+    @State private var readFor: String?
+    @State private var saved: [SamplingKey: Double]?
+    /// The model whose server has no saved sampling to offer.
+    @State private var unavailableFor: String?
+    @State private var busy = false
+    @State private var failure: String?
+
+    var body: some View {
+        if let modelID = app.chat.samplingModelID, unavailableFor != modelID {
+            let loaded = readFor == modelID
+            let current = app.chat.samplingInUse(saved: loaded ? saved : nil)
+            let unchanged = saved.map { ChatStore.sameSampling($0, current) } ?? false
+            Section {
+                if !loaded || !unchanged {
+                    Button("Save for this model") { save(current, for: modelID) }
+                        .disabled(!loaded || busy)
+                }
+                if loaded, saved != nil {
+                    Button("Forget saved sampling", role: .destructive) { forget(for: modelID) }
+                        .disabled(busy)
+                }
+                if let failure { SettingsFailureText(text: failure) }
+            } header: {
+                Text("This model")
+            } footer: {
+                Text(footer(loaded: loaded, unchanged: unchanged))
+            }
+            .task(id: modelID) { await read(modelID) }
+        }
+    }
+
+    private func footer(loaded: Bool, unchanged: Bool) -> String {
+        let use = "Chats that don't set their own sampling use the saved values with this model, on any device."
+        guard loaded, saved != nil else { return "Saves the sampling values in use for this model. " + use }
+        return (unchanged ? "Saved for this model. " : "Changed since saved for this model. ") + use
+    }
+
+    private func read(_ modelID: String) async {
+        failure = nil
+        do {
+            let values = try await app.chat.savedModelSampling(modelID)
+            guard app.chat.samplingModelID == modelID else { return }
+            saved = values
+            readFor = modelID
+        } catch is CancellationError {
+        } catch APIError.server(let status, _) where status == 404 || status == 405 {
+            // An older server without saved sampling.
+            unavailableFor = modelID
+        } catch {
+            failure = settingsFailure(error, chat: app.chat, prefix: "Couldn't read the saved sampling. ")
+        }
+    }
+
+    private func save(_ values: [SamplingKey: Double], for modelID: String) {
+        busy = true
+        failure = nil
+        Task {
+            defer { busy = false }
+            do {
+                let stored = try await app.chat.saveModelSampling(values, for: modelID)
+                if readFor == modelID { saved = stored }
+            } catch {
+                failure = settingsFailure(error, chat: app.chat, prefix: "Couldn't save. ")
+            }
+        }
+    }
+
+    private func forget(for modelID: String) {
+        busy = true
+        failure = nil
+        let forgotten = saved
+        Task {
+            defer { busy = false }
+            do {
+                try await app.chat.forgetModelSampling(forgotten, for: modelID)
+                if readFor == modelID { saved = nil }
+            } catch {
+                failure = settingsFailure(error, chat: app.chat, prefix: "Couldn't forget the saved sampling. ")
+            }
+        }
+    }
+}
+
 // MARK: - Failures
 
 private struct SettingsFailureText: View {

@@ -86,7 +86,7 @@ struct ThisChatSettingsSection: View {
     }
 
     private var recommendedTemperature: Double {
-        chat.status?.recommendedSampling["temperature"].double ?? 0.7
+        chat.recommendedSampling(.temperature) ?? 0.7
     }
 
     /// As in the web app, a cloud model shows only what its provider takes.
@@ -131,9 +131,7 @@ struct ThisChatSettingsSection: View {
     /// else the model's recommendation, else where the Advanced slider starts.
     private func usedValue(_ key: SamplingKey) -> Double {
         if let value = chat.resolvedSettings(for: chat.currentThread).sampling[key] { return value }
-        let recommended = chat.status?.recommendedSampling[key.requestField].double
-        return recommended.flatMap { key.bounds.contains($0) && !(key == .topK && $0 < 0) ? $0 : nil }
-            ?? AdvancedSamplingSection.startingValue(key)
+        return chat.recommendedSampling(key) ?? AdvancedSamplingSection.startingValue(key)
     }
 }
 
@@ -204,10 +202,7 @@ struct AdvancedSamplingSection: View {
             get: { settings.advancedSampling[key.rawValue] != nil },
             set: { on in
                 if on {
-                    let recommended = app.chat.status?.recommendedSampling[key.requestField].double
-                    settings.advancedSampling[key.rawValue] = recommended.flatMap {
-                        key.bounds.contains($0) && !(key == .topK && $0 < 0) ? $0 : nil
-                    } ?? Self.startingValue(key)
+                    settings.advancedSampling[key.rawValue] = app.chat.recommendedSampling(key) ?? Self.startingValue(key)
                 } else {
                     settings.advancedSampling[key.rawValue] = nil
                 }
@@ -419,17 +414,30 @@ struct ContextUsageRing: View {
     }
 }
 
-/// "12K of 32K tokens used in this chat (38%)", for the model picker.
+/// "12K of 32K tokens used in this chat (38%)", for the model picker. Tap
+/// for what fills the context.
 struct ContextUsageLabel: View {
     let used: Int
     let window: Int
+    @State private var showsDetails = false
 
     var body: some View {
         let share = (Double(used) / Double(max(window, 1))).formatted(.percent.precision(.fractionLength(0)))
-        Text("\(Self.count(used)) of \(Self.count(window)) tokens used in this chat (\(share))")
+        Button {
+            showsDetails = true
+        } label: {
+            HStack(spacing: 4) {
+                Text("\(Self.count(used)) of \(Self.count(window)) tokens used in this chat (\(share))")
+                    .monospacedDigit()
+                Image(systemName: "info.circle")
+                    .accessibilityHidden(true)
+            }
             .font(.caption)
-            .monospacedDigit()
             .foregroundStyle(Double(used) / Double(max(window, 1)) > 0.85 ? Theme.destructive : Theme.mutedForeground)
+        }
+        .buttonStyle(.borderless)
+        .accessibilityHint("Shows what fills the context")
+        .sheet(isPresented: $showsDetails) { ContextDetailsSheet() }
     }
 
     private static func count(_ value: Int) -> String {
