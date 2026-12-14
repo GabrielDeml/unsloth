@@ -270,6 +270,12 @@ Native:
   automatically
 - The empty chat greets by time of day, with the account's name when the web
   profile has one
+- Select in the chat list has Mark, to mark every chosen chat read or unread
+- Settings > Archived chats has a search field and Restore all (asks first,
+  with the count)
+- A chat a scheduled task wrote to gets an unread dot when the chat list
+  refreshes, from the web app's finished-runs record
+- Drawer search also finds projects by name; tapping one starts a chat in it
 - Deleting a chat offers the web app's "Delete files and sandbox folder"
   switch, which starts from the account's "always delete chat files"
   setting
@@ -728,6 +734,9 @@ service.
   chat the phone has not listed yet does nothing. There is no share extension:
   text selected in another app cannot be shared into a chat, only files
   opened.
+- No message when a scheduled task finishes or fails, only the unread dot at
+  the next refresh. Search finds chats and projects, not the web app's Files
+  and Models tabs.
 - Response length is per device, not per chat. A chat's seed cannot be
   handed back to this device's seed: turning Fixed seed off in This chat
   means a new seed for each reply, as a cleared seed does in the web app. A

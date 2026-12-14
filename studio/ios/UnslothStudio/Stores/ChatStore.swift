@@ -397,6 +397,8 @@ final class ChatStore {
         // list, so they are read alongside it.
         async let pins: Void = loadPins()
         async let layout: Void = loadListLayout()
+        // Chats scheduled tasks wrote since the last look are marked unread.
+        async let scheduledRuns = finishedScheduledRuns()
         do {
             let json = try await api.send(
                 "GET", "/api/chat/threads",
@@ -423,6 +425,7 @@ final class ChatStore {
         }
         await pins
         await layout
+        markScheduledRunChats(await scheduledRuns)
         await refreshReplyingThreads()
     }
 

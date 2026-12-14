@@ -16,8 +16,8 @@ struct SelectionMark: View {
 }
 
 /// Takes the footer's place while chats are selected: how many, Select all,
-/// and Archive and Delete for the selection. Archived chats get Restore in
-/// place of Archive.
+/// and Archive, Mark and Delete for the selection. Archived chats get Restore
+/// in place of Archive, and no Mark.
 struct SidebarSelectionBar: View {
     let count: Int
     /// Every chat on screen is selected, so the button clears them instead.
@@ -27,6 +27,9 @@ struct SidebarSelectionBar: View {
     let onDelete: () -> Void
     var archiveTitle = "Archive"
     var archiveIcon = "archivebox"
+    /// "Mark as unread" (true) and "Mark as read" (false), as the web app's
+    /// selection menu offers them.
+    var onMarkUnread: ((Bool) -> Void)?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -50,6 +53,23 @@ struct SidebarSelectionBar: View {
             .padding(.horizontal, 18)
             HStack(spacing: 0) {
                 action(archiveTitle, icon: archiveIcon, color: Theme.foreground, perform: onArchive)
+                if let onMarkUnread {
+                    Menu {
+                        Button {
+                            onMarkUnread(false)
+                        } label: {
+                            Label("Mark as read", systemImage: "eye")
+                        }
+                        Button {
+                            onMarkUnread(true)
+                        } label: {
+                            Label("Mark as unread", systemImage: "eye.slash")
+                        }
+                    } label: {
+                        actionLabel("Mark", icon: "eye", color: Theme.foreground)
+                    }
+                    .buttonStyle(.plain)
+                }
                 action("Delete", icon: "trash", color: Theme.destructive, perform: onDelete)
             }
             .disabled(count == 0)
@@ -62,13 +82,17 @@ struct SidebarSelectionBar: View {
 
     private func action(_ title: String, icon: String, color: Color, perform: @escaping () -> Void) -> some View {
         Button(action: perform) {
-            Label(title, systemImage: icon)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(color)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .contentShape(Rectangle())
+            actionLabel(title, icon: icon, color: color)
         }
         .buttonStyle(.plain)
+    }
+
+    private func actionLabel(_ title: String, icon: String, color: Color) -> some View {
+        Label(title, systemImage: icon)
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(color)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
     }
 }

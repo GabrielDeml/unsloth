@@ -925,7 +925,8 @@ struct SettingsSheet: View {
 
 /// Chats hidden with Archive: tap one to read it without restoring it, as
 /// in the web app, or restore them to the list or delete them, one at a
-/// time or several picked after Select, as in the drawer.
+/// time, several picked after Select, as in the drawer, or every one the
+/// search shows.
 struct ArchivedChatsView: View {
     @Environment(AppModel.self) private var app
     /// Closes Settings, so the chat opened here shows.
@@ -938,6 +939,26 @@ struct ArchivedChatsView: View {
     @State private var selection: Set<String>?
     /// Shown here: the chat screen's banner is hidden behind this sheet.
     @State private var failure: String?
+    @State private var query = ""
+    /// The chats Restore all is asking about.
+    @State private var restoringAll: [ChatThread]?
+    /// Restores still being written: the chats stay listed until they end,
+    /// so Restore all waits rather than send them again.
+    @State private var restoring = 0
+
+    /// Matches every word of the search in the title or the project's name,
+    /// as the web app's archived chats do.
+    private var shown: [ChatThread] {
+        let terms = ChatSearch.terms(query)
+        guard !terms.isEmpty else { return threads }
+        return threads.filter { thread in
+            let project = app.chat.project(id: thread.projectID)?.name ?? ""
+            let haystack = ChatSearch.fold(thread.title + " " + project)
+            return terms.allSatisfy(haystack.contains)
+        }
+    }
+
+    private var isSearching: Bool { !ChatSearch.terms(query).isEmpty }
 
     var body: some View {
         List {
@@ -952,7 +973,7 @@ struct ArchivedChatsView: View {
                     }
                 }
             }
-            ForEach(threads) { thread in
+            ForEach(shown) { thread in
                 if let selection {
                     let checked = selection.contains(thread.id)
                     Button {
@@ -1006,8 +1027,13 @@ struct ArchivedChatsView: View {
                     systemImage: "archivebox",
                     description: Text("Chats you archive are kept here.")
                 )
+            } else if shown.isEmpty {
+                ContentUnavailableView.search(text: query)
             }
         }
+        .searchable(
+            text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search archived chats"
+        )
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let selection {
                 selectionBar(selection)
@@ -1022,6 +1048,22 @@ struct ArchivedChatsView: View {
                     .accessibilityLabel(selection == nil ? "Select chats" : "Cancel selection")
                 }
             }
+            if selection == nil, !shown.isEmpty {
+                ToolbarItem(placement: .bottomBar) {
+                    Button(isSearching ? "Restore results" : "Restore all") { restoringAll = shown }
+                        .disabled(restoring > 0)
+                }
+            }
+        }
+        .confirmationDialog(
+            restoringAll.map { $0.count == 1 ? "Restore 1 chat?" : "Restore \($0.count) chats?" } ?? "",
+            isPresented: Binding(get: { restoringAll != nil }, set: { if !$0 { restoringAll = nil } }),
+            titleVisibility: .visible,
+            presenting: restoringAll
+        ) { chosen in
+            Button(chosen.count == 1 ? "Restore 1 chat" : "Restore \(chosen.count) chats") { restore(chosen) }
+        } message: { chosen in
+            Text(chosen.count == 1 ? "It goes back to the chat list." : "They go back to the chat list.")
         }
         .navigationTitle("Archived chats")
         .navigationBarTitleDisplayMode(.inline)
@@ -1067,11 +1109,15 @@ struct ArchivedChatsView: View {
 
     private func selectionBar(_ selection: Set<String>) -> some View {
         let chosen = threads.filter { selection.contains($0.id) }
-        let allSelected = !threads.isEmpty && chosen.count == threads.count
+        // Select all takes the chats the search shows, as in the drawer.
+        let shownIDs = shown.map(\.id)
+        let allSelected = !shownIDs.isEmpty && shownIDs.allSatisfy(selection.contains)
         return SidebarSelectionBar(
             count: chosen.count,
             allSelected: allSelected,
-            onSelectAll: { self.selection = allSelected ? [] : Set(threads.map(\.id)) },
+            onSelectAll: {
+                self.selection = allSelected ? selection.subtracting(shownIDs) : selection.union(shownIDs)
+            },
             onArchive: {
                 self.selection = nil
                 restore(chosen)
@@ -1113,8 +1159,10 @@ struct ArchivedChatsView: View {
 
     private func restore(_ chosen: [ChatThread]) {
         failure = nil
+        restoring += 1
         Task {
             let restored = await app.chat.unarchive(chosen)
+            restoring -= 1
             remove(restored)
             guard restored.count < chosen.count else { return }
             failure = chosen.count == 1

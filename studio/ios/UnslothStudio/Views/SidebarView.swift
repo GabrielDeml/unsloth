@@ -35,6 +35,8 @@ struct SidebarView: View {
     /// Projects showing all their chats, not only the newest few.
     @State private var expandedProjects = Set<String>()
     @State private var showsAllProjects = false
+    /// Search shows every matching project, not only the first few.
+    @State private var showsAllProjectHits = false
     /// The rows picked after Select, by row id; nil while not selecting.
     @State private var selection: Set<String>?
     @ScaledMetric(relativeTo: .caption) private var unreadDotSize: CGFloat = 8
@@ -113,6 +115,17 @@ struct SidebarView: View {
             SidebarRow.rows(from: chat.listedThreads).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }
         )
         return chat.search.hits.compactMap { hit in byID[hit.rowID].map { ($0, hit.snippet) } }
+    }
+
+    /// Projects whose name has every word of the search, most recently used
+    /// first, as the web app's search finds them.
+    private var projectHits: [ChatProject] {
+        let terms = ChatSearch.terms(query)
+        guard !terms.isEmpty else { return [] }
+        return ChatProject.byActivity(chat.projects, threads: chat.listedThreads).filter { project in
+            let name = ChatSearch.fold(project.name)
+            return terms.allSatisfy(name.contains)
+        }
     }
 
     var body: some View {
@@ -264,6 +277,10 @@ struct SidebarView: View {
             },
             onDelete: {
                 deleting = ChatDeletion(rows: chosen)
+            },
+            onMarkUnread: { unread in
+                self.selection = nil
+                chat.setUnread(chosen.flatMap(\.panes), unread)
             }
         )
     }
@@ -333,8 +350,75 @@ struct SidebarView: View {
         .refreshable { await chat.refreshThreads() }
     }
 
+    /// Matching projects lead, under their own title, while not selecting.
     @ViewBuilder
     private var searchResults: some View {
+        let projects = selection == nil ? projectHits : []
+        if projects.isEmpty {
+            chatResults
+        } else {
+            Section {
+                ForEach(showsAllProjectHits ? projects : Array(projects.prefix(Self.projectLimit))) { project in
+                    projectHit(project)
+                }
+                if projects.count > Self.projectLimit {
+                    showMore(showsAll: showsAllProjectHits, indent: 12) {
+                        withAnimation(.snappy(duration: 0.2)) { showsAllProjectHits.toggle() }
+                    }
+                }
+            } header: {
+                groupTitle("Projects")
+            }
+            .listSectionSeparator(.hidden)
+            Section {
+                chatResults
+            } header: {
+                groupTitle("Chats")
+            }
+            .listSectionSeparator(.hidden)
+        }
+    }
+
+    /// Opens the project: a new chat in it, as the web app's search does.
+    private func projectHit(_ project: ChatProject) -> some View {
+        let selected = chat.newChatProject?.id == project.id
+        return Button {
+            chat.newChat(inProject: project.id)
+            onSelect()
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "folder")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.iconForeground)
+                    .accessibilityHidden(true)
+                Text(project.name)
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.foreground)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(minHeight: 40)
+            .background(
+                selected ? Theme.accent : Color.clear,
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            )
+            .contentShape(Rectangle())
+            .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .hoverEffect(.highlight)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Project \(project.name)")
+        .accessibilityHint("Starts a new chat in the project")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .listRowInsets(EdgeInsets(top: 1, leading: 8, bottom: 1, trailing: 8))
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
+    }
+
+    @ViewBuilder
+    private var chatResults: some View {
         let results = searchRows
         ForEach(results, id: \.row.id) { result in
             row(for: result.row, snippet: result.snippet)
