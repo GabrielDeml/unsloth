@@ -846,8 +846,10 @@ server. These have not been run:
   with a setup code, the forced password change and the username field of
   a multi-user server were checked.) Also the notice for a chat whose
   cloud model is no longer offered.
-- Fast mode and per-provider sampling against a real provider, a video a
-  tool wrote playing in its card, and a preset that carries load settings.
+- Fast mode and per-provider sampling against a real provider, and a
+  preset that carries load settings.
+- Opening a document from the sources listed in a Deep Research run's
+  activity sheet.
 - The camera (the simulator has none), drag and drop from another app, and
   recording from a microphone. An attached audio file was sent and stored
   correctly, but the test model's runtime refused audio, so no answer to a
