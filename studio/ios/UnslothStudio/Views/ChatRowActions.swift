@@ -9,6 +9,8 @@ import SwiftUI
 struct ChatMoveMenu: View {
     let chat: ChatStore
     let row: SidebarRow
+    /// Asks for the name of a new section to move the chat into.
+    let onNewSection: () -> Void
 
     var body: some View {
         let thread = row.thread
@@ -19,7 +21,9 @@ struct ChatMoveMenu: View {
             .filter { $0.id != currentProject }
             .prefix(12)
         let canMove = chat.canMoveToProject(thread)
-        if !sections.isEmpty || (!chat.projects.isEmpty && canMove) {
+        // A server that keeps sections can take a new one.
+        let hasSections = chat.sidebarSections.confirmed != nil
+        if hasSections || (!chat.projects.isEmpty && canMove) {
             let currentSection = chat.sidebarSections.sectionID(forRow: thread.rowID)
             Menu {
                 if !chat.projects.isEmpty, canMove {
@@ -44,8 +48,11 @@ struct ChatMoveMenu: View {
                         }
                     }
                 }
-                if !sections.isEmpty {
+                if hasSections {
                     Section("Sections") {
+                        Button(action: onNewSection) {
+                            Label("New section…", systemImage: "plus")
+                        }
                         ForEach(sections) { section in
                             Button {
                                 chat.move(thread, toSection: section.id)

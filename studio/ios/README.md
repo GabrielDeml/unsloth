@@ -61,7 +61,11 @@ Native:
   regenerate title, and an archived-chats screen (Settings) to restore them
 - Sections made in the web app show in the chat list between Pinned and the
   date groups and fold away when their title is tapped. A chat's menu
-  (Move to) moves it into a section or a project, or takes it out
+  (Move to) moves it into a section or a project, or takes it out, and
+  "New section…" there makes a section and moves the chat into it. A long
+  press on a section's title renames it, moves it up or down, or removes it
+  (its chats go back to the chat list). Edits from the phone and the web
+  app merge on the server
 - Projects show in the chat list between the sections and the date groups:
   the five most recently used, then "Show more", each with its newest chats.
   The pencil beside a project starts a chat in it, so the project's
@@ -491,8 +495,12 @@ server, is listed with a note and will not answer from the phone.
   lock-screen or Now Playing controls.
 - Character chats can be read but not continued: their replies are written
   from character cards, persona and lorebook, which only the web app builds.
-- Sections, knowledge bases, skills, the global system prompt and AGENTS.md
+- Knowledge bases, skills, the global system prompt and AGENTS.md
   are created and edited in the web app (Full Studio); the phone uses them.
+- The phone lists only sections that hold a chat, so an empty section is
+  renamed or removed in the web app. A section's sort, Mark all as read,
+  New chat in a section and hiding a section are set there too. Removing a
+  section on the phone asks first; there is no Undo as in the web app.
 - One queued message per chat. Its photos and documents are kept in memory
   only: after a relaunch only its text is back in the field, unsent.
 - An attached file reaches python only if it finished uploading before you

@@ -23,6 +23,8 @@ struct SidebarView: View {
     @State private var namingProject: ProjectNaming?
     @State private var deletingProject: ChatProject?
     @State private var projectDetails: ChatProject?
+    @State private var namingSection: SectionNaming?
+    @State private var removingSection: SidebarSections.Section?
     /// The row whose custom sleep time is being picked.
     @State private var choosingSleepTime: SidebarRow?
     /// The Sleeping group starts folded, as in the web app.
@@ -163,6 +165,7 @@ struct SidebarView: View {
             // The new project leads the list; make sure it shows.
             collapsedSections.remove(Self.projectsGroupID)
         }
+        .sectionDialogs(chat: chat, naming: $namingSection, removing: $removingSection)
         .sheet(item: $projectDetails) { ProjectDetailsSheet(project: $0) }
         .presentsOverChat(projectDetails != nil)
     }
@@ -369,8 +372,9 @@ struct SidebarView: View {
             .listRowBackground(Color.clear)
         }
         let groups = self.groups
+        let sectionIDs = groups.leading.compactMap(\.sectionID)
         ForEach(groups.leading) { group in
-            groupSection(group)
+            groupSection(group, among: sectionIDs)
         }
         // A server with projects keeps the group, so one can be made here.
         if !groups.projects.isEmpty || chat.hasProjects {
@@ -436,7 +440,9 @@ struct SidebarView: View {
         ChatWakeButton(chat: chat, row: row)
     }
 
-    private func groupSection(_ group: ChatGroup) -> some View {
+    /// `sectionIDs` are the sections the list shows, in order, for Move up
+    /// and Move down.
+    private func groupSection(_ group: ChatGroup, among sectionIDs: [String] = []) -> some View {
         let collapsed = group.sectionID.map(collapsedSections.contains) ?? false
         return Section {
             if !collapsed {
@@ -447,11 +453,49 @@ struct SidebarView: View {
         } header: {
             if let sectionID = group.sectionID {
                 SidebarFoldingHeader(title: group.title, collapsed: collapsed) { toggle(sectionID, in: &collapsedSections) }
+                    .contextMenu {
+                        if selection == nil {
+                            sectionMenu(sectionID, among: sectionIDs)
+                        }
+                    }
             } else {
                 groupTitle(group.title)
             }
         }
         .listSectionSeparator(.hidden)
+    }
+
+    /// A section's long-press menu, as the web app's section options.
+    @ViewBuilder
+    private func sectionMenu(_ sectionID: String, among sectionIDs: [String]) -> some View {
+        if let section = chat.sidebarSections.sections.first(where: { $0.id == sectionID }),
+           let index = sectionIDs.firstIndex(of: sectionID) {
+            Button {
+                namingSection = SectionNaming(renaming: section)
+            } label: {
+                Label("Rename", systemImage: "pencil")
+            }
+            if index > 0 {
+                Button {
+                    chat.moveSection(sectionID, to: sectionIDs[index - 1], below: false)
+                } label: {
+                    Label("Move up", systemImage: "arrow.up")
+                }
+            }
+            if index < sectionIDs.count - 1 {
+                Button {
+                    chat.moveSection(sectionID, to: sectionIDs[index + 1], below: true)
+                } label: {
+                    Label("Move down", systemImage: "arrow.down")
+                }
+            }
+            Divider()
+            Button(role: .destructive) {
+                removingSection = section
+            } label: {
+                Label("Remove section", systemImage: "trash")
+            }
+        }
     }
 
     /// The projects, each with its newest chats and a button that starts a
@@ -709,7 +753,7 @@ struct SidebarView: View {
                     }
                 }
                 ChatSleepItems(chat: chat, row: row, replying: isReplying) { choosingSleepTime = row }
-                ChatMoveMenu(chat: chat, row: row)
+                ChatMoveMenu(chat: chat, row: row) { namingSection = SectionNaming(for: thread) }
                 Button {
                     renaming = ChatRename(row)
                 } label: {

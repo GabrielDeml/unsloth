@@ -16,6 +16,7 @@ struct ChatActionsMenu: View {
     @State private var renaming: ChatRename?
     @State private var deleting: ChatDeletion?
     @State private var choosingSleepTime: SidebarRow?
+    @State private var namingSection: SectionNaming?
     /// The open chat's memory switch; `nil` hides it.
     @State private var memoryOn: Bool?
 
@@ -31,6 +32,7 @@ struct ChatActionsMenu: View {
             }
         }
         .chatRowDialogs(chat: chat, renaming: $renaming, deleting: $deleting, choosingSleepTime: $choosingSleepTime)
+        .sectionDialogs(chat: chat, naming: $namingSection)
         .task(id: [chat.currentThread?.id, String(chat.accountMemoryChanges)]) {
             memoryOn = nil
             guard let id = chat.currentThread?.id else { return }
@@ -121,7 +123,7 @@ struct ChatActionsMenu: View {
                     Label("Rename", systemImage: "pencil")
                 }
                 .disabled(!onServer)
-                ChatMoveMenu(chat: chat, row: row)
+                ChatMoveMenu(chat: chat, row: row) { namingSection = SectionNaming(for: thread) }
                 ChatSleepItems(chat: chat, row: row, replying: row.panes.contains { replying.contains($0.id) }) {
                     choosingSleepTime = row
                 }
