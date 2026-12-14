@@ -151,7 +151,9 @@ Native:
   answer with a picture, shown on a "Made an image" card
 - Deep research in the Tools menu (with a model that runs Studio's tools):
   when the model hands your question to Deep Research, the reply becomes a
-  research card. Review the plan and start or cancel it, watch what it
+  research card. Review the plan, edit it (its title and each step's title
+  and search query; add, remove or reorder steps) and start or cancel it,
+  watch what it
   searches and reads, stop it at any time, and retry a stopped or failed
   run. The run continues on the server with the app closed and is picked up
   again when you reopen the chat. The finished report and its sources are
@@ -418,8 +420,9 @@ server, is listed with a note and will not answer from the phone.
   that can compact on demand or a local model that supports tools, and not
   while a reply is running. The request is kept for the current session
   only.
-- Deep Research plans can be approved or cancelled but not edited on the
-  phone. Research settings (allowed and blocked websites, MCP search
+- An edited Deep Research plan is kept on the phone until it is approved,
+  so it is lost if the app is closed first. Research settings (allowed and
+  blocked websites, MCP search
   sources, model time limit) are set in Full Studio; the phone uses what is
   saved there.
 - MCP App interactive views (ui:// results) are not drawn in the native chat;

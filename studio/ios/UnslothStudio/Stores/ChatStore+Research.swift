@@ -30,6 +30,8 @@ final class ChatResearch {
     var spentThreadIDs = Set<String>()
     /// Runs with an approve, stop or retry request on its way.
     var pendingRunIDs = Set<String>()
+    /// Plans edited here and not yet approved, by run id.
+    var planDrafts: [String: ResearchPlanDraft] = [:]
 
     /// Event readers, by run id.
     @ObservationIgnored var followers: [String: Task<Void, Never>] = [:]
@@ -288,6 +290,10 @@ extension ChatStore {
     private func adoptResearch(_ run: ResearchRun) {
         if let known = research.runs[run.id], !run.isNewer(than: known) { return }
         if research.runs[run.id] != run { research.runs[run.id] = run }
+        if let draft = research.planDrafts[run.id],
+           draft.revision != run.planRevision || run.status != "awaiting_approval" {
+            research.planDrafts[run.id] = nil
+        }
         if run.isTerminal {
             research.activity[run.id] = nil
             if run.spendsChat {
@@ -404,6 +410,7 @@ extension ChatStore {
         research.followers[id] = nil
         research.runs[id] = nil
         research.activity[id] = nil
+        research.planDrafts[id] = nil
     }
 
     /// The run or its chat was deleted, or the session ended.
@@ -417,11 +424,40 @@ extension ChatStore {
 
     // MARK: Plan, stop and retry
 
-    /// Starts the research with the plan as the server wrote it.
+    /// The plan edited here for the run's current plan, if any.
+    func researchPlanDraft(for run: ResearchRun) -> ResearchPlanDraft? {
+        research.planDrafts[run.id].flatMap { $0.revision == run.planRevision ? $0 : nil }
+    }
+
+    /// Keeps an edited plan for the approval; one equal to the server's is
+    /// no edit. False when the plan it edits is no longer the one to approve.
+    func saveResearchPlanDraft(_ draft: ResearchPlanDraft, runID: String) -> Bool {
+        guard let run = research.runs[runID], run.status == "awaiting_approval",
+              draft.revision == run.planRevision else { return false }
+        research.planDrafts[runID] = draft == ResearchPlanDraft(run) ? nil : draft
+        return true
+    }
+
+    /// Starts the research with the plan as the server wrote it or, as in
+    /// the web app, saves the plan edited here first and approves that.
     func approveResearch(_ run: ResearchRun) {
-        guard let hash = run.planHash else { return }
-        performResearchAction(run, "approve", body: ["planRevision": run.planRevision, "planHash": hash],
-                              failure: "Couldn't start the research. ")
+        guard let draft = researchPlanDraft(for: run) else {
+            guard let hash = run.planHash else { return }
+            performResearchAction(run, "approve", body: ["planRevision": run.planRevision, "planHash": hash],
+                                  failure: "Couldn't start the research. ")
+            return
+        }
+        let session = self.session
+        performResearchAction(run, "approve", failure: "Couldn't start the research. ") { [self] in
+            let json = try await api.send(
+                "PUT", "/api/chat/research-runs/\(Self.pathComponent(run.id))/plan",
+                body: ["plan": draft.json, "expectedRevision": run.planRevision], timeout: 30
+            )
+            guard session == self.session else { throw CancellationError() }
+            guard let saved = ResearchRun(json: json), let hash = saved.planHash else { throw APIError.invalidResponse }
+            adoptResearch(saved)
+            return ["planRevision": saved.planRevision, "planHash": hash]
+        }
     }
 
     func stopResearch(_ run: ResearchRun) {
@@ -446,11 +482,21 @@ extension ChatStore {
     }
 
     private func performResearchAction(_ run: ResearchRun, _ action: String, body: [String: Any]?, failure: String) {
+        performResearchAction(run, action, failure: failure) { body }
+    }
+
+    /// Sends a run's action with the body `prepare` makes, which may send
+    /// its own request first.
+    private func performResearchAction(
+        _ run: ResearchRun, _ action: String, failure: String,
+        prepare: @escaping () async throws -> [String: Any]?
+    ) {
         guard research.pendingRunIDs.insert(run.id).inserted else { return }
         let session = self.session
         Task {
             defer { if session == self.session { research.pendingRunIDs.remove(run.id) } }
             do {
+                let body = try await prepare()
                 let json = try await api.send(
                     "POST", "/api/chat/research-runs/\(Self.pathComponent(run.id))/\(action)", body: body, timeout: 30
                 )
@@ -479,6 +525,7 @@ extension ChatStore {
         research.activity = [:]
         research.spentThreadIDs = []
         research.pendingRunIDs = []
+        research.planDrafts = [:]
         research.supported = true
     }
 }

@@ -32,6 +32,8 @@ struct ResearchRun: Equatable, Sendable {
     var planSteps: [Step] = []
     var planRevision: Int
     var planHash: String?
+    /// How many steps an edited plan may have.
+    var maxPlanSteps: Int
     var actions: [Action] = []
     /// Web pages and documents the run has gathered.
     var sourceCount: Int
@@ -57,6 +59,7 @@ struct ResearchRun: Equatable, Sendable {
         }
         planRevision = json["planRevision"].int ?? 0
         planHash = json["planHash"].string
+        maxPlanSteps = min(json["config"]["budgets"]["maxSteps"].int ?? ResearchPlanDraft.stepLimit, ResearchPlanDraft.stepLimit)
         actions = json["steps"].array.compactMap { step in
             guard let position = step["position"].int else { return nil }
             return Action(
@@ -176,6 +179,49 @@ struct ResearchEvent: Sendable {
         run = ResearchRun(json: frame["run"])
         phase = frame["phase"].string
         label = frame["label"].string
+    }
+}
+
+// MARK: - Editing the plan
+
+/// The plan as the user edited it before approving, as the web app's plan
+/// review: the title and each step's title and search query, in order.
+struct ResearchPlanDraft: Equatable, Sendable {
+    /// The server's `ResearchPlan` limits, in Unicode scalars.
+    static let titleLimit = 200
+    static let queryLimit = 500
+    static let stepLimit = 30
+
+    var title: String
+    var steps: [ResearchRun.Step]
+    /// The plan revision it edits: a plan the server replaced drops it.
+    var revision: Int
+
+    init(_ run: ResearchRun) {
+        title = run.planTitle ?? ""
+        steps = run.planSteps
+        revision = run.planRevision
+    }
+
+    init(title: String, steps: [ResearchRun.Step], revision: Int) {
+        self.title = title
+        self.steps = steps
+        self.revision = revision
+    }
+
+    /// The server takes no empty title or query.
+    var isComplete: Bool {
+        !Self.isBlank(title) && !steps.isEmpty
+            && !steps.contains { Self.isBlank($0.title) || Self.isBlank($0.query) }
+    }
+
+    /// The body of `PUT /api/chat/research-runs/{id}/plan`'s `plan`.
+    var json: [String: Any] {
+        ["title": title, "steps": steps.map { ["title": $0.title, "query": $0.query] }]
+    }
+
+    private static func isBlank(_ text: String) -> Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 }
 

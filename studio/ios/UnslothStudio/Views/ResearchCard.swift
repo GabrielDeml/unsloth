@@ -9,6 +9,7 @@ import SwiftUI
 struct ResearchCard: View {
     @Environment(AppModel.self) private var app
     let run: ResearchRun
+    @State private var editingPlan = false
 
     private var chat: ChatStore { app.chat }
     private var isPending: Bool { chat.research.pendingRunIDs.contains(run.id) }
@@ -54,16 +55,34 @@ struct ResearchCard: View {
     // MARK: Plan
 
     private var plan: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if let title = run.planTitle {
-                Text(title)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(Theme.foreground)
+        let draft = chat.researchPlanDraft(for: run)
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                if let title = draft?.title ?? run.planTitle {
+                    Text(title)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(Theme.foreground)
+                }
+                Spacer(minLength: 0)
+                if run.planHash != nil {
+                    Button { editingPlan = true } label: {
+                        Label("Edit", systemImage: "pencil")
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(Theme.primary)
+                            .padding(.vertical, 4)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isPending)
+                    .accessibilityLabel("Edit plan")
+                }
             }
-            Text("Research starts only after you approve the plan.")
+            Text(draft == nil
+                 ? "Research starts only after you approve the plan."
+                 : "Edited. Research starts with your changes once you approve.")
                 .font(.footnote)
                 .foregroundStyle(Theme.mutedForeground)
-            ForEach(Array(run.planSteps.enumerated()), id: \.offset) { index, step in
+            ForEach(Array((draft?.steps ?? run.planSteps).enumerated()), id: \.offset) { index, step in
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text("\(index + 1)")
                         .font(.footnote.weight(.semibold).monospacedDigit())
@@ -88,6 +107,10 @@ struct ResearchCard: View {
             }
             .buttonStyle(.plain)
             .disabled(isPending)
+        }
+        .sheet(isPresented: $editingPlan) {
+            ResearchPlanEditor(start: chat.researchPlanDraft(for: run) ?? ResearchPlanDraft(run),
+                               runID: run.id, maxSteps: run.maxPlanSteps)
         }
     }
 
@@ -143,6 +166,146 @@ struct ResearchCard: View {
             .foregroundStyle(primary ? Theme.primaryForeground : Theme.foreground)
             .background(primary ? Theme.primary : Theme.secondary, in: Capsule())
             .opacity(isPending ? 0.5 : 1)
+    }
+}
+
+/// Edits a plan awaiting approval as the web app's plan review does: its
+/// title, and each step's title and search query, which can be moved,
+/// removed and added. Save keeps the edit; approving sends it.
+struct ResearchPlanEditor: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+
+    let runID: String
+    let maxSteps: Int
+
+    private struct EditedStep: Identifiable {
+        let id = UUID()
+        var title: String
+        var query: String
+    }
+
+    @State private var original: ResearchPlanDraft
+    @State private var title: String
+    @State private var steps: [EditedStep]
+    @State private var error: String?
+
+    init(start: ResearchPlanDraft, runID: String, maxSteps: Int) {
+        self.runID = runID
+        self.maxSteps = maxSteps
+        _original = State(initialValue: start)
+        _title = State(initialValue: start.title)
+        _steps = State(initialValue: start.steps.map { EditedStep(title: $0.title, query: $0.query) })
+    }
+
+    private var draft: ResearchPlanDraft {
+        ResearchPlanDraft(
+            title: title,
+            steps: steps.map { ResearchRun.Step(title: $0.title, query: $0.query) },
+            revision: original.revision
+        )
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let error {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.destructive)
+                }
+                Section("Title") {
+                    TextField("Plan title", text: limited($title, ResearchPlanDraft.titleLimit), axis: .vertical)
+                }
+                ForEach(Array(steps.enumerated()), id: \.element.id) { index, step in
+                    Section {
+                        TextField("Step title", text: field(step.id, \.title, ResearchPlanDraft.titleLimit), axis: .vertical)
+                        TextField("Search query", text: field(step.id, \.query, ResearchPlanDraft.queryLimit), axis: .vertical)
+                            .font(.subheadline)
+                    } header: {
+                        HStack {
+                            Text("Step \(index + 1)")
+                            Spacer()
+                            stepMenu(index)
+                        }
+                    }
+                }
+                Section {
+                    Button {
+                        steps.append(EditedStep(title: "New research step", query: ""))
+                    } label: {
+                        Label("Add step", systemImage: "plus")
+                    }
+                    .disabled(steps.count >= maxSteps)
+                } footer: {
+                    if !draft.isComplete {
+                        Text("The plan and each step need a title, and each step a search query.")
+                    }
+                }
+            }
+            .navigationTitle("Edit plan")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save", action: save)
+                        .disabled(!draft.isComplete)
+                }
+            }
+        }
+        .interactiveDismissDisabled(draft != original)
+    }
+
+    private func stepMenu(_ index: Int) -> some View {
+        Menu {
+            Button("Move up", systemImage: "arrow.up") { move(index, by: -1) }
+                .disabled(index == 0)
+            Button("Move down", systemImage: "arrow.down") { move(index, by: 1) }
+                .disabled(index == steps.count - 1)
+            Button("Remove step", systemImage: "trash", role: .destructive) {
+                steps.remove(at: index)
+            }
+            .disabled(steps.count == 1)
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .font(.body)
+                .frame(minWidth: 32, minHeight: 32)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Step \(index + 1) actions")
+    }
+
+    private func move(_ index: Int, by offset: Int) {
+        let target = index + offset
+        guard steps.indices.contains(index), steps.indices.contains(target) else { return }
+        steps.swapAt(index, target)
+    }
+
+    /// Typing stops at the server's limit for the field.
+    private func limited(_ text: Binding<String>, _ limit: Int) -> Binding<String> {
+        Binding(get: { text.wrappedValue }, set: { text.wrappedValue = ResearchRequest.clipped($0, to: limit) })
+    }
+
+    /// A step's field found by the step's id, so a removed step's field
+    /// writes nowhere instead of to the wrong step.
+    private func field(_ id: UUID, _ key: WritableKeyPath<EditedStep, String>, _ limit: Int) -> Binding<String> {
+        Binding(
+            get: { steps.first { $0.id == id }?[keyPath: key] ?? "" },
+            set: { value in
+                guard let index = steps.firstIndex(where: { $0.id == id }) else { return }
+                steps[index][keyPath: key] = ResearchRequest.clipped(value, to: limit)
+            }
+        )
+    }
+
+    private func save() {
+        if app.chat.saveResearchPlanDraft(draft, runID: runID) {
+            dismiss()
+        } else {
+            error = "The plan changed or was approved elsewhere, so this edit can't be kept."
+        }
     }
 }
 
