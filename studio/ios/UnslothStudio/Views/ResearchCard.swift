@@ -275,6 +275,8 @@ struct ResearchPlanEditor: View {
                 .contentShape(Rectangle())
         }
         .accessibilityLabel("Step \(index + 1) actions")
+        // A list header capitalises its text, and the menu's items with it.
+        .textCase(nil)
     }
 
     private func move(_ index: Int, by offset: Int) {

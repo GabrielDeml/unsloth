@@ -234,7 +234,8 @@ Native:
   the web app approves or runs automatically); until the account has been
   read, every call asks
 - A reply on the live stream (tools, photos) is saved every 8 seconds while
-  it is written, as in the web app; one cut off by quitting the app reopens
+  it is written and when you leave the app, as in the web app; one cut off
+  by quitting the app reopens
   as interrupted, with Continue, on the phone and in the web app
 - A failed reply shows its error inside the reply; the banner repeats it only
   when that reply is not on screen
@@ -490,9 +491,8 @@ server, is listed with a note and will not answer from the phone.
   the phone lifts the tool-call limit to its maximum.
 - Messages whose save failed are kept in memory only: quitting the app,
   signing out or switching servers before they are saved loses them.
-  Quitting the app or a crash during a live-stream reply (tools, photos)
-  loses up to its last 8 seconds; unlike the web app, the phone does not save
-  an extra copy when it leaves the foreground.
+  A crash during a live-stream reply (tools, photos) loses up to its last
+  8 seconds; leaving the app saves what has been written so far.
 - The model status is not polled while the app is open: a model swapped on
   another device keeps its old name here until a reply fails, the app
   returns to the foreground or the model list is opened.

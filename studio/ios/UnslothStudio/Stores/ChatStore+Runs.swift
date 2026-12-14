@@ -500,15 +500,22 @@ extension ChatStore {
         if !outcome.cancelled { notifyIfAway(reply, finished: finished) }
     }
 
-    /// Saves a live stream's reply every few seconds while it streams, as
-    /// the web app does, so quitting the app or a crash keeps what was
-    /// written. Each copy is marked interrupted, which is how the reply
-    /// reopens on either app if its final save never comes.
+    /// Saves a live stream's reply every few seconds while it streams, and
+    /// when the app leaves the foreground, as the web app does, so quitting
+    /// the app or a crash keeps what was written. Each copy is marked
+    /// interrupted, which is how the reply reopens on either app if its
+    /// final save never comes.
     private func saveWhileStreaming(_ reply: ReplyFollower, seeded: [MessagePart]?) -> Task<Void, Never> {
         Task { [weak self] in
             var saved: [MessagePart]?
+            var asked = self?.liveSaveRequests ?? 0
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(8))
+                // Eight seconds, or sooner when the app leaves the foreground.
+                for _ in 0..<8 {
+                    try? await Task.sleep(for: .seconds(1))
+                    guard !Task.isCancelled, let now = self?.liveSaveRequests else { return }
+                    if now != asked { asked = now; break }
+                }
                 guard !Task.isCancelled, let self, self.replies[reply.assistantID] === reply,
                       !self.deletedThreadIDs.contains(reply.threadID) else { return }
                 let parts = reply.accumulator.parts(final: true)

@@ -76,6 +76,9 @@ final class ChatStore {
     /// Live-stream replies the server holds only as a copy saved while they
     /// streamed, so their final copy in `unsavedMessages` still wins.
     @ObservationIgnored var partlySavedReplyIDs = Set<String>()
+    /// Raised when the app leaves the foreground: live streams save their
+    /// reply right away instead of at their next interval.
+    @ObservationIgnored var liveSaveRequests = 0
     let branchHeads = BranchHeads()
 
     /// A user-facing error for the banner; cleared by the view.
