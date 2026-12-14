@@ -29,8 +29,10 @@ Native:
 - Preview for HTML code blocks in a finished reply: the page runs in a
   sandboxed view with no network access and no access to the app's sign-in;
   a link opens in Safari only after you confirm the site
-- SVG code blocks in a finished reply get the same Preview: the picture is
-  drawn as an image, so scripts in it never run
+- SVG code blocks in a finished reply show their picture under the block,
+  as in the web app, and get the same Preview (tapping the picture opens
+  it). The picture is drawn off screen as an image, with no network access
+  and no access to the app's sign-in, so scripts in it never run
 - Replies and messages that start in Arabic, Hebrew, Persian or another
   right-to-left script read from the right, block by block, as in the web
   app; code, math and table columns stay left to right
@@ -468,8 +470,12 @@ server, is listed with a note and will not answer from the phone.
 - The model status is not polled while the app is open: a model swapped on
   another device keeps its old name here until a reply fails, the app
   returns to the foreground or the model list is opened.
-- SVG pictures appear only in the Preview sheet, not under the code block
-  as in the web app. Footnote numbers cannot be tapped. In a list that mixes
+- The picture under an SVG code block sits in a card of fixed height rather
+  than at its own size. As in the web app, an SVG with scripts, event
+  handlers, foreignObject, iframe, embed or object gets no picture there,
+  only the Preview button; so does one over 100 KB. A picture that fails to
+  draw is not tried again until the app restarts.
+- Footnote numbers cannot be tapped. In a list that mixes
   directions every item follows the list's direction. HTML tags with
   attributes are shown as written. Copy as Markdown puts a space where a
   cell had a line break.

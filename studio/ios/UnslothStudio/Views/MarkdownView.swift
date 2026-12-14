@@ -225,6 +225,25 @@ struct CodeBlockView: View {
     @ScaledMetric(relativeTo: .footnote) private var codeSize: CGFloat = 13.5
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            block
+            // Under the block, as in the web app; tapping it opens the Preview.
+            if !isReplyStreaming, SVGPicture.canDraw(language: language, code: code) {
+                SVGPictureView(source: code) { previewing = true }
+                    .id(code)
+            }
+        }
+        .sheet(isPresented: $previewing) {
+            if HTMLPreview.isSVG(language: language, code: code) {
+                HTMLPreviewSheet(html: HTMLPreview.svgPage(code), title: "SVG preview")
+            } else {
+                HTMLPreviewSheet(html: code)
+            }
+        }
+        .presentsOverChat(previewing)
+    }
+
+    private var block: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text(language.isEmpty ? "code" : language)
@@ -278,14 +297,6 @@ struct CodeBlockView: View {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(Theme.border.opacity(0.6), lineWidth: 0.5)
         )
-        .sheet(isPresented: $previewing) {
-            if HTMLPreview.isSVG(language: language, code: code) {
-                HTMLPreviewSheet(html: HTMLPreview.svgPage(code), title: "SVG preview")
-            } else {
-                HTMLPreviewSheet(html: code)
-            }
-        }
-        .presentsOverChat(previewing)
     }
 }
 

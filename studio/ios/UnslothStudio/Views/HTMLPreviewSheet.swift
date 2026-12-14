@@ -35,10 +35,27 @@ enum HTMLPreview {
     }
 
     /// A page showing the picture whole on white, as the web app does. It is
-    /// drawn as an image, so scripts in it never run. An image must name the
-    /// SVG namespaces, which models often leave out as HTML lets them.
+    /// drawn as an image, so scripts in it never run.
     static func svgPage(_ svg: String) -> String {
+        """
+        <!doctype html><html><head>\
+        <meta name="viewport" content="width=device-width, initial-scale=1">\
+        <style>html,body{margin:0;height:100%;background:#fff}\
+        body{display:flex;align-items:center;justify-content:center}\
+        img{max-width:calc(100% - 32px);max-height:calc(100% - 32px)}</style>\
+        </head><body><img alt="SVG preview" src="\(svgImageSource(svg))"></body></html>
+        """
+    }
+
+    /// The picture as a `data:` URL for an `<img>`. An image must name the
+    /// SVG namespaces, which models often leave out as HTML lets them.
+    static func svgImageSource(_ svg: String) -> String {
         var svg = svg
+        // As in the web app: an XML declaration after a blank line is an
+        // error that leaves the image empty, and it is not needed.
+        if let declaration = svg.range(of: #"^\s*<\?xml[^?]*\?>\s*"#, options: [.regularExpression, .caseInsensitive]) {
+            svg.removeSubrange(declaration)
+        }
         let missing = [
             (!svg.contains("xmlns="), " xmlns=\"http://www.w3.org/2000/svg\""),
             (svg.contains("xlink:") && !svg.contains("xmlns:xlink"), " xmlns:xlink=\"http://www.w3.org/1999/xlink\""),
@@ -48,15 +65,7 @@ enum HTMLPreview {
                 svg.insert(contentsOf: attribute, at: open.upperBound)
             }
         }
-        let source = Data(svg.utf8).base64EncodedString()
-        return """
-        <!doctype html><html><head>\
-        <meta name="viewport" content="width=device-width, initial-scale=1">\
-        <style>html,body{margin:0;height:100%;background:#fff}\
-        body{display:flex;align-items:center;justify-content:center}\
-        img{max-width:calc(100% - 32px);max-height:calc(100% - 32px)}</style>\
-        </head><body><img alt="SVG preview" src="data:image/svg+xml;base64,\(source)"></body></html>
-        """
+        return "data:image/svg+xml;base64," + Data(svg.utf8).base64EncodedString()
     }
 
     /// `<!doctype html…` or `<html…`.
