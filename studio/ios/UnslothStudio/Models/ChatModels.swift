@@ -658,8 +658,85 @@ struct InferenceStatus: Equatable {
 struct ModelLoadProgress: Equatable {
     var loadID: String
     var displayName: String
+    /// Sent as `load_request_id`, so a cancel stops this attempt only.
+    var requestID = UUID().uuidString.lowercased()
     var phase: String?
     var fraction: Double?
+    /// Cancel was tapped and the server is stopping the load.
+    var isCancelling = false
+    /// Bytes downloaded or read so far, while the server reports them.
+    var bytesLoaded: Double?
+    var bytesTotal: Double?
+    private var samples: [(time: TimeInterval, bytes: Double)] = []
+
+    init(loadID: String, displayName: String) {
+        self.loadID = loadID
+        self.displayName = displayName
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.loadID == rhs.loadID && lhs.displayName == rhs.displayName && lhs.requestID == rhs.requestID
+            && lhs.phase == rhs.phase && lhs.fraction == rhs.fraction && lhs.isCancelling == rhs.isCancelling
+            && lhs.bytesLoaded == rhs.bytesLoaded && lhs.bytesTotal == rhs.bytesTotal
+    }
+
+    /// Takes one reading of `/api/inference/load-progress`.
+    mutating func record(phase: String?, loaded: Double?, total: Double?, at time: TimeInterval) {
+        // Each phase counts its own bytes (download, then reading into memory).
+        if phase != self.phase { samples = [] }
+        self.phase = phase
+        guard let loaded, let total, total > 0 else {
+            bytesLoaded = nil
+            bytesTotal = nil
+            samples = []
+            return
+        }
+        if total != bytesTotal || loaded < (samples.last?.bytes ?? 0) { samples = [] }
+        bytesLoaded = loaded
+        bytesTotal = total
+        samples.append((time, loaded))
+        // The last 15 seconds price the rate, as in the web app.
+        while samples.count > 2, time - samples[0].time > 15 { samples.removeFirst() }
+    }
+
+    /// Bytes per second over the recent readings, once there are enough of
+    /// them and the bytes are still moving.
+    private var rate: Double? {
+        guard samples.count >= 3, let first = samples.first, let last = samples.last,
+              last.time - first.time >= 3, last.bytes > first.bytes else { return nil }
+        // Stalled: no new bytes in the last 15 seconds.
+        guard let moved = samples.lastIndex(where: { $0.bytes < last.bytes }),
+              last.time - samples[moved + 1].time <= 15 else { return nil }
+        return (last.bytes - first.bytes) / (last.time - first.time)
+    }
+
+    /// "3.2 of 8.4 GB · 45.1 MB/s · 2m 3s left", in the web app's units.
+    var transferDetail: String? {
+        guard let bytesLoaded, let bytesTotal else { return nil }
+        var pieces = [String(format: "%.1f of %.1f GB", bytesLoaded / 1e9, bytesTotal / 1e9)]
+        if let rate {
+            pieces.append(Self.formatRate(rate))
+            if bytesLoaded < bytesTotal { pieces.append("\(Self.formatETA((bytesTotal - bytesLoaded) / rate)) left") }
+        }
+        return pieces.joined(separator: " · ")
+    }
+
+    private static func formatRate(_ rate: Double) -> String {
+        let kib = 1024.0
+        if rate < kib { return String(format: "%.0f B/s", rate) }
+        if rate < kib * kib { return String(format: "%.1f KB/s", rate / kib) }
+        if rate < kib * kib * kib { return String(format: "%.1f MB/s", rate / (kib * kib)) }
+        return String(format: "%.2f GB/s", rate / (kib * kib * kib))
+    }
+
+    private static func formatETA(_ seconds: Double) -> String {
+        let s = Int(seconds.rounded())
+        if s >= 86_400 { return "> 24h" }
+        if s < 60 { return "\(s)s" }
+        if s < 3600 { return s % 60 > 0 ? "\(s / 60)m \(s % 60)s" : "\(s / 60)m" }
+        let minutes = (s % 3600) / 60
+        return minutes > 0 ? "\(s / 3600)h \(minutes)m" : "\(s / 3600)h"
+    }
 }
 
 // MARK: - Pending attachments (composer)

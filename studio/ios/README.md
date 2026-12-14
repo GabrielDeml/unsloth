@@ -146,6 +146,14 @@ Native:
   with your session
 - Messages with only a photo or a file have the same long-press menu (Edit,
   Fork, Rewind, Delete)
+- Model list: a load in progress can be stopped with Cancel loading (only that
+  load; a model already loaded stays). Under the bar, one line shows the phase
+  and, when the server reports them, bytes done of total, speed and time left
+- Favorite models, kept per account on the server as in the web app: swipe a
+  row right or long-press it to star it. Starred models come first, in a
+  Favorites section
+- When a chat's cloud model is no longer offered or not enabled on its
+  connection, a note above the chat says so, with Choose to pick another
 - Deleting a chat offers the web app's "Delete files and sandbox folder"
   switch, which starts from the account's "always delete chat files"
   setting
@@ -542,6 +550,12 @@ service.
 
 ### Smaller differences from the web app
 
+- Favorites use the server copy the web app keeps. A browser that already has
+  its own list keeps it, and its next change replaces stars made on the phone.
+  Favorites cannot be reordered, and a star is for the whole model, not one
+  quantization.
+- Cancel loading is only in the model list. For a model the engine downloads
+  itself, the download may still finish in the background, as in the web app.
 - Response length is per device, not per chat. A chat's seed cannot be
   handed back to this device's seed: turning Fixed seed off in This chat
   means a new seed for each reply, as a cleared seed does in the web app. A

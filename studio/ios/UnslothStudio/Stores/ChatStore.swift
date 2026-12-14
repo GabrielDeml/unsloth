@@ -40,6 +40,8 @@ final class ChatStore {
 
     /// Connections saved on the server (cloud providers, other servers).
     private(set) var connections: [ProviderConnection] = []
+    /// Every connection the server lists, switched on or not; nil until read.
+    private(set) var savedConnections: [ProviderConnection]?
     /// A cloud model chosen in place of the model loaded on the server.
     private(set) var cloudModel: CloudModel?
     /// The model that answers when the server keeps several loaded (see
@@ -103,6 +105,11 @@ final class ChatStore {
     @ObservationIgnored let settingsWrites = ChatSettingsWrites()
     /// The open chat was last used with a model on the server that is not loaded.
     var modelHint: ChatModelHint?
+    /// The account's favorite models (see ChatStore+Favorites); nil until
+    /// read, or on a server that does not keep them.
+    var modelFavorites: ModelFavorites?
+    /// The last favorites change sent, which the next one waits for.
+    @ObservationIgnored var favoritesWrite: Task<Result<ModelFavorites, Error>, Never>?
     /// A model change the server refused while replies were running.
     var swapConfirmation: ModelSwapConfirmation?
 
@@ -115,6 +122,8 @@ final class ChatStore {
 
     private var messageLoadTask: Task<Void, Never>?
     private var loadPollTask: Task<Void, Never>?
+    /// The `/api/inference/load` request in flight, ended by Cancel.
+    private var loadRequest: Task<JSONValue, Error>?
     var pendingTitleThreads = Set<String>()
     var deletedThreadIDs = Set<String>()
     /// Chats started here that the server has not confirmed creating yet.
@@ -300,6 +309,8 @@ final class ChatStore {
         status = nil
         models = []
         connections = []
+        savedConnections = nil
+        modelFavorites = nil
         providerTraits = [:]
         cloudModel = nil
         CloudModel.persist(nil)
@@ -703,16 +714,19 @@ final class ChatStore {
         // The open chat's reply is one the server asks about, so it is
         // stopped only once stopping replies was confirmed.
         if stoppingReplies, openReplyIsLocal { stop() }
-        loadProgress = ModelLoadProgress(loadID: model.loadID, displayName: model.displayName)
+        let progress = ModelLoadProgress(loadID: model.loadID, displayName: model.displayName)
+        loadProgress = progress
         startLoadPolling()
         defer {
             if session == self.session {
                 loadPollTask?.cancel()
                 loadProgress = nil
+                loadRequest = nil
             }
         }
 
         var failure: String?
+        var cancelled = false
         // The model's saved launch settings (context length, placement and
         // so on) apply, as when it is loaded from the web app.
         var body: [String: Any] = ["model_path": model.loadID, "use_saved_settings": true]
@@ -724,9 +738,13 @@ final class ChatStore {
         if keepsModelsLoaded == true { body["alongside"] = true }
         if let options { body.merge(options.requestFields) { _, chosen in chosen } }
         if stoppingReplies { body["force_cancel_active"] = true }
+        // As the web app sends it: Cancel names this attempt. An older server ignores it.
+        body["load_request_id"] = progress.requestID
         do {
             // Loads can take minutes for large models on a cold disk.
-            let json = try await api.send("POST", "/api/inference/load", body: body, timeout: 1800)
+            let request = Task { try await api.send("POST", "/api/inference/load", body: body, timeout: 1800) }
+            loadRequest = request
+            let json = try await request.value
             // Signed out or moved to another server meanwhile.
             guard session == self.session else { return nil }
             // The server pads long loads and reports late failures inside a 200.
@@ -742,22 +760,52 @@ final class ChatStore {
             Haptics.success()
         } catch {
             guard session == self.session else { return nil }
-            Haptics.warning()
-            if !stoppingReplies, let running = Self.repliesBlockingSwap(error) {
+            if loadProgress?.isCancelling == true {
+                // Stopped from Cancel: the server answers "Model load cancelled".
+                cancelled = true
+            } else if !stoppingReplies, let running = Self.repliesBlockingSwap(error) {
+                Haptics.warning()
                 swapConfirmation = ModelSwapConfirmation(
                     action: .load(model, variant: variant, options: options), running: running
                 )
             } else {
+                Haptics.warning()
                 failure = report(error)
             }
         }
         await refreshStatus()
         // Whether an image model can swap in depends on the chat model.
         Task { await refreshMediaModels() }
-        guard session == self.session else { return nil }
+        guard session == self.session, !cancelled else { return nil }
         if failure == nil { await answer(with: model, variant: variant) }
         if failure == nil, let threadID, status?.isServing(model) == true { rememberModel(inThread: threadID) }
         return failure
+    }
+
+    /// Stops the load in progress, as the web app's Cancel does: the server
+    /// stops this attempt only, never a model already loaded. Returns an
+    /// error message when the server could not be asked.
+    @discardableResult
+    func cancelLoad() async -> String? {
+        guard var progress = loadProgress, !progress.isCancelling else { return nil }
+        let session = self.session
+        progress.isCancelling = true
+        loadProgress = progress
+        do {
+            // Not forced: chats on the model already loaded keep their replies.
+            try await api.send(
+                "POST", "/api/inference/unload",
+                body: ["model_path": progress.loadID, "cancel_load_request_id": progress.requestID],
+                timeout: 120
+            )
+        } catch {
+            guard session == self.session, loadProgress?.requestID == progress.requestID else { return nil }
+            loadProgress?.isCancelling = false
+            return report(error)
+        }
+        // An older server may keep the load request open; the phone stops waiting for it.
+        if loadProgress?.requestID == progress.requestID { loadRequest?.cancel() }
+        return nil
     }
 
     /// Returns an error message when the model could not be unloaded.
@@ -798,7 +846,10 @@ final class ChatStore {
                     "GET", "/api/inference/load-progress", timeout: 15
                 ) else { continue }
                 guard !Task.isCancelled, var progress = self.loadProgress else { return }
-                progress.phase = json["phase"].string
+                progress.record(
+                    phase: json["phase"].string, loaded: json["bytes_loaded"].double,
+                    total: json["bytes_total"].double, at: Date.timeIntervalSinceReferenceDate
+                )
                 if let fraction = json["fraction"].double, (json["bytes_total"].double ?? 0) > 0 {
                     progress.fraction = min(max(fraction, 0), 1)
                 }
@@ -827,8 +878,9 @@ final class ChatStore {
             if !traits.isEmpty { providerTraits = traits }
         }
         guard let list else { return }
-        connections = list.array
-            .compactMap(ProviderConnection.init(json:))
+        let saved = list.array.compactMap(ProviderConnection.init(json:))
+        savedConnections = saved
+        connections = saved
             .filter { $0.isEnabled && !$0.models.isEmpty }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
 

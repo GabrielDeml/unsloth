@@ -17,6 +17,8 @@ struct ProviderConnection: Identifiable, Equatable {
     var authStatus: String
     /// Model IDs switched on for this connection.
     var models: [String]
+    /// The provider's whole catalog as last fetched, switched on or not.
+    var availableModels: [String]
     /// The connection's saved output cap ("Max output tokens"), if set.
     var maxOutputTokens: Int?
     /// The connection's "Auto-compact" settings: a token count, a percent
@@ -41,6 +43,7 @@ struct ProviderConnection: Identifiable, Equatable {
         authKind = json["auth_kind"].string ?? "api_key"
         authStatus = json["auth_status"].string ?? "disconnected"
         models = json["models"].stringArray
+        availableModels = json["available_models"].stringArray
         // Below 64 the web app treats a cap as unset.
         maxOutputTokens = json["max_output_tokens"].int.flatMap { $0 >= 64 ? $0 : nil }
         autoCompactTokens = json["auto_compact_tokens"].int

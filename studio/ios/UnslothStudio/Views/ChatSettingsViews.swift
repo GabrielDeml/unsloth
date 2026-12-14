@@ -278,10 +278,13 @@ struct SliderRow: View {
 // MARK: - The chat's model
 
 /// Offers the model the open chat was last used with when it is on the
-/// server but not loaded, instead of loading it on open.
+/// server but not loaded, instead of loading it on open. Also says when the
+/// chat's cloud model is no longer offered by its connection.
 struct ChatModelHintBar: View {
     @Environment(AppModel.self) private var app
     var onChooseModel: () -> Void
+    /// The chat and model whose "no longer offered" notice was closed.
+    @State private var dismissedNotice: String?
 
     var body: some View {
         if let model = app.chat.openChatModelHint?.model {
@@ -325,7 +328,57 @@ struct ChatModelHintBar: View {
             .padding(.horizontal, 12)
             .padding(.bottom, 4)
             .frame(maxWidth: 760)
+        } else if let thread = app.chat.currentThread, dismissedNotice != thread.id + thread.modelID,
+                  let unoffered = app.chat.openChatUnofferedCloudModel {
+            unofferedBar(unoffered, key: thread.id + thread.modelID)
         }
+    }
+
+    /// The chat's cloud model is gone from its connection. Any other model
+    /// can still be picked; this only says why the chat's own is not in use.
+    private func unofferedBar(_ unoffered: (model: String, note: String), key: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.circle")
+                .foregroundStyle(Theme.mutedForeground)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("This chat used \(unoffered.model)")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.foreground)
+                    .lineLimit(2)
+                Text(unoffered.note)
+                    .font(.caption)
+                    .foregroundStyle(Theme.mutedForeground)
+            }
+            Spacer(minLength: 4)
+            Button("Choose") {
+                Haptics.tap()
+                onChooseModel()
+            }
+            .font(.subheadline.weight(.semibold))
+            .buttonStyle(.bordered)
+            .tint(Theme.primary)
+            .accessibilityLabel("Choose another model")
+            Button {
+                dismissedNotice = key
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.mutedForeground)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 0.5))
+        .accessibilityElement(children: .contain)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 4)
+        .frame(maxWidth: 760)
     }
 }
 

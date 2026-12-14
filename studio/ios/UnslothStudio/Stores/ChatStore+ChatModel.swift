@@ -135,6 +135,24 @@ extension ChatStore {
         modelHint = nil
     }
 
+    /// The open chat's cloud model when no connection offers it any more, and
+    /// why, in the web app's words: "no longer offered" when the connection
+    /// or the model is gone, "not enabled" when it is only switched off.
+    var openChatUnofferedCloudModel: (model: String, note: String)? {
+        guard let saved = savedConnections, let thread = currentThread,
+              let target = CloudModel.parseThreadModelID(thread.modelID),
+              !connections.contains(where: { $0.id == target.providerID && $0.models.contains(target.modelID) })
+        else { return nil }
+        let connection = saved.first { $0.id == target.providerID }
+        // An empty catalog is unknown, as in the web app.
+        let dropped = connection.map {
+            !$0.availableModels.isEmpty && !$0.availableModels.contains(target.modelID)
+        } ?? true
+        let state = dropped ? "no longer offered" : "not enabled"
+        let note = connection.map { "\($0.name) · \(state)" } ?? state.prefix(1).uppercased() + state.dropFirst()
+        return (LocalModel.shortName(target.modelID), note)
+    }
+
     /// Saves the model in use to a chat, as the web app does when a model is
     /// picked inside a chat or a reply is sent with another one, so the chat
     /// reopens with it on every device.

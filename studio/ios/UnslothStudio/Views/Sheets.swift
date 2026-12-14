@@ -42,13 +42,39 @@ struct ModelPickerSheet: View {
         }
     }
 
-    /// Connections with the models that match the search.
+    /// Connections with the models that match the search, favorites left
+    /// to their own section.
     private var cloudSections: [(connection: ProviderConnection, models: [String])] {
         chat.connections.compactMap { connection in
-            let models = needle.isEmpty || connection.name.localizedCaseInsensitiveContains(needle)
+            let models = (needle.isEmpty || connection.name.localizedCaseInsensitiveContains(needle)
                 ? connection.models
-                : connection.models.filter { $0.localizedCaseInsensitiveContains(needle) }
+                : connection.models.filter { $0.localizedCaseInsensitiveContains(needle) })
+                .filter { !chat.isFavorite($0, in: connection) }
             return models.isEmpty ? nil : (connection, models)
+        }
+    }
+
+    /// Starred models on the server that match the search, in the order
+    /// they were starred.
+    private var favoriteModels: [LocalModel] {
+        guard let favorites = chat.modelFavorites else { return [] }
+        return filtered.enumerated()
+            .compactMap { index, model in favorites.rank(of: model.loadID).map { (model, $0, index) } }
+            .sorted { ($0.1, $0.2) < ($1.1, $1.2) }
+            .map(\.0)
+    }
+
+    /// Starred models of the connections that still offer them.
+    private var favoriteCloudModels: [(id: String, connection: ProviderConnection, model: String)] {
+        guard let favorites = chat.modelFavorites else { return [] }
+        return favorites.connected.compactMap { id in
+            guard let target = CloudModel.parseThreadModelID(id),
+                  let connection = chat.connections.first(where: {
+                      $0.id == target.providerID && $0.models.contains(target.modelID)
+                  }),
+                  needle.isEmpty || connection.name.localizedCaseInsensitiveContains(needle)
+                      || target.modelID.localizedCaseInsensitiveContains(needle) else { return nil }
+            return (id, connection, target.modelID)
         }
     }
 
@@ -73,13 +99,34 @@ struct ModelPickerSheet: View {
                 if let progress = chat.loadProgress {
                     Section {
                         LoadProgressRow(progress: progress)
+                        Button(role: .destructive) {
+                            failure = nil
+                            Haptics.tap()
+                            Task { failure = await chat.cancelLoad() }
+                        } label: {
+                            Text(progress.isCancelling ? "Stopping…" : "Cancel loading")
+                        }
+                        .disabled(progress.isCancelling)
                     }
                 } else {
                     currentSection
                 }
 
-                let local = filtered.filter { !$0.isFineTuned }
-                let fineTuned = filtered.filter(\.isFineTuned)
+                let favorites = favoriteModels
+                let favoriteCloud = favoriteCloudModels
+                if !favorites.isEmpty || !favoriteCloud.isEmpty {
+                    Section("Favorites") {
+                        ForEach(favorites) { model in
+                            localRow(model)
+                        }
+                        ForEach(favoriteCloud, id: \.id) { favorite in
+                            cloudRow(favorite.model, in: favorite.connection, showsConnection: true)
+                        }
+                    }
+                }
+
+                let local = filtered.filter { !$0.isFineTuned && !chat.isFavorite($0) }
+                let fineTuned = filtered.filter { $0.isFineTuned && !chat.isFavorite($0) }
                 // A search that matches nothing here leaves the section out.
                 if needle.isEmpty || !local.isEmpty {
                     Section {
@@ -103,7 +150,7 @@ struct ModelPickerSheet: View {
                             Text("Loading a model replaces the one currently in memory on the server.")
                         }
                     }
-                } else if fineTuned.isEmpty, cloudSections.isEmpty {
+                } else if fineTuned.isEmpty, cloudSections.isEmpty, favorites.isEmpty, favoriteCloud.isEmpty {
                     Section {
                         Text("No models match “\(needle)”.")
                             .font(.subheadline)
@@ -314,6 +361,9 @@ struct ModelPickerSheet: View {
             modelRow(model)
             if model.format == "gguf" { loadOptionsButton(model) }
         }
+        .modifier(FavoriteActions(isFavorite: chat.modelFavorites.map { _ in chat.isFavorite(model) }) {
+            await chat.toggleFavorite(model)
+        } onFailure: { failure = $0 })
         // On the row, so iPad's popover points at the model that was tapped.
         .confirmationDialog(
             "Choose a quantization",
@@ -355,7 +405,7 @@ struct ModelPickerSheet: View {
         } label: {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(model.displayName)
+                    FavoriteActions.title(model.displayName, isFavorite: chat.isFavorite(model))
                         .font(.body)
                         .foregroundStyle(Theme.foreground)
                         .lineLimit(2)
@@ -401,7 +451,9 @@ struct ModelPickerSheet: View {
         .accessibilityHint(model.displayName)
     }
 
-    private func cloudRow(_ model: String, in connection: ProviderConnection) -> some View {
+    /// `showsConnection` names the connection under the model, for the
+    /// Favorites section.
+    private func cloudRow(_ model: String, in connection: ProviderConnection, showsConnection: Bool = false) -> some View {
         let isActive = chat.isSelected(model, in: connection)
         return Button {
             failure = nil
@@ -409,10 +461,17 @@ struct ModelPickerSheet: View {
             dismiss()
         } label: {
             HStack(spacing: 12) {
-                Text(model)
-                    .font(.body)
-                    .foregroundStyle(Theme.foreground)
-                    .lineLimit(2)
+                VStack(alignment: .leading, spacing: 3) {
+                    FavoriteActions.title(model, isFavorite: chat.isFavorite(model, in: connection))
+                        .font(.body)
+                        .foregroundStyle(Theme.foreground)
+                        .lineLimit(2)
+                    if showsConnection {
+                        Text(connection.name)
+                            .font(.caption)
+                            .foregroundStyle(Theme.mutedForeground)
+                    }
+                }
                 Spacer(minLength: 8)
                 if isActive {
                     Image(systemName: "checkmark")
@@ -426,6 +485,9 @@ struct ModelPickerSheet: View {
         .buttonStyle(.plain)
         .disabled(chat.loadProgress != nil || isActive)
         .accessibilityAddTraits(isActive ? .isSelected : [])
+        .modifier(FavoriteActions(isFavorite: chat.modelFavorites.map { _ in chat.isFavorite(model, in: connection) }) {
+            await chat.toggleFavorite(model, in: connection)
+        } onFailure: { failure = $0 })
     }
 
     private func loadedSubtitle(_ status: InferenceStatus) -> String {
@@ -448,7 +510,8 @@ struct ModelPickerSheet: View {
         async let status: Void = chat.refreshStatus()
         async let models = chat.refreshModels()
         async let connections: Void = chat.refreshConnections()
-        let (_, listError, _) = await (status, models, connections)
+        async let favorites: Void = chat.refreshFavorites()
+        let (_, listError, _, _) = await (status, models, connections, favorites)
         if let listError, chat.loadProgress == nil { failure = listError }
         isRefreshing = false
     }
@@ -487,6 +550,42 @@ struct ModelPickerSheet: View {
     }
 }
 
+/// Star and unstar by swipe or long press, when the server keeps favorites
+/// (`isFavorite` is nil when it does not).
+private struct FavoriteActions: ViewModifier {
+    let isFavorite: Bool?
+    let toggle: () async -> String?
+    let onFailure: (String) -> Void
+
+    /// The model's name, with a filled star after it when it is a favorite.
+    static func title(_ name: String, isFavorite: Bool) -> Text {
+        guard isFavorite else { return Text(name) }
+        let star = Text(Image(systemName: "star.fill")).accessibilityLabel("Favorite")
+        return Text(name) + Text(" ") + star.font(.footnote).foregroundStyle(Theme.primary)
+    }
+
+    func body(content: Content) -> some View {
+        if let isFavorite {
+            content
+                .swipeActions(edge: .leading) {
+                    button(isFavorite).tint(Theme.primary)
+                }
+                .contextMenu { button(isFavorite) }
+        } else {
+            content
+        }
+    }
+
+    private func button(_ isFavorite: Bool) -> some View {
+        Button {
+            Haptics.tap()
+            Task { if let message = await toggle() { onFailure(message) } }
+        } label: {
+            Label(isFavorite ? "Remove favorite" : "Favorite", systemImage: isFavorite ? "star.slash" : "star")
+        }
+    }
+}
+
 private struct LoadProgressRow: View {
     let progress: ModelLoadProgress
 
@@ -496,8 +595,16 @@ private struct LoadProgressRow: View {
         case "fit": return "Fitting to memory"
         case "mmap": return "Loading into memory"
         case "ready": return "Finishing up"
+        case "starting": return "Starting the engine"
+        case "loading_weights": return "Loading weights"
+        case "warming_up": return "Warming up"
         default: return "Loading"
         }
+    }
+
+    /// The phase, then bytes, rate and time left when the server reports them.
+    private var detail: String {
+        [caption, progress.transferDetail].compactMap { $0 }.joined(separator: " · ")
     }
 
     var body: some View {
@@ -518,8 +625,8 @@ private struct LoadProgressRow: View {
                 ProgressView()
                     .progressViewStyle(.linear)
             }
-            Text(caption)
-                .font(.caption)
+            Text(detail)
+                .font(.caption.monospacedDigit())
                 .foregroundStyle(Theme.mutedForeground)
         }
         .padding(.vertical, 4)
