@@ -51,10 +51,13 @@ Native:
 - Sections made in the web app show in the chat list between Pinned and the
   date groups and fold away when their title is tapped. A chat's menu
   (Move to) moves it into a section or a project, or takes it out
-- Projects made in the web app show in the chat list between the sections
-  and the date groups: the five most recently used, then "Show more", each
-  with its newest chats. The pencil beside a project starts a chat in it,
-  so the project's instructions and documents apply from the first message
+- Projects show in the chat list between the sections and the date groups:
+  the five most recently used, then "Show more", each with its newest chats.
+  The pencil beside a project starts a chat in it, so the project's
+  instructions and documents apply from the first message. The + on the
+  Projects header makes a project; a long press on a project renames it or
+  deletes it with all of its chats, as in the web app, optionally with its
+  workspace folder
 - A chat whose reply finished while another chat was open is marked with a
   dot until you open it; its menu also offers Mark as unread / Mark as
   read. Marks are kept on this device and cleared on sign-out
@@ -115,7 +118,9 @@ Native:
 - The open chat's "…" menu also has Pin, Rename, Move to, Sleep, Archive and
   Delete, the same as its row in the drawer
 - Select several chats: "Select" in the drawer puts a circle on every row; a
-  bar then archives or deletes all the chosen chats at once, asking once
+  bar then archives or deletes all the chosen chats at once, asking once.
+  Settings > Archived chats has the same Select, to restore or delete
+  several archived chats together
 - Unsent text stays with its chat and survives a relaunch
 - Changes made on other devices (new chats, renames, new messages in the open
   chat) show up within a few seconds while the app is open
@@ -377,8 +382,9 @@ server, is listed with a note and will not answer from the phone.
 - A sleeping chat wakes on its own only while the app is open (the server
   keeps it hidden until a device shows it as woken, as with the web app).
   Sleep is not offered on a server that cannot put chats to sleep.
-- Projects are created, renamed, deleted and given files in the web app
-  (Full Studio). The phone lists projects by recent use; the web app's
+- Projects are given files and instructions in the web app (Full Studio),
+  and the phone has no project page. The phone lists projects by recent
+  use; the web app's
   manual order, and projects pinned or filed in a section there, are not
   followed. Unread marks are per device and are not set by scheduled
   tasks.
@@ -450,8 +456,7 @@ server, is listed with a note and will not answer from the phone.
   launch, on return to the app and after a model is loaded from the phone,
   so a model loaded elsewhere shows up at the next of these. Editing an
   earlier generated image is not available.
-- Selecting several chats is not offered in Settings > Archived chats, and
-  Select all takes only the chats on screen (not folded groups).
+- Select all takes only the chats on screen (not folded groups).
 - Skill suggestions follow the end of the message, not the cursor: an @ typed
   in the middle of the text gets none. Text or links dragged onto the
   composer are not attached, only images and files.

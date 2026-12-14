@@ -7,33 +7,45 @@ import SwiftUI
 /// sandbox files: every delete offers keeping them, and the switch starts
 /// from the account's "always delete chat files" setting. With `count`
 /// above one it confirms a selection of chats, asked once for all of them.
+/// It also confirms deleting a project, with its chats and workspace.
 struct DeleteChatSheet: View {
-    let title: String
-    let count: Int
+    private let heading: String
+    private let message: String
+    private let filesNote: String
     let onDelete: (_ deleteFiles: Bool) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var deleteFiles: Bool
 
     init(title: String, count: Int = 1, deletesFiles: Bool, onDelete: @escaping (_ deleteFiles: Bool) -> Void) {
-        self.title = title
-        self.count = count
+        heading = count > 1 ? "Delete \(count) chats" : "Delete chat"
+        message = count > 1
+            ? "This permanently deletes \(count) chats and their messages. This cannot be undone."
+            : "This permanently deletes “\(title)” and its messages. This cannot be undone."
+        filesNote = count > 1
+            ? "Each chat's own sandbox folder is removed from disk. Files they wrote inside a project stay in that project's workspace."
+            : "This chat's own sandbox folder is removed from disk. Files it wrote inside a project stay in that project's workspace."
         self.onDelete = onDelete
         _deleteFiles = State(initialValue: deletesFiles)
+    }
+
+    /// As in the web app, the workspace switch starts off for every project.
+    init(project name: String, onDelete: @escaping (_ deleteFiles: Bool) -> Void) {
+        heading = "Delete project"
+        message = "This permanently deletes the project “\(name)” and all of its chats. This cannot be undone."
+        filesNote = "The project workspace folder will be removed from disk."
+        self.onDelete = onDelete
+        _deleteFiles = State(initialValue: false)
     }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text(count > 1 ? "Delete \(count) chats" : "Delete chat")
+                Text(heading)
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(Theme.foreground)
                     .accessibilityAddTraits(.isHeader)
-                Text(
-                    count > 1
-                        ? "This permanently deletes \(count) chats and their messages. This cannot be undone."
-                        : "This permanently deletes “\(title)” and its messages. This cannot be undone."
-                )
+                Text(message)
                     .font(.subheadline)
                     .foregroundStyle(Theme.mutedForeground)
                     .fixedSize(horizontal: false, vertical: true)
@@ -43,11 +55,7 @@ struct DeleteChatSheet: View {
                         Text("Delete files and sandbox folder")
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(Theme.foreground)
-                        Text(
-                            count > 1
-                                ? "Each chat's own sandbox folder is removed from disk. Files they wrote inside a project stay in that project's workspace."
-                                : "This chat's own sandbox folder is removed from disk. Files it wrote inside a project stay in that project's workspace."
-                        )
+                        Text(filesNote)
                             .font(.caption)
                             .foregroundStyle(Theme.mutedForeground)
                             .fixedSize(horizontal: false, vertical: true)

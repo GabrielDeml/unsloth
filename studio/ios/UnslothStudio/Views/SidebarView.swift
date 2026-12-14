@@ -20,6 +20,8 @@ struct SidebarView: View {
     @FocusState private var searchFocused: Bool
     @State private var renaming: ChatRename?
     @State private var deleting: ChatDeletion?
+    @State private var namingProject: ProjectNaming?
+    @State private var deletingProject: ChatProject?
     /// The row whose custom sleep time is being picked.
     @State private var choosingSleepTime: SidebarRow?
     /// The Sleeping group starts folded, as in the web app.
@@ -156,6 +158,10 @@ struct SidebarView: View {
             chat: chat, renaming: $renaming, deleting: $deleting, choosingSleepTime: $choosingSleepTime,
             onDelete: { selection = nil }
         )
+        .projectDialogs(chat: chat, naming: $namingProject, deleting: $deletingProject) {
+            // The new project leads the list; make sure it shows.
+            collapsedSections.remove(Self.projectsGroupID)
+        }
     }
 
     private var header: some View {
@@ -367,7 +373,8 @@ struct SidebarView: View {
         ForEach(groups.leading) { group in
             groupSection(group)
         }
-        if !groups.projects.isEmpty {
+        // A server with projects keeps the group, so one can be made here.
+        if !groups.projects.isEmpty || chat.hasProjects {
             projectsSection(groups.projects)
         }
         ForEach(groups.dated) { group in
@@ -464,8 +471,23 @@ struct SidebarView: View {
                 }
             }
         } header: {
-            SidebarFoldingHeader(title: "Projects", collapsed: collapsed) {
-                toggle(Self.projectsGroupID, in: &collapsedSections)
+            HStack(spacing: 0) {
+                SidebarFoldingHeader(title: "Projects", collapsed: collapsed) {
+                    toggle(Self.projectsGroupID, in: &collapsedSections)
+                }
+                if selection == nil, chat.hasProjects {
+                    Button {
+                        namingProject = ProjectNaming()
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Theme.mutedForeground)
+                            .frame(minWidth: 44, minHeight: 30)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("New project")
+                }
             }
         }
         .listSectionSeparator(.hidden)
@@ -512,6 +534,21 @@ struct SidebarView: View {
         .listRowInsets(EdgeInsets(top: 1, leading: 8, bottom: 1, trailing: 8))
         .listRowSeparator(.hidden)
         .listRowBackground(Color.clear)
+        .contextMenu {
+            if selection == nil {
+                Button {
+                    namingProject = ProjectNaming(project)
+                } label: {
+                    Label("Rename", systemImage: "pencil")
+                }
+                Divider()
+                Button(role: .destructive) {
+                    deletingProject = project
+                } label: {
+                    Label("Delete project", systemImage: "trash")
+                }
+            }
+        }
         if open {
             ForEach(showsAll ? folder.rows : Array(folder.rows.prefix(Self.projectChatLimit))) { row in
                 self.row(for: row, indented: true)

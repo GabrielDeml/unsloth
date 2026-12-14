@@ -140,6 +140,8 @@ final class ChatStore {
     /// chat on screen starts in.
     var projects: [ChatProject] = []
     var newChatProjectID: String?
+    /// The server answers for projects, so they can be made here too.
+    var hasProjects = false
     /// Chats with a finished reply not read yet (see ChatStore+Unread).
     var unreadThreadIDs = UnreadMarks.restore()
     @ObservationIgnored var replyWatch = ReplyWatch()
@@ -290,6 +292,7 @@ final class ChatStore {
         sidebarSections = SidebarSections()
         projects = []
         newChatProjectID = nil
+        hasProjects = false
         clearUnread()
         resetSleep()
         deletesChatFilesByDefault = false
@@ -513,19 +516,27 @@ final class ChatStore {
         }
     }
 
-    /// Puts an archived chat back in the list.
-    func unarchive(_ thread: ChatThread) async -> Bool {
-        do {
-            try await api.send(
-                "PATCH", "/api/chat/threads/\(Self.pathComponent(thread.id))",
-                body: ["archived": false]
-            )
-            await refreshThreads()
-            return true
-        } catch {
-            report(error)
-            return false
+    /// Puts archived chats back in the list. The server has no bulk
+    /// unarchive, so each is written on its own; returns the ids it took.
+    func unarchive(_ chosen: [ChatThread]) async -> Set<String> {
+        var restored = Set<String>()
+        var failure: Error?
+        let session = self.session
+        for thread in chosen where session == self.session {
+            do {
+                try await api.send(
+                    "PATCH", "/api/chat/threads/\(Self.pathComponent(thread.id))",
+                    body: ["archived": false]
+                )
+                restored.insert(thread.id)
+            } catch {
+                failure = error
+            }
         }
+        guard session == self.session else { return restored }
+        if !restored.isEmpty { await refreshThreads() }
+        if let failure { report(failure) }
+        return restored
     }
 
     /// Returns whether the chat was deleted on the server. `deletingFiles`

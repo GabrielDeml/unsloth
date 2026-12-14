@@ -16,7 +16,8 @@ struct SelectionMark: View {
 }
 
 /// Takes the footer's place while chats are selected: how many, Select all,
-/// and Archive and Delete for the selection.
+/// and Archive and Delete for the selection. Archived chats get Restore in
+/// place of Archive.
 struct SidebarSelectionBar: View {
     let count: Int
     /// Every chat on screen is selected, so the button clears them instead.
@@ -24,6 +25,8 @@ struct SidebarSelectionBar: View {
     let onSelectAll: () -> Void
     let onArchive: () -> Void
     let onDelete: () -> Void
+    var archiveTitle = "Archive"
+    var archiveIcon = "archivebox"
 
     var body: some View {
         VStack(spacing: 0) {
@@ -46,7 +49,7 @@ struct SidebarSelectionBar: View {
             }
             .padding(.horizontal, 18)
             HStack(spacing: 0) {
-                action("Archive", icon: "archivebox", color: Theme.foreground, perform: onArchive)
+                action(archiveTitle, icon: archiveIcon, color: Theme.foreground, perform: onArchive)
                 action("Delete", icon: "trash", color: Theme.destructive, perform: onDelete)
             }
             .disabled(count == 0)

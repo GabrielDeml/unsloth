@@ -3,12 +3,15 @@
 
 import Foundation
 
-/// A project made in the web app. Its chats get its instructions, documents
-/// and files; the phone lists them, starts chats in them and moves chats in
-/// and out. Making, renaming and deleting projects stays in the web app.
+/// A project. Its chats get its instructions, documents and files; the
+/// phone lists, makes, renames and deletes them, starts chats in them and
+/// moves chats in and out. Files and instructions stay in the web app.
 struct ChatProject: Identifiable, Equatable {
+    /// The longest name the web app's project dialogs take.
+    static let nameLimit = 120
+
     let id: String
-    let name: String
+    var name: String
     let updatedAt: Date
     /// The project's newest chat, as the server last saw it.
     let lastActivityAt: Date?
@@ -54,11 +57,13 @@ extension ChatStore {
             guard session == self.session else { return }
             projects = []
             newChatProjectID = nil
+            hasProjects = false
             return
         } catch {
             return
         }
         guard session == self.session, case .array(let listed) = json["projects"] else { return }
+        hasProjects = true
         let read = listed.compactMap(ChatProject.init(json:))
         if read != projects { projects = read }
         // A project deleted elsewhere no longer takes the new chat on screen.
@@ -124,6 +129,115 @@ extension ChatStore {
                 if case APIError.server(404, _) = error { await loadProjects() }
             }
         }
+    }
+
+    /// Makes a project as the web app's "Create project" does: no
+    /// instructions or files yet. Returns it once the server has saved it.
+    func createProject(named name: String) async -> ChatProject? {
+        let name = Self.projectName(name)
+        guard !name.isEmpty else { return nil }
+        let now = Date().milliseconds
+        let body: [String: Any] = [
+            "id": UUID().uuidString.lowercased(), "name": name, "instructions": "",
+            "archived": false, "createdAt": now, "updatedAt": now,
+        ]
+        let session = self.session
+        do {
+            let json = try await api.send("POST", "/api/chat/projects", body: body, timeout: 20)
+            guard session == self.session else { return nil }
+            guard let created = ChatProject(json: json) else {
+                await loadProjects()
+                return nil
+            }
+            projects.removeAll { $0.id == created.id }
+            projects.append(created)
+            // A list read sent before the project was saved would drop it again.
+            await loadProjects()
+            return created
+        } catch {
+            guard session == self.session else { return nil }
+            report(error, prefix: "Couldn't create the project. ")
+            return nil
+        }
+    }
+
+    /// Renames a project: shown at once, put back if the server refuses.
+    func rename(_ project: ChatProject, to name: String) async {
+        let name = Self.projectName(name)
+        guard !name.isEmpty, name != project.name else { return }
+        setName(name, ofProject: project.id)
+        let session = self.session
+        do {
+            try await api.send(
+                "PATCH", "/api/chat/projects/\(Self.pathComponent(project.id))",
+                body: ["name": name, "updatedAt": Date().milliseconds], timeout: 20
+            )
+            guard session == self.session else { return }
+            // The rename counts as use, so the project moves up the list.
+            await loadProjects()
+        } catch {
+            guard session == self.session else { return }
+            if self.project(id: project.id)?.name == name { setName(project.name, ofProject: project.id) }
+            report(error, prefix: "Couldn't rename the project. ")
+            if case APIError.server(404, _) = error { await loadProjects() }
+        }
+    }
+
+    /// Deletes a project and, as on the server, every chat in it. They leave
+    /// the list at once and come back if the server refuses. `deletingFiles`
+    /// also removes the project's workspace folder, as the web app offers.
+    func delete(_ project: ChatProject, deletingFiles: Bool) async {
+        let members = threads.filter { $0.projectID == project.id }
+        let ids = Set(members.map(\.id))
+        // As when deleting chats: a reply still streaming into them is dropped.
+        deletedThreadIDs.formUnion(ids)
+        unsyncedThreadIDs.subtract(ids)
+        for id in ids { abandonReplies(in: id) }
+        if let currentThreadID, ids.contains(currentThreadID) { newChat() }
+        if newChatProjectID == project.id { newChatProjectID = nil }
+        threads.removeAll { ids.contains($0.id) }
+        projects.removeAll { $0.id == project.id }
+        let session = self.session
+        do {
+            try await api.send(
+                "DELETE", "/api/chat/projects/\(Self.pathComponent(project.id))",
+                query: deletingFiles ? [URLQueryItem(name: "delete_files", value: "true")] : []
+            )
+            guard session == self.session else { return }
+            // A list read while the delete was out may have brought it back.
+            projects.removeAll { $0.id == project.id }
+            if newChatProjectID == project.id { newChatProjectID = nil }
+            unsavedMessages = unsavedMessages.filter { !ids.contains($0.value.threadID) }
+            for id in ids {
+                drafts.remove(for: id)
+                compaction.forget(id)
+                _ = followUps.take(id)
+                branchHeads.remove(for: id)
+            }
+            forgetUnread(keeping: unreadThreadIDs.subtracting(ids))
+        } catch {
+            guard session == self.session else { return }
+            deletedThreadIDs.subtract(ids)
+            // A list read meanwhile may already have them back.
+            let listed = Set(threads.map(\.id))
+            threads = (threads + members.filter { !listed.contains($0.id) }).sorted { $0.updatedAt > $1.updatedAt }
+            if !projects.contains(where: { $0.id == project.id }) { projects.append(project) }
+            report(error, prefix: "Couldn't delete the project. ")
+            // Gone already, perhaps from another device, or the server
+            // removed the chats before it failed, as the web app allows for.
+            if case APIError.server = error { await refreshThreads() }
+        }
+    }
+
+    /// A name as the web app saves it: trimmed, and no longer than its field takes.
+    private static func projectName(_ name: String) -> String {
+        String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(ChatProject.nameLimit))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func setName(_ name: String, ofProject id: String) {
+        guard let index = projects.firstIndex(where: { $0.id == id }) else { return }
+        projects[index].name = name
     }
 
     private func setProject(_ projectID: String?, of ids: Set<String>) {

@@ -95,3 +95,73 @@ struct ProjectFolderRow: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
+
+/// A project being named: a new one, or one being renamed.
+struct ProjectNaming {
+    /// `nil` while making a new project.
+    let project: ChatProject?
+    var name: String
+
+    init(_ project: ChatProject? = nil) {
+        self.project = project
+        name = project?.name ?? ""
+    }
+}
+
+extension View {
+    /// What the Projects group and a project's menu ask before they act: a
+    /// name for a new or renamed project, and the delete confirmation.
+    /// `onCreate` runs once a new project is saved.
+    func projectDialogs(
+        chat: ChatStore,
+        naming: Binding<ProjectNaming?>,
+        deleting: Binding<ChatProject?>,
+        onCreate: @escaping () -> Void
+    ) -> some View {
+        modifier(ProjectDialogs(chat: chat, naming: naming, deleting: deleting, onCreate: onCreate))
+    }
+}
+
+private struct ProjectDialogs: ViewModifier {
+    let chat: ChatStore
+    @Binding var naming: ProjectNaming?
+    @Binding var deleting: ChatProject?
+    let onCreate: () -> Void
+
+    private var namePresented: Binding<Bool> {
+        Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })
+    }
+
+    private var nameText: Binding<String> {
+        Binding(get: { naming?.name ?? "" }, set: { naming?.name = $0 })
+    }
+
+    func body(content: Content) -> some View {
+        let isNew = naming?.project == nil
+        content
+            .alert(isNew ? "New project" : "Rename project", isPresented: namePresented) {
+                TextField("Project name", text: nameText)
+                Button("Cancel", role: .cancel) { naming = nil }
+                Button(isNew ? "Create" : "Save") { save() }
+                    .disabled(nameText.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .sheet(item: $deleting) { project in
+                DeleteChatSheet(project: project.name) { deleteFiles in
+                    Task { await chat.delete(project, deletingFiles: deleteFiles) }
+                }
+            }
+            .presentsOverChat(naming != nil || deleting != nil)
+    }
+
+    private func save() {
+        guard let naming else { return }
+        self.naming = nil
+        Task {
+            if let project = naming.project {
+                await chat.rename(project, to: naming.name)
+            } else if await chat.createProject(named: naming.name) != nil {
+                onCreate()
+            }
+        }
+    }
+}

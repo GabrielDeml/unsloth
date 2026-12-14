@@ -674,13 +674,16 @@ struct SettingsSheet: View {
     }
 }
 
-/// Chats hidden with Archive: restore them to the list or delete them.
+/// Chats hidden with Archive: restore them to the list or delete them, one
+/// at a time or several picked after Select, as in the drawer.
 struct ArchivedChatsView: View {
     @Environment(AppModel.self) private var app
 
     @State private var threads: [ChatThread] = []
     @State private var isLoading = true
-    @State private var deleting: ChatThread?
+    @State private var deleting: ChatDeletion?
+    /// The chats picked after Select, by id; nil while not selecting.
+    @State private var selection: Set<String>?
     /// Shown here: the chat screen's banner is hidden behind this sheet.
     @State private var failure: String?
 
@@ -698,38 +701,47 @@ struct ArchivedChatsView: View {
                 }
             }
             ForEach(threads) { thread in
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(thread.title.isEmpty ? "New chat" : thread.title)
-                        .lineLimit(1)
-                    Text(thread.updatedAt.formatted(date: .abbreviated, time: .shortened))
-                        .font(.footnote)
-                        .foregroundStyle(Theme.mutedForeground)
-                }
-                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                if let selection {
+                    let checked = selection.contains(thread.id)
                     Button {
-                        deleting = thread
+                        toggleSelected(thread)
                     } label: {
-                        Label("Delete", systemImage: "trash")
+                        HStack(spacing: 12) {
+                            SelectionMark(checked: checked)
+                            label(for: thread)
+                        }
+                        .contentShape(Rectangle())
                     }
-                    .tint(Theme.destructive)
-                    Button {
-                        restore(thread)
-                    } label: {
-                        Label("Restore", systemImage: "tray.and.arrow.up")
-                    }
-                    .tint(Theme.primary)
-                }
-                .contextMenu {
-                    Button {
-                        restore(thread)
-                    } label: {
-                        Label("Restore", systemImage: "tray.and.arrow.up")
-                    }
-                    Button(role: .destructive) {
-                        deleting = thread
-                    } label: {
-                        Label("Delete", systemImage: "trash")
-                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(checked ? .isSelected : [])
+                } else {
+                    label(for: thread)
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button {
+                                deleting = Self.deletion(of: [thread])
+                            } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
+                            .tint(Theme.destructive)
+                            Button {
+                                restore([thread])
+                            } label: {
+                                Label("Restore", systemImage: "tray.and.arrow.up")
+                            }
+                            .tint(Theme.primary)
+                        }
+                        .contextMenu {
+                            Button {
+                                restore([thread])
+                            } label: {
+                                Label("Restore", systemImage: "tray.and.arrow.up")
+                            }
+                            Button(role: .destructive) {
+                                deleting = Self.deletion(of: [thread])
+                            } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
+                        }
                 }
             }
         }
@@ -744,42 +756,105 @@ struct ArchivedChatsView: View {
                 )
             }
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let selection {
+                selectionBar(selection)
+            }
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                if selection != nil || !threads.isEmpty {
+                    Button(selection == nil ? "Select" : "Cancel") {
+                        withAnimation(.snappy(duration: 0.2)) { selection = selection == nil ? [] : nil }
+                    }
+                    .accessibilityLabel(selection == nil ? "Select chats" : "Cancel selection")
+                }
+            }
+        }
         .navigationTitle("Archived chats")
         .navigationBarTitleDisplayMode(.inline)
         .task {
             threads = await app.chat.archivedThreads()
             isLoading = false
         }
-        .sheet(item: $deleting) { thread in
-            DeleteChatSheet(title: thread.title, deletesFiles: app.chat.deletesChatFilesByDefault) { deleteFiles in
-                delete(thread, deletingFiles: deleteFiles)
+        .sheet(item: $deleting) { deletion in
+            DeleteChatSheet(
+                title: deletion.rows.first?.thread.title ?? "",
+                count: deletion.rows.count,
+                deletesFiles: app.chat.deletesChatFilesByDefault
+            ) { deleteFiles in
+                selection = nil
+                delete(deletion.rows.map(\.thread), deletingFiles: deleteFiles)
             }
         }
     }
 
-    private func remove(_ thread: ChatThread) {
-        threads.removeAll { $0.id == thread.id }
+    private func label(for thread: ChatThread) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(thread.title.isEmpty ? "New chat" : thread.title)
+                .lineLimit(1)
+            Text(thread.updatedAt.formatted(date: .abbreviated, time: .shortened))
+                .font(.footnote)
+                .foregroundStyle(Theme.mutedForeground)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func delete(_ thread: ChatThread, deletingFiles: Bool) {
+    private func selectionBar(_ selection: Set<String>) -> some View {
+        let chosen = threads.filter { selection.contains($0.id) }
+        let allSelected = !threads.isEmpty && chosen.count == threads.count
+        return SidebarSelectionBar(
+            count: chosen.count,
+            allSelected: allSelected,
+            onSelectAll: { self.selection = allSelected ? [] : Set(threads.map(\.id)) },
+            onArchive: {
+                self.selection = nil
+                restore(chosen)
+            },
+            onDelete: { deleting = Self.deletion(of: chosen) },
+            archiveTitle: "Restore",
+            archiveIcon: "tray.and.arrow.up"
+        )
+        .background(.bar)
+    }
+
+    private func toggleSelected(_ thread: ChatThread) {
+        guard var picked = selection else { return }
+        if picked.contains(thread.id) { picked.remove(thread.id) } else { picked.insert(thread.id) }
+        selection = picked
+    }
+
+    /// Archived chats are listed one per pane, so each is a row of its own.
+    private static func deletion(of threads: [ChatThread]) -> ChatDeletion {
+        ChatDeletion(rows: threads.map { SidebarRow(panes: [$0]) })
+    }
+
+    private func remove(_ ids: Set<String>) {
+        threads.removeAll { ids.contains($0.id) }
+    }
+
+    private func delete(_ chosen: [ChatThread], deletingFiles: Bool) {
         failure = nil
         Task {
-            if await app.chat.delete(thread, deletingFiles: deletingFiles) {
-                remove(thread)
+            if await app.chat.delete(chosen, deletingFiles: deletingFiles) {
+                remove(Set(chosen.map(\.id)))
             } else {
-                failure = "Couldn't delete “\(thread.title)”. Check the connection and try again."
+                failure = chosen.count == 1
+                    ? "Couldn't delete “\(chosen[0].title)”. Check the connection and try again."
+                    : "Couldn't delete the chats. Check the connection and try again."
             }
         }
     }
 
-    private func restore(_ thread: ChatThread) {
+    private func restore(_ chosen: [ChatThread]) {
         failure = nil
         Task {
-            if await app.chat.unarchive(thread) {
-                remove(thread)
-            } else {
-                failure = "Couldn't restore “\(thread.title)”. Check the connection and try again."
-            }
+            let restored = await app.chat.unarchive(chosen)
+            remove(restored)
+            guard restored.count < chosen.count else { return }
+            failure = chosen.count == 1
+                ? "Couldn't restore “\(chosen[0].title)”. Check the connection and try again."
+                : "Couldn't restore \(chosen.count - restored.count) of the chats. Check the connection and try again."
         }
     }
 }
