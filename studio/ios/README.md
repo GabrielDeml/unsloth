@@ -140,6 +140,8 @@ Native:
   Delete, the same as its row in the drawer
 - Select several chats: "Select" in the drawer puts a circle on every row; a
   bar then archives or deletes all the chosen chats at once, asking once.
+  Select all takes every chat in the list (or every search hit), including
+  those in folded sections, date groups and projects.
   Settings > Archived chats has the same Select, to restore or delete
   several archived chats together
 - Unsent text stays with its chat and survives a relaunch
@@ -196,7 +198,8 @@ Native:
 - Deep research in the Tools menu (with a model that runs Studio's tools):
   when the model hands your question to Deep Research, the reply becomes a
   research card. Review the plan, edit it (its title and each step's title
-  and search query; add, remove or reorder steps) and start or cancel it,
+  and search query; add, remove or reorder steps; an edit not yet approved
+  is kept on the device across launches) and start or cancel it,
   watch what it
   searches and reads, stop it at any time, and retry a stopped or failed
   run. The run continues on the server with the app closed and is picked up
@@ -315,7 +318,9 @@ Native:
 - A note in the composer when the server has paused tool calls (Global
   HTTPS without "Allow tool calls") while web search or code is on
 - Read a reply aloud from its "…" menu, in the reply's language; code, math
-  and tool output are skipped. Tap the speaker to stop
+  and tool output are skipped. Tap the speaker to stop. Reading, and audio in
+  replies, keep playing with the phone locked or the app in the
+  background, and stop for a call or another app's audio
 - Fork from here: start a new chat that ends at any earlier question or reply
 - Every version of an edited question or a regenerated reply is kept, with a
   "2/3" picker to move between them, as in the web app
@@ -470,8 +475,8 @@ server, is listed with a note and will not answer from the phone.
 - Markdown images that point at other websites are not loaded, as in the web
   app. HTML previews cannot load anything from the network, and React or JSX
   blocks and Mermaid diagrams have no preview.
-- Reading aloud uses the device's voices and stops when the app leaves the
-  foreground.
+- Reading aloud uses the device's voices. It and audio in replies have no
+  lock-screen or Now Playing controls.
 - Character chats can be read but not continued: their replies are written
   from character cards, persona and lorebook, which only the web app builds.
 - Sections, knowledge bases, skills, the global system prompt and AGENTS.md
@@ -496,11 +501,9 @@ server, is listed with a note and will not answer from the phone.
   that can compact on demand or a local model that supports tools, and not
   while a reply is running. The request is kept for the current session
   only.
-- An edited Deep Research plan is kept on the phone until it is approved,
-  so it is lost if the app is closed first. Research settings (allowed and
-  blocked websites, MCP search
-  sources, model time limit) are set in Full Studio; the phone uses what is
-  saved there.
+- Research settings (allowed and blocked websites, MCP search sources,
+  model time limit) are set in Full Studio; the phone uses what is saved
+  there.
 - An MCP App interactive view opens in a sheet, not inline in the chat as
   on the web.
 - The web app's "Always allow <app>" for computer use is not offered on the
@@ -529,7 +532,6 @@ server, is listed with a note and will not answer from the phone.
   launch, on return to the app and after a model is loaded from the phone,
   so a model loaded elsewhere shows up at the next of these. Editing an
   earlier generated image is not available.
-- Select all takes only the chats on screen (not folded groups).
 - On iOS 17, skill suggestions follow the end of the message, not the
   cursor: an @ typed in the middle of the text gets none. Text or links
   dragged onto the composer are not attached, only images and files.

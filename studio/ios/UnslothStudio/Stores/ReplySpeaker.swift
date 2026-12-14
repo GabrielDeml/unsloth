@@ -3,13 +3,13 @@
 
 import AVFoundation
 import Observation
-import UIKit
 
 /// Reads one reply aloud with the device's voices. Reading stops when the
 /// chat changes, the reply leaves the screen (deleted, regenerated, another
-/// version shown), a new reply starts in the chat, the account signs out or
-/// the app leaves the foreground, since speech cannot go on in the
-/// background without a background audio mode.
+/// version shown), a new reply starts in the chat, a call or another app's
+/// audio interrupts it or the account signs out.
+/// It goes on with the phone locked or the app in the background, through
+/// the app's background audio mode.
 @MainActor
 @Observable
 final class ReplySpeaker {
@@ -33,9 +33,13 @@ final class ReplySpeaker {
     private init() {
         synthesizer.delegate = delegate
         delegate.onEnd = { [weak self] utterance in self?.ended(utterance) }
+        // A call or another app's audio takes the audio session; reading
+        // does not pick up again after it, so it ends there.
         NotificationCenter.default.addObserver(
-            forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
-        ) { [weak self] _ in
+            forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            guard note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+                == AVAudioSession.InterruptionType.began.rawValue else { return }
             MainActor.assumeIsolated { self?.stop() }
         }
     }

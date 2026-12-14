@@ -3,7 +3,6 @@
 
 import AVFoundation
 import SwiftUI
-import UIKit
 
 /// The audio of a spoken reply: a play/pause button and the time played.
 struct ReplyAudioView: View {
@@ -62,8 +61,8 @@ struct ReplyAudioView: View {
 }
 
 /// Plays one spoken reply's audio at a time. It stops when another clip or
-/// read-aloud starts, when its clip leaves the screen and when the app leaves
-/// the foreground.
+/// read-aloud starts and when its clip leaves the screen, and goes on in the
+/// background, as read-aloud does.
 @MainActor
 @Observable
 final class ReplyAudioPlayer {
@@ -78,11 +77,6 @@ final class ReplyAudioPlayer {
 
     private init() {
         delegate.onEnd = { [weak self] player in self?.ended(player) }
-        NotificationCenter.default.addObserver(
-            forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.stop() }
-        }
     }
 
     var currentTime: TimeInterval { player?.currentTime ?? 0 }
@@ -94,6 +88,8 @@ final class ReplyAudioPlayer {
             if player.isPlaying {
                 player.pause()
                 isPlaying = false
+                // Paused, as stopped, it holds no audio in the background.
+                releaseAudio()
             } else {
                 activateAudio()
                 isPlaying = player.play()

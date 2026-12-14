@@ -238,7 +238,7 @@ struct SidebarView: View {
 
     private func selectionBar(_ selection: Set<String>) -> some View {
         let chosen = selectedRows(selection)
-        let shown = shownRows
+        let shown = selectableRows
         let allSelected = !shown.isEmpty && shown.allSatisfy { selection.contains($0.id) }
         return SidebarSelectionBar(
             count: chosen.count,
@@ -263,25 +263,13 @@ struct SidebarView: View {
         SidebarRow.rows(from: chat.listedThreads).filter { selection.contains($0.id) }
     }
 
-    /// The chats on screen, for Select all: those in folded groups and
-    /// past "Show more" are left out.
-    private var shownRows: [SidebarRow] {
-        if isSearching { return searchRows.map(\.row) }
-        let groups = self.groups
-        var rows: [SidebarRow] = []
-        for group in groups.leading where !(group.sectionID.map(collapsedSections.contains) ?? false) {
-            rows += group.rows
-        }
-        if !collapsedSections.contains(Self.projectsGroupID) {
-            let folders = showsAllProjects ? groups.projects : Array(groups.projects.prefix(Self.projectLimit))
-            for folder in folders where !collapsedProjects.contains(folder.project.id) {
-                rows += expandedProjects.contains(folder.project.id)
-                    ? folder.rows : Array(folder.rows.prefix(Self.projectChatLimit))
-            }
-        }
-        rows += groups.dated.flatMap(\.rows)
-        if showsSleeping { rows += groups.sleeping }
-        return rows
+    /// The chats Select all takes: every search hit, or every chat in the
+    /// list, folded or past "Show more" included. Sleeping chats are left
+    /// out, as archived and temporary ones are not listed.
+    private var selectableRows: [SidebarRow] {
+        let now = Date()
+        let rows = isSearching ? searchRows.map(\.row) : SidebarRow.rows(from: chat.listedThreads)
+        return rows.filter { !$0.isAsleep(at: now) }
     }
 
     private func toggleSelected(_ row: SidebarRow) {

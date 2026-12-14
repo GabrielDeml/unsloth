@@ -7,7 +7,7 @@ import Foundation
 /// The server plans, searches and writes the report on its own; the finished
 /// report and its sources are stored in the chat as the reply.
 struct ResearchRun: Equatable, Sendable {
-    struct Step: Equatable, Sendable {
+    struct Step: Equatable, Sendable, Codable {
         var title: String
         var query: String
     }
@@ -186,7 +186,7 @@ struct ResearchEvent: Sendable {
 
 /// The plan as the user edited it before approving, as the web app's plan
 /// review: the title and each step's title and search query, in order.
-struct ResearchPlanDraft: Equatable, Sendable {
+struct ResearchPlanDraft: Equatable, Sendable, Codable {
     /// The server's `ResearchPlan` limits, in Unicode scalars.
     static let titleLimit = 200
     static let queryLimit = 500

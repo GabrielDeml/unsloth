@@ -155,7 +155,7 @@ extension ChatStore {
     }
 
     /// The server and account the ids are kept under.
-    private func temporaryChatScope() async -> String? {
+    func temporaryChatScope() async -> String? {
         if let temporaryScope { return temporaryScope }
         guard let origin = await api.origin else { return nil }
         let session = self.session

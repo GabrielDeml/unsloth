@@ -101,6 +101,7 @@ final class AppModel {
             let leaving = chat.leaveTemporaryChat()
             chat.reset()
             chat.drafts.clear()
+            SavedResearchPlans.clear()
             await leaving?.value
             await api.clearSession()
             CloudflareAccess.clearCookies(for: previous)
@@ -236,6 +237,7 @@ final class AppModel {
         let leaving = chat.leaveTemporaryChat()
         chat.reset()
         chat.drafts.clear()
+        SavedResearchPlans.clear()
         // The chat screen goes at once, so nothing reads the old account back
         // into the store meanwhile; signing in waits until the server knows.
         phase = .login

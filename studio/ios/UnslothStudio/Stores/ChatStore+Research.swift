@@ -45,6 +45,40 @@ final class ChatResearch {
     }
 }
 
+/// Plans edited here and not yet approved, by server and account, then by
+/// run id, so an edit outlives the app being closed. Cleared on sign-out.
+enum SavedResearchPlans {
+    private static let defaultsKey = "chat.researchPlanDrafts"
+
+    static func contains(_ runID: String) -> Bool {
+        saved.values.contains { $0[runID] != nil }
+    }
+
+    static func draft(_ runID: String, in scope: String) -> ResearchPlanDraft? {
+        saved[scope]?[runID]
+    }
+
+    static func set(_ draft: ResearchPlanDraft?, runID: String, in scope: String) {
+        var all = saved
+        all[scope, default: [:]][runID] = draft
+        if all[scope]?.isEmpty == true { all[scope] = nil }
+        if all.isEmpty {
+            UserDefaults.standard.removeObject(forKey: defaultsKey)
+        } else if let data = try? JSONEncoder().encode(all) {
+            UserDefaults.standard.set(data, forKey: defaultsKey)
+        }
+    }
+
+    static func clear() {
+        UserDefaults.standard.removeObject(forKey: defaultsKey)
+    }
+
+    private static var saved: [String: [String: ResearchPlanDraft]] {
+        let data = UserDefaults.standard.data(forKey: defaultsKey)
+        return data.flatMap { try? JSONDecoder().decode([String: [String: ResearchPlanDraft]].self, from: $0) } ?? [:]
+    }
+}
+
 extension ChatStore {
     // MARK: Availability
 
@@ -295,6 +329,9 @@ extension ChatStore {
            draft.revision != run.planRevision || run.status != "awaiting_approval" {
             research.planDrafts[run.id] = nil
         }
+        if research.planDrafts[run.id] == nil, SavedResearchPlans.contains(run.id) {
+            settleSavedPlanDraft(run.id)
+        }
         if run.isTerminal {
             research.activity[run.id] = nil
             if run.spendsChat {
@@ -337,7 +374,7 @@ extension ChatStore {
                 if !heard { failures += 1 }
             } catch {
                 if Task.isCancelled || session != self.session { return }
-                if Self.researchGone(error) { return forgetResearch(id) }
+                if Self.researchGone(error) { return forgetResearch(id, after: error) }
                 failures += 1
             }
             guard !Task.isCancelled, session == self.session else { return }
@@ -349,7 +386,7 @@ extension ChatStore {
                 }
             } catch {
                 if Task.isCancelled || session != self.session { return }
-                if Self.researchGone(error) { return forgetResearch(id) }
+                if Self.researchGone(error) { return forgetResearch(id, after: error) }
                 failures += 1
             }
             if failures > 0, research.runs[id]?.isTerminal == false {
@@ -407,11 +444,16 @@ extension ChatStore {
         Task { await reloadMessages(for: run.threadID, showSpinner: false) }
     }
 
-    private func forgetResearch(_ id: String) {
+    private func forgetResearch(_ id: String, after error: Error) {
         research.followers[id] = nil
         research.runs[id] = nil
         research.activity[id] = nil
         research.planDrafts[id] = nil
+        // Only a deleted run drops its saved edit: one an ended session or
+        // Cloudflare Access cut off comes back once signed in again.
+        if case .server(404, _)? = error as? APIError, SavedResearchPlans.contains(id) {
+            settleSavedPlanDraft(id)
+        }
     }
 
     /// The run or its chat was deleted, or the session ended.
@@ -436,7 +478,29 @@ extension ChatStore {
         guard let run = research.runs[runID], run.status == "awaiting_approval",
               draft.revision == run.planRevision else { return false }
         research.planDrafts[runID] = draft == ResearchPlanDraft(run) ? nil : draft
+        let session = self.session
+        Task {
+            guard let scope = await temporaryChatScope(), session == self.session else { return }
+            SavedResearchPlans.set(research.planDrafts[runID], runID: runID, in: scope)
+        }
         return true
+    }
+
+    /// A run with no edited plan in memory: the one an earlier launch kept
+    /// is shown again while that plan still waits for approval, and is
+    /// dropped once the run was approved, replanned, stopped or is gone.
+    private func settleSavedPlanDraft(_ runID: String) {
+        let session = self.session
+        Task {
+            guard let scope = await temporaryChatScope(), session == self.session,
+                  research.planDrafts[runID] == nil else { return }
+            if let saved = SavedResearchPlans.draft(runID, in: scope), let run = research.runs[runID],
+               run.status == "awaiting_approval", saved.revision == run.planRevision {
+                research.planDrafts[runID] = saved
+            } else {
+                SavedResearchPlans.set(nil, runID: runID, in: scope)
+            }
+        }
     }
 
     /// Starts the research with the plan as the server wrote it or, as in
