@@ -18,6 +18,8 @@ final class ReplySpeaker {
     /// The reply being read.
     private(set) var messageID: String?
     private(set) var isPaused = false
+    /// The voice sample of Read aloud settings is playing.
+    private(set) var isPreviewing = false
 
     @ObservationIgnored private let synthesizer = AVSpeechSynthesizer()
     @ObservationIgnored private let delegate = SpeechDelegate()
@@ -58,14 +60,9 @@ final class ReplySpeaker {
         }
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = ReplySpeech.voice(for: ReplySpeech.language(of: text))
-        // Spoken audio plays with the ringer switch off, as in other apps
-        // that read aloud. It pauses other audio rather than lowering it:
-        // only audio that does not mix with others gets the lock screen's
-        // Now Playing controls.
+        utterance.rate = ReadAloudSettings.rate
         ReplyAudioPlayer.shared.stop()
-        let audio = AVAudioSession.sharedInstance()
-        try? audio.setCategory(.playback, mode: .spokenAudio)
-        try? audio.setActive(true)
+        activateAudio()
 
         self.chat = chat
         threadID = chat.currentThreadID
@@ -88,6 +85,31 @@ final class ReplySpeaker {
         watch(generation)
     }
 
+    /// Says a short sample in `voice`, or the system's when nil, at the
+    /// chosen speed. It stops as a reading does, without a lock-screen card.
+    func preview(_ voice: AVSpeechSynthesisVoice?) {
+        stop()
+        ReplyAudioPlayer.shared.stop()
+        let utterance = AVSpeechUtterance(string: "Hello from Unsloth! This is a preview of the selected voice.")
+        utterance.voice = voice
+        utterance.rate = ReadAloudSettings.rate
+        activateAudio()
+        self.utterance = utterance
+        isPreviewing = true
+        generation += 1
+        synthesizer.speak(utterance)
+    }
+
+    /// Spoken audio plays with the ringer switch off, as in other apps that
+    /// read aloud. It pauses other audio rather than lowering it: only audio
+    /// that does not mix with others gets the lock screen's Now Playing
+    /// controls.
+    private func activateAudio() {
+        let audio = AVAudioSession.sharedInstance()
+        try? audio.setCategory(.playback, mode: .spokenAudio)
+        try? audio.setActive(true)
+    }
+
     func pause() {
         guard messageID != nil, !isPaused, synthesizer.pauseSpeaking(at: .immediate) else { return }
         isPaused = true
@@ -107,7 +129,7 @@ final class ReplySpeaker {
     }
 
     func stop() {
-        guard messageID != nil else { return }
+        guard messageID != nil || isPreviewing else { return }
         finish()
         synthesizer.stopSpeaking(at: .immediate)
     }
@@ -115,6 +137,7 @@ final class ReplySpeaker {
     private func finish() {
         messageID = nil
         isPaused = false
+        isPreviewing = false
         NowPlaying.clear(for: self)
         utterance = nil
         chat = nil
@@ -133,8 +156,11 @@ final class ReplySpeaker {
     private func releaseAudio(_ generation: Int, attempt: Int = 0) {
         // A spoken reply's audio may have started meanwhile; releasing
         // the session would stop it.
-        guard generation == self.generation, messageID == nil, !ReplyAudioPlayer.shared.isPlaying else { return }
+        guard generation == self.generation, messageID == nil, !isPreviewing,
+              !ReplyAudioPlayer.shared.isPlaying else { return }
         let audio = AVAudioSession.sharedInstance()
+        // A recording has taken the session; releasing it would end that.
+        guard audio.category != .playAndRecord else { return }
         do {
             try audio.setActive(false, options: .notifyOthersOnDeactivation)
             try? audio.setCategory(.soloAmbient)

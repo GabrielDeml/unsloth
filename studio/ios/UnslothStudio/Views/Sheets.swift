@@ -733,6 +733,9 @@ struct SettingsSheet: View {
                     NavigationLink("Archived chats") {
                         ArchivedChatsView()
                     }
+                    NavigationLink("Read aloud") {
+                        ReadAloudSettingsView()
+                    }
                     if hasMemory {
                         NavigationLink("Memory") {
                             MemorySettingsView()

@@ -81,9 +81,14 @@ enum ReplySpeech {
         return language.rawValue
     }
 
-    /// A voice for `language`: the device's own when it speaks that language,
-    /// else the best installed one. Nil leaves the choice to the system.
+    /// A voice for `language`: the one chosen for it in Read aloud settings,
+    /// else the device's own when it speaks that language, else the best
+    /// installed one. Nil leaves the choice to the system.
     static func voice(for language: String?) -> AVSpeechSynthesisVoice? {
+        // Text in no known language is read in the device's.
+        if let chosen = ReadAloudSettings.voice(for: language ?? AVSpeechSynthesisVoice.currentLanguageCode()) {
+            return chosen
+        }
         guard let language else { return nil }
         let wanted = base(language)
         let current = AVSpeechSynthesisVoice.currentLanguageCode()
@@ -99,7 +104,7 @@ enum ReplySpeech {
     }
 
     /// "en" of "en-US", "zh" of "zh-Hans".
-    private static func base(_ code: String) -> String {
+    static func base(_ code: String) -> String {
         String(code.split(whereSeparator: { $0 == "-" || $0 == "_" }).first ?? "").lowercased()
     }
 }

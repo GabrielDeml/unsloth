@@ -197,6 +197,11 @@ Native:
   while it streams
 - Response details also show, when recorded: requested model, first token
   time, prompt speed, cache hits and writes, stop reason and the tools called
+- Settings > Read aloud, kept on the device: a voice per language from the
+  device's voices (choosing one plays a sample), a speed, and Read replies
+  automatically (off by default; only the chat on screen with the app in
+  front)
+- Reply audio clips have a seek bar and a Share button
 - Deleting a chat offers the web app's "Delete files and sandbox folder"
   switch, which starts from the account's "always delete chat files"
   setting
@@ -616,6 +621,8 @@ service.
   retry cleared.
 - The fork divider links to its source chat only while that chat is in the
   chat list. Replies written on the phone record no first-token time.
+- Read-aloud voices and speed are the device's own; the web app's browser
+  voices, pitch, volume and model-based engines are not used.
 - Response length is per device, not per chat. A chat's seed cannot be
   handed back to this device's seed: turning Fixed seed off in This chat
   means a new seed for each reply, as a cleared seed does in the web app. A

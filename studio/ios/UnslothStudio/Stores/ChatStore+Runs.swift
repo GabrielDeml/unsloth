@@ -86,6 +86,8 @@ final class ReplyFollower {
     /// A reply picked up from the server is shown once its replay reaches
     /// this event, so it does not visibly rewind and play back.
     var catchUpSeq = 0
+    /// The app left the foreground while the reply was followed.
+    var followedWhileAway = false
     var lastPublish = Date.distantPast
     var publishScheduled = false
     var checkedApprovals = Set<String>()
@@ -160,6 +162,7 @@ extension ChatStore {
         }
         updateBackgroundWork()
         followUpAfterReply(reply)
+        readAloudIfWanted(reply)
     }
 
     /// Stops following every reply of a deleted chat. The server cancels the
@@ -194,6 +197,7 @@ extension ChatStore {
     /// the app was suspended, so every followed run reconnects from its cursor.
     func resumeReplies() {
         for reply in replies.values where !reply.isLive {
+            reply.followedWhileAway = true
             reply.failures = 0
             reply.reconnectRequested = true
             reply.connection?.cancel()

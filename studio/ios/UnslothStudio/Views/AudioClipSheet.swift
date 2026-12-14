@@ -238,6 +238,8 @@ final class AudioClipRecorder {
             AVLinearPCMIsFloatKey: false,
             AVLinearPCMIsBigEndianKey: false,
         ]
+        // A reply read aloud automatically may have started since the sheet opened.
+        ReplySpeaker.shared.stop()
         do {
             let audio = AVAudioSession.sharedInstance()
             try audio.setCategory(.playAndRecord, mode: .default, options: .defaultToSpeaker)
