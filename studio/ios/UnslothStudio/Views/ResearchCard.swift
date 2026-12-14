@@ -10,6 +10,7 @@ struct ResearchCard: View {
     @Environment(AppModel.self) private var app
     let run: ResearchRun
     @State private var editingPlan = false
+    @State private var showingActivity = false
 
     private var chat: ChatStore { app.chat }
     private var isPending: Bool { chat.research.pendingRunIDs.contains(run.id) }
@@ -32,6 +33,10 @@ struct ResearchCard: View {
         )
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Deep research")
+        .sheet(isPresented: $showingActivity) {
+            ResearchActivitySheet(run: run)
+        }
+        .presentsOverChat(showingActivity)
     }
 
     private var header: some View {
@@ -144,14 +149,24 @@ struct ResearchCard: View {
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(Theme.mutedForeground)
             }
-            if run.status != "cancelling" {
-                Button { chat.stopResearch(run) } label: {
-                    capsule("Stop", primary: false)
+            HStack(spacing: 16) {
+                if run.status != "cancelling" {
+                    Button { chat.stopResearch(run) } label: {
+                        capsule("Stop", primary: false)
+                    }
+                    .disabled(isPending)
+                    .accessibilityHint("Stops the research. What it gathered so far is not kept as a report")
                 }
-                .buttonStyle(.plain)
-                .disabled(isPending)
-                .accessibilityHint("Stops the research. What it gathered so far is not kept as a report")
+                Button { showingActivity = true } label: {
+                    Label("View activity", systemImage: "list.bullet")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(Theme.primary)
+                        .padding(.vertical, 6)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityHint("Shows what the research searched and read")
             }
+            .buttonStyle(.plain)
         }
     }
 
@@ -328,5 +343,178 @@ struct ResearchRetryButton: View {
         .disabled(app.chat.research.pendingRunIDs.contains(run.id) || !app.chat.canSend)
         .padding(.top, -12)
         .accessibilityHint("Runs the research again")
+    }
+}
+
+/// Over a research reply that ended: how it ended and how many sources it
+/// gathered, as the web app heads it, opening what it searched and read.
+struct ResearchOutcome: View {
+    let run: ResearchRun
+    @State private var showingActivity = false
+
+    var body: some View {
+        Button { showingActivity = true } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: icon)
+                    .foregroundStyle(run.status == "failed" ? Theme.destructive : Theme.primary)
+                    .accessibilityHidden(true)
+                Text(run.outcomeTitle).foregroundStyle(Theme.mutedForeground)
+                    + Text("\u{2002}View activity").foregroundStyle(Theme.primary)
+            }
+            .font(.footnote)
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.bottom, -14)
+        .accessibilityHint("Shows what the research searched and read")
+        .sheet(isPresented: $showingActivity) {
+            ResearchActivitySheet(run: run)
+        }
+        .presentsOverChat(showingActivity)
+    }
+
+    private var icon: String {
+        switch run.status {
+        case "completed": return "checkmark.circle.fill"
+        case "failed": return "exclamationmark.triangle.fill"
+        default: return "stop.circle"
+        }
+    }
+}
+
+/// What a run searched and read, in order, as the web app's activity
+/// panel: each search with the pages it found and each page it read, then
+/// the documents and MCP results it drew on. It grows while the run goes.
+struct ResearchActivitySheet: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    let run: ResearchRun
+
+    var body: some View {
+        let run = app.chat.research.runs[self.run.id] ?? self.run
+        let timeline = run.timeline
+        NavigationStack {
+            List {
+                Section {
+                    if let title = run.planTitle {
+                        Text(title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Theme.foreground)
+                    }
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        Text("\(run.statusTitle) · \(run.progressSummary(now: context.date))")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(Theme.mutedForeground)
+                    }
+                    if timeline.isEmpty {
+                        Text(run.isTerminal ? "Nothing was searched or read." : "Nothing searched or read yet.")
+                            .font(.subheadline)
+                            .foregroundStyle(Theme.mutedForeground)
+                    }
+                }
+                ForEach(timeline) { entry in
+                    Section {
+                        actionRow(entry.action)
+                        if entry.action.page == nil {
+                            ForEach(entry.pages) { page in
+                                pageRow(page)
+                            }
+                        }
+                    }
+                }
+                if !run.documentSources.isEmpty {
+                    sourcesSection("Documents", run.documentSources)
+                }
+                if !run.mcpSources.isEmpty {
+                    sourcesSection("MCP sources", run.mcpSources)
+                }
+            }
+            .navigationTitle("Research activity")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+    }
+
+    /// A search shows its query; a read, its page, which it opens.
+    @ViewBuilder
+    private func actionRow(_ action: ResearchRun.Action) -> some View {
+        let page = action.page
+        let row = HStack(alignment: .top, spacing: 10) {
+            Group {
+                if action.status == "running" {
+                    ProgressView().controlSize(.mini)
+                } else if action.status == "failed" {
+                    Image(systemName: "exclamationmark.triangle").foregroundStyle(Theme.destructive)
+                } else {
+                    Image(systemName: page == nil ? "magnifyingglass" : "doc.text").foregroundStyle(Theme.mutedForeground)
+                }
+            }
+            .font(.footnote)
+            .frame(width: 18)
+            .padding(.top, 2)
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(page.map { $0.title.isEmpty ? "Reading a page" : $0.title }
+                     ?? (action.input.isEmpty ? action.title : action.input))
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.foreground)
+                if let page {
+                    Text(page.site)
+                        .font(.caption)
+                        .foregroundStyle(Theme.link)
+                        .lineLimit(1)
+                } else if !action.title.isEmpty, action.title != action.input {
+                    Text(action.title)
+                        .font(.caption)
+                        .foregroundStyle(Theme.mutedForeground)
+                }
+                if action.status == "failed" {
+                    Text("Failed")
+                        .font(.caption)
+                        .foregroundStyle(Theme.destructive)
+                } else if action.status == "cancelled" {
+                    Text("Stopped")
+                        .font(.caption)
+                        .foregroundStyle(Theme.mutedForeground)
+                }
+            }
+        }
+        if let page {
+            Link(destination: page.url) { row }
+                .accessibilityHint("Opens the page")
+        } else {
+            row.accessibilityElement(children: .combine)
+                .accessibilityValue(action.status == "running" ? "Searching" : "")
+        }
+    }
+
+    private func pageRow(_ page: SourceLink) -> some View {
+        Link(destination: page.url) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(page.title.isEmpty ? page.site : page.title)
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.foreground)
+                    .lineLimit(2)
+                Text(page.site)
+                    .font(.caption)
+                    .foregroundStyle(Theme.link)
+                    .lineLimit(1)
+            }
+            .padding(.leading, 28)
+        }
+        .accessibilityHint("Opens the page")
+    }
+
+    private func sourcesSection(_ title: String, _ sources: [KnowledgeSource]) -> some View {
+        Section(title) {
+            KnowledgeSourcesView(results: KnowledgeResults(sources: sources))
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+        }
     }
 }

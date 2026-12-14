@@ -458,6 +458,9 @@ private struct TranscriptView: View {
                                 ResearchCard(run: research)
                                     .id(message.id)
                             } else {
+                                if let research {
+                                    ResearchOutcome(run: research)
+                                }
                                 MessageRow(
                                     message: message.hidingResearchHandoff,
                                     isLast: message.id == chat.messages.last?.id,

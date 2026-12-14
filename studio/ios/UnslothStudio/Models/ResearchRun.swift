@@ -21,6 +21,25 @@ struct ResearchRun: Equatable, Sendable {
         var kind: String
         /// "pending", "queued", "running", "completed" or "failed".
         var status: String
+
+        /// The page a read goes to.
+        var page: SourceLink? {
+            guard kind == "fetch", let url = SourceLink.safeURL(input) else { return nil }
+            return SourceLink(id: url.absoluteString, url: url, title: title, snippet: nil)
+        }
+    }
+
+    /// A web page the run gathered, with the action that found it.
+    struct Source: Equatable, Sendable {
+        var stepPosition: Int?
+        var link: SourceLink
+    }
+
+    /// An action of the activity list, with the web pages it found.
+    struct Activity: Equatable, Identifiable {
+        var action: Action
+        var pages: [SourceLink]
+        var id: Int { action.position }
     }
 
     var id: String
@@ -35,6 +54,11 @@ struct ResearchRun: Equatable, Sendable {
     /// How many steps an edited plan may have.
     var maxPlanSteps: Int
     var actions: [Action] = []
+    var sources: [Source] = []
+    /// Passages from the chat's documents, and what MCP tools returned, as
+    /// the web app groups them under the report.
+    var documentSources: [KnowledgeSource] = []
+    var mcpSources: [KnowledgeSource] = []
     /// Web pages and documents the run has gathered.
     var sourceCount: Int
     var error: String?
@@ -62,18 +86,35 @@ struct ResearchRun: Equatable, Sendable {
         maxPlanSteps = min(json["config"]["budgets"]["maxSteps"].int ?? ResearchPlanDraft.stepLimit, ResearchPlanDraft.stepLimit)
         actions = json["steps"].array.compactMap { step in
             guard let position = step["position"].int else { return nil }
+            let input = step["input"].string ?? step["query"].string ?? ""
             return Action(
                 position: position,
                 title: step["title"].string ?? "",
-                input: step["input"].string ?? step["query"].string ?? "",
-                kind: step["result"]["action"].string ?? "search",
+                input: input,
+                // A step has no result until it ends; meanwhile a read is
+                // told by its input, a link.
+                kind: step["result"]["action"].string ?? (SourceLink.safeURL(input) == nil ? "search" : "fetch"),
                 status: step["status"].string ?? "pending"
             )
         }
+        sources = json["sources"].array.compactMap { source in
+            guard let raw = source["url"].string, let url = SourceLink.safeURL(raw) else { return nil }
+            let link = SourceLink(id: raw, url: url, title: source["title"].string ?? "", snippet: source["snippet"].string)
+            return Source(stepPosition: source["stepPosition"].int, link: link)
+        }
+        for (index, source) in json["documentSources"].array.enumerated() {
+            var row = source.object ?? [:]
+            row["text"] = row["snippet"]
+            if row["kind"]?.string == "mcp" {
+                // An MCP result is no document the server can open.
+                row["documentId"] = nil
+                mcpSources.append(KnowledgeSource(row: .object(row), index: index))
+            } else {
+                documentSources.append(KnowledgeSource(row: .object(row), index: index))
+            }
+        }
         // A document counts once, however many of its passages were used.
-        let documents = Set(json["documentSources"].array.map {
-            $0["documentId"].string ?? $0["filename"].string ?? ""
-        })
+        let documents = Set((documentSources + mcpSources).map(\.documentKey))
         sourceCount = json["sources"].array.count + documents.count
         error = json["error"].string
         retryCount = json["retryCount"].int ?? 0
@@ -106,6 +147,28 @@ struct ResearchRun: Equatable, Sendable {
         }
     }
 
+    /// The heading of a run that ended, as the web app's.
+    var outcomeTitle: String {
+        let count = "\(sourceCount) \(sourceCount == 1 ? "source" : "sources")"
+        switch status {
+        case "completed": return "Deep research completed · \(count)"
+        case "failed": return "Deep research failed · \(count)"
+        default: return "Deep research stopped · \(count)"
+        }
+    }
+
+    /// What the run searched and read, in order, as the web app's activity
+    /// lists it. Steps of the plan not started yet are left out.
+    var timeline: [Activity] {
+        actions.filter { $0.status != "pending" && $0.status != "queued" }.map { action in
+            var action = action
+            // A run that was stopped or failed leaves the step it was on
+            // marked running; it ended with the run.
+            if isTerminal, action.status == "running" { action.status = status }
+            return Activity(action: action, pages: sources.filter { $0.stepPosition == action.position }.map(\.link))
+        }
+    }
+
     /// What the run is doing right now: the action it is taking, else what
     /// its live events last reported, else what its state implies.
     func activity(live: String?) -> String {
@@ -128,7 +191,7 @@ struct ResearchRun: Equatable, Sendable {
         var parts = [Self.elapsed(from: createdAt ?? now, to: completedAt ?? now)]
         if sourceCount > 0 { parts.append("\(sourceCount) \(sourceCount == 1 ? "source" : "sources")") }
         let finished = actions.filter { $0.status == "completed" || $0.status == "failed" }.count
-        if let active = actions.first(where: { $0.status == "running" }) {
+        if !isTerminal, let active = actions.first(where: { $0.status == "running" }) {
             parts.append("step \(active.position + 1)")
         } else if finished > 0 {
             parts.append("\(finished) \(finished == 1 ? "step" : "steps")")

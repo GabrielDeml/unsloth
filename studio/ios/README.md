@@ -185,6 +185,10 @@ Native:
 - The sign-in screen shows the web app's hints for a server with several
   accounts, and its warning when a server reachable on the network still has
   its default password and will shut itself down
+- Deep research: View activity, on the running card and on the header over a
+  finished reply, lists what the run searched and read in order, with tappable
+  pages, then its document and MCP sources. A finished reply is headed "Deep
+  research completed · N sources" (or failed or stopped), as in the web app
 - Deleting a chat offers the web app's "Delete files and sandbox folder"
   switch, which starts from the account's "always delete chat files"
   setting
@@ -599,6 +603,9 @@ service.
   phone reads it when the chat screen opens.
 - A home-screen quick action changes the open chat but does not close a sheet,
   Full Studio or the drawer.
+- The research activity list is built from the run's saved steps and sources:
+  it leaves out the web app's thinking, plan and phase entries, and attempts a
+  retry cleared.
 - Response length is per device, not per chat. A chat's seed cannot be
   handed back to this device's seed: turning Fixed seed off in This chat
   means a new seed for each reply, as a cleared seed does in the web app. A
