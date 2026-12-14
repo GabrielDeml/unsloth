@@ -26,6 +26,16 @@
 	<!-- Optional address prefilled on first launch; set in Config/Local.xcconfig. -->
 	<key>UnslothDefaultServerURL</key>
 	<string>$(UNSLOTH_DEFAULT_SERVER_URL)</string>
+	<!--
+	  One window: the open chat, the sign-in and the server polling belong
+	  to the app, not to a window, so a second iPad window would only mirror
+	  the first.
+	-->
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+	</dict>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 </dict>

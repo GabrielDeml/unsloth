@@ -227,8 +227,9 @@ final class ChatStore {
         let statusJSON = try await api.send("GET", "/api/inference/status")
         status = InferenceStatus(json: statusJSON)
         // A model kept loaded with none active (the active one was unloaded
-        // beside it) answers; its own status is read for it.
-        if settleLoadedChoice() { await refreshStatus() }
+        // beside it) answers, and a choice kept across a reconnect still
+        // does; its own status is read for it.
+        if settleLoadedChoice() || loadedChoice != nil { await refreshStatus() }
         cloudModel = CloudModel.restore()
         async let threads: Void = refreshThreads()
         async let models = refreshModels()

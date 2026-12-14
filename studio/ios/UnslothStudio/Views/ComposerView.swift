@@ -23,6 +23,7 @@ struct ComposerView: View {
     @State private var clipboardHasImage = false
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     private var chat: ChatStore { app.chat }
 
@@ -77,7 +78,8 @@ struct ComposerView: View {
             }
 
             TextField("Ask anything", text: $text, axis: .vertical)
-                .lineLimit(1...(dynamicTypeSize.isAccessibilitySize ? 4 : 7))
+                // In landscape the keyboard leaves room for a few lines only.
+                .lineLimit(1...(verticalSizeClass == .compact ? 3 : (dynamicTypeSize.isAccessibilitySize ? 4 : 7)))
                 .font(.body)
                 .foregroundStyle(Theme.foreground)
                 .focused(focused)
