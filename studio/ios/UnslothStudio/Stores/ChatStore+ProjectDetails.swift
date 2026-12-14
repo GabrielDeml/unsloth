@@ -84,6 +84,12 @@ extension ChatStore {
     /// checked first against the types and size the server takes. Returns
     /// the new document's id.
     func addProjectSource(_ url: URL, to projectID: String) async throws -> String? {
+        try await addSource(url, at: "/api/rag/projects/\(Self.pathComponent(projectID))/documents")
+    }
+
+    /// Uploads a picked file to a document route (a project's or a chat's),
+    /// checked as `addProjectSource` describes.
+    func addSource(_ url: URL, at path: String) async throws -> String? {
         let name = url.lastPathComponent
         guard DocumentText.serverReads(name) || Self.mediaSourceExtensions.contains(url.pathExtension.lowercased()) else {
             throw SourceRefusal(errorDescription: "This type of file can't be added.")
@@ -92,7 +98,7 @@ extension ChatStore {
         let form = FileUploadForm(fileName: name, contentType: contentType)
         let body = try await Self.readSource(url, form: form, limit: AttachmentLimits.documentBytes)
         let json = try await api.send(
-            "POST", "/api/rag/projects/\(Self.pathComponent(projectID))/documents", body: body,
+            "POST", path, body: body,
             contentType: "multipart/form-data; boundary=\(form.boundary)", timeout: 600
         )
         return json["documentId"].string
@@ -108,7 +114,7 @@ extension ChatStore {
 
     /// Reads a picked file straight into the form's body, downloading it
     /// first if it is in iCloud.
-    private nonisolated static func readSource(_ url: URL, form: FileUploadForm, limit: Int) async throws -> Data {
+    nonisolated static func readSource(_ url: URL, form: FileUploadForm, limit: Int) async throws -> Data {
         let result: Result<Data, SourceRefusal> = await Task.detached(priority: .userInitiated) {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }

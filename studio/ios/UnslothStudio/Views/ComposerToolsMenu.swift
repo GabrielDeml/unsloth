@@ -10,6 +10,8 @@ struct ComposerToolsMenu: View {
     @Environment(AppModel.self) private var app
     @State private var showMCPServers = false
     @State private var showSkills = false
+    /// The chat whose documents sheet is open.
+    @State private var documentsThread: String?
 
     var body: some View {
         let chat = app.chat
@@ -66,6 +68,13 @@ struct ComposerToolsMenu: View {
                         Label("Retrieval", systemImage: "doc.text.magnifyingglass")
                     }
                     .pickerStyle(.menu)
+                    // A chat not saved yet has no documents to add to.
+                    if chat.openChatRetrieval == .thread, let thread = chat.currentThread,
+                       !chat.unsyncedThreadIDs.contains(thread.id) {
+                        Button { documentsThread = thread.id } label: {
+                            Label("Files for this chat", systemImage: "doc.on.doc")
+                        }
+                    }
                 }
             }
             if chat.canSearchWeb, tools.mcpServers != nil || !tools.skills.isEmpty {
@@ -109,6 +118,9 @@ struct ComposerToolsMenu: View {
         .accessibilityValue(count == 0 ? "Off" : "\(count) on")
         .sheet(isPresented: $showMCPServers) { MCPServersSheet() }
         .sheet(isPresented: $showSkills) { SkillsSheet() }
+        .sheet(isPresented: Binding(get: { documentsThread != nil }, set: { if !$0 { documentsThread = nil } })) {
+            if let documentsThread { ThreadDocumentsSheet(threadID: documentsThread) }
+        }
     }
 
     /// The open chat's switch, or this device's when no chat is open.

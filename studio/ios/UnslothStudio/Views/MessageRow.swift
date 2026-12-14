@@ -725,6 +725,13 @@ private struct AssistantMessageView: View {
                 }
             }
             ForkFromHereButton(message: message)
+            if message.role == .assistant, !message.isStreaming, app.chat.projectID(ofThread: message.threadID) != nil {
+                Button {
+                    Task { await app.chat.saveReplyToProjectSources(message) }
+                } label: {
+                    Label("Save to project sources", systemImage: "folder.badge.plus")
+                }
+            }
             Button {
                 showsDetails = true
             } label: {

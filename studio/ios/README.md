@@ -251,6 +251,15 @@ Native:
 - Image-only web searches read "Finding images for…" / "Found images for…"
   with a strip of thumbnails; search and page-read cards list their results as
   tappable source chips
+- Files for this chat (Tools menu, when Retrieval is set to this chat's
+  documents): the chat's documents with their indexing state, add from Files,
+  swipe to remove
+- Files in this chat (chat menu): the files the chat's tools wrote, grouped
+  under the message that asked for them, with search, Quick Look, Share and
+  Show in chat. Upload to chat folder there puts a file where the tools work
+  without adding it to the conversation
+- In a project chat, a finished reply's More menu has Save to project sources,
+  which stores the reply as a Markdown source like the web app's
 - Deleting a chat offers the web app's "Delete files and sandbox folder"
   switch, which starts from the account's "always delete chat files"
   setting
@@ -701,6 +710,10 @@ service.
   favicons from a third-party service the app does not contact. The web app's
   tool visibility setting (Collapsed, Auto, Expanded) is not offered; groups
   behave like Auto.
+- Files for this chat shows once the chat is saved and has no retry for a
+  document that failed to index. Files in this chat leaves out the web app's
+  code snippets, pictures, edit history, sort and type filters. Uploads are
+  read into memory and limited to 200 MB a file.
 - Response length is per device, not per chat. A chat's seed cannot be
   handed back to this device's seed: turning Fixed seed off in This chat
   means a new seed for each reply, as a cleared seed does in the web app. A

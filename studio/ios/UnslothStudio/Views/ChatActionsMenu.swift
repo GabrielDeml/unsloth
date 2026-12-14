@@ -16,6 +16,7 @@ struct ChatActionsMenu: View {
     let onFind: () -> Void
 
     @State private var showJump = false
+    @State private var showFiles = false
     @State private var renaming: ChatRename?
     @State private var deleting: ChatDeletion?
     @State private var choosingSleepTime: SidebarRow?
@@ -136,6 +137,11 @@ struct ChatActionsMenu: View {
                         Label("Jump to a message", systemImage: "list.bullet")
                     }
                 }
+                Button {
+                    showFiles = true
+                } label: {
+                    Label("Files in this chat", systemImage: "folder")
+                }
                 if let memoryOn, !temporary, !archived {
                     Toggle(isOn: Binding(get: { memoryOn }, set: { setMemory($0, for: thread) })) {
                         Label("Memory", systemImage: "brain")
@@ -207,6 +213,11 @@ struct ChatActionsMenu: View {
             MessageJumpSheet(onPick: onJump)
         }
         .presentsOverChat(showJump)
+        .sheet(isPresented: $showFiles) {
+            // A temporary chat has no folder menu in the web app.
+            ChatFilesSheet(threadID: thread.id, canUpload: !archived && !temporary, onShow: onJump)
+        }
+        .presentsOverChat(showFiles)
     }
 
     /// The menu's title: the chat's, with its project on a second line.
