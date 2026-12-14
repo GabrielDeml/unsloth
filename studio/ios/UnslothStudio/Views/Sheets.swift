@@ -141,6 +141,14 @@ struct ModelPickerSheet: View {
                     }
                 }
 
+                if OnDeviceModelSection.shows(matching: needle) {
+                    OnDeviceModelSection(needle: needle) { model in
+                        failure = nil
+                        chat.useOnDeviceModel(model)
+                        dismiss()
+                    }
+                }
+
                 let local = filtered.filter { !$0.isFineTuned && !chat.isFavorite($0) }
                 let fineTuned = filtered.filter { $0.isFineTuned && !chat.isFavorite($0) }
                 // A search that matches nothing here leaves the section out.
@@ -166,7 +174,8 @@ struct ModelPickerSheet: View {
                             Text("Loading a model replaces the one currently in memory on the server.")
                         }
                     }
-                } else if fineTuned.isEmpty, cloudSections.isEmpty, favorites.isEmpty, favoriteCloud.isEmpty {
+                } else if fineTuned.isEmpty, cloudSections.isEmpty, favorites.isEmpty, favoriteCloud.isEmpty,
+                          !OnDeviceModelSection.shows(matching: needle) {
                     Section {
                         Text("No models match “\(needle)”.")
                             .font(.subheadline)
@@ -824,7 +833,10 @@ struct SettingsSheet: View {
                 } header: {
                     Text("Notifications")
                 } footer: {
-                    Text("Also when a tool call is waiting for your approval. Works for about half a minute after you leave the app. A longer reply keeps going on your server but can't notify you.")
+                    Text("Also when a tool call is waiting for your approval. Works for about half a minute after you leave the app. "
+                        + (app.chat.cloudModel?.isOnDevice == true
+                            ? "An Apple Intelligence reply stops when iOS suspends the app."
+                            : "A longer reply keeps going on your server but can't notify you."))
                 }
                 .task { await notifications.refreshPermission() }
 
@@ -928,7 +940,7 @@ struct SettingsSheet: View {
                             .monospacedDigit()
                             .foregroundStyle(Theme.mutedForeground)
                     }
-                    Slider(value: temperatureValue, in: 0...2, step: 0.05)
+                    Slider(value: temperatureValue, in: app.chat.cloudModel?.isOnDevice == true ? 0...1 : 0...2, step: 0.05)
                 }
             }
         } header: {

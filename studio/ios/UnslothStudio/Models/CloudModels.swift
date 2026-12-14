@@ -145,7 +145,7 @@ struct CloudReasoning: Equatable, Codable {
 }
 
 /// The cloud model the phone chats with, in place of the model loaded on the
-/// server. Kept across launches.
+/// server, or the model on this device (`OnDeviceModels`). Kept across launches.
 struct CloudModel: Identifiable, Equatable, Codable {
     var providerID: String
     var providerType: String
@@ -165,7 +165,14 @@ struct CloudModel: Identifiable, Equatable, Codable {
 
     /// The identifier the web app stores on a thread for this model, so a chat
     /// started on the phone reopens there with the same model selected.
-    var id: String { Self.threadModelID(providerID: providerID, modelID: modelID) }
+    var id: String {
+        isOnDevice
+            ? OnDeviceModels.id(engine: providerID, model: modelID)
+            : Self.threadModelID(providerID: providerID, modelID: modelID)
+    }
+
+    /// Answers on this device: `providerID` names the engine.
+    var isOnDevice: Bool { providerType == OnDeviceModels.providerType }
 
     var title: String { LocalModel.shortName(modelID) }
 
@@ -186,7 +193,7 @@ struct CloudModel: Identifiable, Equatable, Codable {
     }
 
     /// Matches JavaScript's `encodeURIComponent`, which the web app uses here.
-    private static func encodeURIComponent(_ value: String) -> String {
+    static func encodeURIComponent(_ value: String) -> String {
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-_.!~*'()")
         return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value

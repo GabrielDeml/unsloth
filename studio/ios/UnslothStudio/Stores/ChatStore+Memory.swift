@@ -84,7 +84,8 @@ extension ChatStore {
     /// leaves out, sized as the web app's context panel sizes them. `nil` on
     /// a server without it, or with no saved chat open.
     func openChatMemoryContext() async -> ChatMemoryContext? {
-        guard let threadID = currentThreadID, !openChatIsTemporary,
+        // The server adds memory only to replies it writes.
+        guard let threadID = currentThreadID, !openChatIsTemporary, cloudModel?.isOnDevice != true,
               !unsyncedThreadIDs.contains(threadID) else { return nil }
         var query = [URLQueryItem(name: "thread_id", value: threadID)]
         if let cloudModel {

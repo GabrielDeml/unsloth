@@ -44,7 +44,8 @@ final class ChatStore {
     private(set) var connections: [ProviderConnection] = []
     /// Every connection the server lists, switched on or not; nil until read.
     private(set) var savedConnections: [ProviderConnection]?
-    /// A cloud model chosen in place of the model loaded on the server.
+    /// A cloud model chosen in place of the model loaded on the server, or
+    /// the model on this device (see OnDeviceModels).
     private(set) var cloudModel: CloudModel?
     /// The model that answers when the server keeps several loaded (see
     /// ChatStore+LoadedModels); `nil` is the server's active model.
@@ -289,7 +290,7 @@ final class ChatStore {
         // beside it) answers, and a choice kept across a reconnect still
         // does; its own status is read for it.
         if settleLoadedChoice() || loadedChoice != nil { await refreshStatus() }
-        cloudModel = CloudModel.restore()
+        cloudModel = CloudModel.restore().flatMap(OnDeviceModels.current)
         // Not waited for: the server's first read of these imports the
         // image and video stacks, which can take many seconds.
         Task { await refreshMediaModels() }
@@ -925,20 +926,20 @@ final class ChatStore {
         if session == self.session { shareModelChoices() }
 
         // A selection whose connection or model was removed on the server is dropped.
-        if let chosen = cloudModel,
+        if let chosen = cloudModel, !chosen.isOnDevice,
            !connections.contains(where: { $0.id == chosen.providerID && $0.models.contains(chosen.modelID) }) {
             selectCloudModel(nil)
         }
         // A connection moved to another address or API may gain or lose the
         // provider's own code sandbox.
-        if var chosen = cloudModel, let connection = connections.first(where: { $0.id == chosen.providerID }),
+        if var chosen = cloudModel, !chosen.isOnDevice, let connection = connections.first(where: { $0.id == chosen.providerID }),
            chosen.baseURL != connection.baseURL || chosen.apiType != connection.apiType {
             chosen.baseURL = connection.baseURL
             chosen.apiType = connection.apiType
             selectCloudModel(chosen)
         }
         // Rules or the connection's reasoning contract may have changed since it was chosen.
-        if let chosen = cloudModel { Task { await loadReasoningOptions(for: chosen) } }
+        if let chosen = cloudModel, !chosen.isOnDevice { Task { await loadReasoningOptions(for: chosen) } }
     }
 
     func isSelected(_ modelID: String, in connection: ProviderConnection) -> Bool {
@@ -1009,6 +1010,10 @@ final class ChatStore {
         guard canSend, !(trimmed.isEmpty && images.isEmpty && documents.isEmpty) else { return false }
         guard hasModel else {
             banner = "Choose a model first — tap the model name at the top."
+            return false
+        }
+        if let problem = onDeviceProblem {
+            banner = problem
             return false
         }
         // The chat's images go out again; a chat gone from the list (see
@@ -1287,7 +1292,7 @@ final class ChatStore {
         let headers = ["X-Unsloth-Events": "1"]
 
         do {
-            for try await event in api.events("/v1/chat/completions", body: payload, headers: headers) {
+            for try await event in completionEvents(payload, headers: headers) {
                 if event.data == "[DONE]" { break }
                 guard let data = event.data.data(using: .utf8),
                       let chunk = try? JSONValue(data: data) else { continue }
@@ -1615,6 +1620,10 @@ final class ChatStore {
               threads[index].title == provisional else { return }
 
         threads[index].title = title
+        // A reply written on this device does not wait for the chat's
+        // creation; a chat still not created takes the title with it.
+        await waitUntilCreated(threadID)
+        guard !unsyncedThreadIDs.contains(threadID) else { return }
         _ = try? await api.send(
             "PATCH", "/api/chat/threads/\(Self.pathComponent(threadID))",
             body: ["title": title, "expectedTitle": provisional]
@@ -1632,7 +1641,7 @@ final class ChatStore {
         request["stream"] = true
         var accumulator = StreamAccumulator()
         do {
-            for try await event in api.events("/v1/chat/completions", body: request) {
+            for try await event in completionEvents(request) {
                 if event.data == "[DONE]" { break }
                 guard let data = event.data.data(using: .utf8),
                       let chunk = try? JSONValue(data: data) else { continue }

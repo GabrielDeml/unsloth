@@ -75,7 +75,9 @@ extension ChatStore {
 
     /// Providers that refuse a conversation ending in an assistant turn get
     /// an instruction instead.
-    private static let prefillRejectingProviders: Set<String> = ["anthropic", "gemini", "mistral", "github_copilot"]
+    private static let prefillRejectingProviders: Set<String> = [
+        "anthropic", "gemini", "mistral", "github_copilot", OnDeviceModels.providerType,
+    ]
     private static let exactResumeProviders: Set<String> = ["vllm", "llama_cpp", "unsloth_studio"]
     private static let continueInstruction =
         "Continue your previous response from exactly where it stopped. "

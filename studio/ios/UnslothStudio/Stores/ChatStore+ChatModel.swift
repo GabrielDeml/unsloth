@@ -67,6 +67,11 @@ extension ChatStore {
         modelHint = nil
         let id = thread.modelID
         guard !id.isEmpty else { return }
+        // Only when it can answer now; otherwise the selection stays.
+        if id.hasPrefix(OnDeviceModels.idPrefix) {
+            if cloudModel?.id != id, let model = OnDeviceModels.availableModel(id: id) { selectCloudModel(model) }
+            return
+        }
         if let target = CloudModel.parseThreadModelID(id) {
             guard cloudModel?.id != id,
                   let connection = connections.first(where: {
@@ -98,7 +103,7 @@ extension ChatStore {
     nonisolated static func sameModel(_ lhs: String, _ rhs: String) -> Bool {
         if lhs == rhs { return true }
         func isOpaque(_ id: String) -> Bool {
-            id.hasPrefix("external::") || id.hasPrefix("ollama") || id.hasPrefix("/")
+            id.hasPrefix("external::") || id.hasPrefix("ollama") || id.hasPrefix("/") || id.hasPrefix(OnDeviceModels.idPrefix)
         }
         guard !isOpaque(lhs), !isOpaque(rhs) else { return false }
         return lhs.caseInsensitiveCompare(rhs) == .orderedSame

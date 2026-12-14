@@ -395,6 +395,34 @@ Native:
   levels, shown where Settings shows it, in a new chat too
 - Swiping down in Settings puts the keyboard away, so the seed number pad can
   be closed without closing Settings
+- On-device model: on iOS 26 and later, on an iPhone or iPad that can run
+  Apple Intelligence, the model list has an "On this iPhone" section ("On this
+  iPad" on iPad) with Apple Intelligence, the model built into the system. Its
+  replies are written on the device, with no request to the server for them
+- A chat with Apple Intelligence is still saved on the server (the questions,
+  replies, title and the chat's model), so the web app and other devices see
+  it. Opening such a chat selects Apple Intelligence again when it can answer
+- With Apple Intelligence these are written on the device: Send, Stop,
+  Regenerate, edit and resend, versions, Continue, queued follow-ups, Improve
+  writing, the automatic title and Regenerate title. When it cannot answer,
+  the model loaded on the server writes the title
+- The chat's system prompt, project instructions, AGENTS.md and the account
+  prompt apply to Apple Intelligence. Attached documents go in as text. Of the
+  sampling settings, Temperature (0 to 1), Top P and Max tokens apply
+- Tools, web search, Deep Research, memory, photos, audio, video and thinking
+  are not offered with Apple Intelligence
+- While Apple Intelligence is turned off in Settings or still downloading, its
+  row says so and cannot be chosen, and sending with it selected shows why and
+  keeps the draft. On older systems and on devices that cannot run it, the
+  section is not shown
+- A long chat with Apple Intelligence leaves its oldest turns out, with the
+  "Context compacted" divider, when Auto-compact is on (the default). With
+  Auto-compact off the reply stops with a message instead. Compact now is not
+  offered, and one asked for with another model waits until that model is
+  chosen again
+- Token counts, the context meter and speed show for Apple Intelligence from
+  iOS 26.4; speed only for a reply long enough to time. Its replies are
+  labelled "On iPhone" or "On iPad" in Response details
 - Deleting a chat offers the web app's "Delete files and sandbox folder"
   switch, which starts from the account's "always delete chat files"
   setting
@@ -826,6 +854,15 @@ service.
 - On iOS 17, skill suggestions follow the end of the message, not the
   cursor: an @ typed in the middle of the text gets none. Text or links
   dragged onto the composer are not attached, only images and files.
+- An Apple Intelligence reply is written while the app runs, like a live
+  stream. It stops when iOS suspends the app, and iOS may stop it sooner as
+  busy while the app is in the background. The part written so far is kept and
+  can be continued.
+- With the server unreachable, a chat that is already open still gets Apple
+  Intelligence replies. Their saves are kept in memory and retried, as for any
+  failed save. Until each save gives up, which can take a minute or more, a
+  queued follow-up waits and "Couldn't save to chat history" can show more
+  than once. The app still needs the server to launch and to open a chat.
 
 ### Smaller differences from the web app
 
@@ -964,6 +1001,20 @@ service.
   Load options has no reasoning
   budget message field, and a budget saved as a --reasoning-budget extra
   argument is not shown and wins over the field.
+- Apple Intelligence has a small context window (4,096 tokens on iOS 26.0 to
+  26.3; the app reads the size from the system). A long system prompt or a big
+  document can fill it alone. Before iOS 26.4 the app estimates tokens, so a
+  reply can still stop partway because the chat is too long, and whether a
+  reply reached its token limit is estimated too.
+- Continue with Apple Intelligence needs the reply and its question to fit in
+  the window together. A reply that already fills most of it can't be
+  continued there; choose another model to continue it.
+- When a chat switches to Apple Intelligence partway, the earlier turns from a
+  server model are sent without their tool results, pictures and thinking.
+- The web app labels Apple Intelligence replies "Local model", shows no last-
+  used-model notice for such a chat, and answers there with its own model.
+- Apple Intelligence is not offered in widgets, Shortcuts, unsloth://chat
+  links or Favorites.
 - Response length is per device, not per chat. A chat's seed cannot be
   handed back to this device's seed: turning Fixed seed off in This chat
   means a new seed for each reply, as a cleared seed does in the web app. A
@@ -1108,6 +1159,18 @@ server. These have not been run:
 - VoiceOver itself. Labels, values and traits were read from the
   accessibility tree, which is what VoiceOver speaks, but no one listened
   to it.
+- Apple Intelligence inside the app on a real iPhone or iPad, or on an iOS 26
+  or 27 simulator. The app side (the model list, sending, Stop, Continue,
+  Improve writing, titles, saving, the "Context compacted" divider, the not-
+  ready states and replies while the server is down) was checked on an iOS 18
+  simulator with the debug-only launch argument -debug.onDeviceAvailability
+  echo, which offers the model and streams each question back word by word.
+  The engine code was also run on a Mac against Apple's model there:
+  streaming, earlier turns, the token limit, stopping, token counts, leaving
+  old turns out, the too-long messages and Continue. Not run: the estimate
+  used before iOS 26.4; Apple Intelligence being turned off or downloading
+  while the app is open; a reply stopped in the background; the safety filter,
+  refusal and language messages; and the "On this iPad" header.
 
 ## Layout
 

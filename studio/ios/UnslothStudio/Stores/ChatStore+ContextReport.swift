@@ -52,7 +52,11 @@ extension ChatStore {
     /// app's panel says it, empty when there is nothing to say; `nil` when
     /// it can be counted.
     var contextBreakdownUnavailable: String? {
-        if cloudModel != nil { return "API models report only a total, so there is no breakdown." }
+        if let cloudModel {
+            return cloudModel.isOnDevice
+                ? "\(cloudModel.title) reports only a total, so there is no breakdown."
+                : "API models report only a total, so there is no breakdown."
+        }
         guard let thread = currentThread, status?.hasModel == true, statusDescribesAnsweringModel,
               loadProgress == nil, !messages.isEmpty else { return "" }
         // The server counts only while no reply is being written.

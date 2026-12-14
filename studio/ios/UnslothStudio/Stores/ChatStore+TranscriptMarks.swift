@@ -66,7 +66,9 @@ extension ChatStore {
             return "\(name) \(variant)"
         }
         func provider(_ stamp: ModelStamp) -> String {
-            guard let external = stamp.external else { return "Local model" }
+            guard let external = stamp.external else {
+                return stamp.providerType == OnDeviceModels.providerType ? stamp.providerName ?? "On device" : "Local model"
+            }
             return connections.first { $0.id == external.providerID }?.name
                 ?? stamp.providerName ?? stamp.providerType ?? "External provider"
         }

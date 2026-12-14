@@ -43,7 +43,7 @@ extension ChatStore {
             // "Drop oldest turns" only drops turns once the chat is full, so
             // there is nothing to do on demand for such a connection.
             let connection = connections.first { $0.id == cloudModel.providerID }
-            return connection?.compactionMode != "rolling"
+            return !cloudModel.isOnDevice && connection?.compactionMode != "rolling"
         }
         guard let status, status.hasModel, status.supportsTools else { return false }
         return status.isGGUF || status.isMLX || status.isNPU
@@ -56,7 +56,7 @@ extension ChatStore {
 
     /// The open chat waits to compact with its next message.
     var openChatCompactionPending: Bool {
-        guard let currentThreadID, !isGenerating else { return false }
+        guard let currentThreadID, !isGenerating, cloudModel?.isOnDevice != true else { return false }
         return compaction.requested.contains(currentThreadID)
     }
 
@@ -78,6 +78,8 @@ extension ChatStore {
     /// rebuild of that same request (same run id) keeps the fields. An
     /// older server that refuses the field gets the message without it.
     func applyCompactionRequest(to payload: inout [String: Any], runID: String, threadID: String) {
+        // A model on this device does not compact: a mark made with another model waits for it.
+        guard cloudModel?.isOnDevice != true else { return }
         // Checked first: removing a chat that is not there still counts as a
         // change, and redraws every view that reads the compaction state.
         if compaction.requested.contains(threadID) {

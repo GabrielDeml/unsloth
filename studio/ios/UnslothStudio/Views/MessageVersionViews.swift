@@ -139,7 +139,7 @@ struct ResponseDetailsSheet: View {
                 ?? app.chat.connections.first { $0.id == external.providerID }?.name
                 ?? stamp.providerType
         }
-        return "Local model"
+        return stamp.providerType == OnDeviceModels.providerType ? stamp.providerName ?? "On device" : "Local model"
     }
 
     private var figures: [(label: String, value: String)] {

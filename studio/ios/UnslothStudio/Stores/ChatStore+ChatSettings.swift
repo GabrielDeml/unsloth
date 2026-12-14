@@ -161,6 +161,8 @@ extension ChatStore {
             if let connection = connections.first(where: { $0.id == cloudModel.providerID }) {
                 payload.merge(connection.compactionFields(for: cloudModel.modelID, autoCompact: autoCompact)) { _, new in new }
             }
+            // A model on this device drops older turns itself.
+            if cloudModel.isOnDevice { payload["context_overflow"] = autoCompact ? "truncate_oldest" : "error" }
             return
         }
         guard let status else { return }

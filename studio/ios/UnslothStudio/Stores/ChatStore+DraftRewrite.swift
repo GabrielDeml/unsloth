@@ -103,7 +103,7 @@ extension ChatStore {
 
         var raw = ""
         var finishReason: String?
-        for try await event in api.events("/v1/chat/completions", body: payload) {
+        for try await event in completionEvents(payload) {
             if event.data == "[DONE]" { break }
             guard let data = event.data.data(using: .utf8),
                   let chunk = try? JSONValue(data: data) else { continue }

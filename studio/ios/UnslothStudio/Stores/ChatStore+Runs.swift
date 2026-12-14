@@ -285,10 +285,11 @@ extension ChatStore {
         // A model just picked from those loaded: the request describes it, not the one before.
         let answering = Task { await readAnsweringModelStatus() }
         if studioToolsOn { Task { await refreshToolCallsPaused() } }
+        let onDevice = OnDeviceModels.answers(request.payload)
         // History writes are ordered: thread, then the user turn, then the reply.
         // The thread is created again on a later turn if an earlier
         // attempt did not reach the server; the server treats it as an update.
-        if unsyncedThreadIDs.contains(thread.id) {
+        if !onDevice, unsyncedThreadIDs.contains(thread.id) {
             let created = await persist {
                 try await self.createOnServer(thread)
             }
@@ -297,7 +298,17 @@ extension ChatStore {
                 fileCreatedChats()
             }
         }
-        if let user = request.unsavedUserMessage {
+        if onDevice {
+            // A reply written here does not wait for the server. The same
+            // queue saves the chat and the question ahead of every copy of
+            // the reply.
+            if let user = request.unsavedUserMessage { unsavedMessages[user.id] = user }
+            Task {
+                if let error = await saveUnsavedMessages(in: thread.id) {
+                    report(error, prefix: "Couldn't save to chat history. ")
+                }
+            }
+        } else if let user = request.unsavedUserMessage {
             await saveMessage(user)
         } else if let error = await saveUnsavedMessages(in: thread.id) {
             // A question asked again after its save failed: the run needs it.
@@ -316,7 +327,8 @@ extension ChatStore {
             )
         }
 
-        if !request.carriesImages {
+        // A model on this device never runs on the server.
+        if !request.carriesImages, !onDevice {
             switch await admit(reply, request: request) {
             case .run(let run):
                 await followProducedRun(reply, run: run, request: request)

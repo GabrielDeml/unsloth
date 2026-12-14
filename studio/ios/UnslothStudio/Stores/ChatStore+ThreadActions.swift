@@ -167,12 +167,13 @@ extension ChatStore {
                 ["role": "user", "content": excerpt],
             ],
         ]
-        if let cloudModel, thread.modelID == cloudModel.id {
-            payload["model"] = cloudModel.modelID
-            payload.merge(cloudModel.routingFields) { _, new in new }
+        // A chat on this device's model is titled there, whatever is chosen now.
+        if let titler = cloudModel?.id == thread.modelID ? cloudModel : OnDeviceModels.availableModel(id: thread.modelID) {
+            payload["model"] = titler.modelID
+            payload.merge(titler.routingFields) { _, new in new }
             // Reasoning models spend a small budget on thinking alone.
             payload["max_tokens"] = 64
-            if cloudModel.reasoning?.canTurnOff == true { payload["reasoning_effort"] = "none" }
+            if titler.reasoning?.canTurnOff == true { payload["reasoning_effort"] = "none" }
             return TitleRequest(payload: payload, streamed: true)
         }
         guard let status, status.hasModel, let model = status.activeModel else { return nil }
