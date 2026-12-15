@@ -1240,10 +1240,11 @@ server. These have not been run:
   on the CPU, with Qwen3.5 0.8B: the download, cancelling it, a download that
   finished in the background, the checksum, replies with thinking on and off,
   Stop, Continue (also after a line break), a reply paused by leaving the app,
-  loading the model again after that, and a chat longer than the context. Not
-  run: a real device and its GPU, and so real speed and memory use; the 2B and
-  4B models; deleting a model; a model too big for the device; memory
-  warnings; a download that ends after iOS has closed the app; and an iPad.
+  loading the model again after that, a chat longer than the context, deleting
+  a model (also while it answers), and a model too big for the device, with a
+  pretend limit. Not run: a real device and its GPU, and so real speed and
+  memory use; the 2B and 4B models; memory warnings; a download that ends
+  after iOS has closed the app; and an iPad.
 
 ## Layout
 
