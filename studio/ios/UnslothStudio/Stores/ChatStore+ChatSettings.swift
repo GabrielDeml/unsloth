@@ -135,8 +135,10 @@ extension ChatStore {
     }
 
     /// Whether the model in use reads a seed, as in the web app: GGUF, MLX
-    /// and the vLLM engine. Others would keep a stale one around.
+    /// and the vLLM engine, and a GGUF model on this device. Others would
+    /// keep a stale one around.
     var modelTakesSeed: Bool {
+        if cloudModel?.runsLlama == true { return true }
         guard cloudModel == nil, let status else { return false }
         return status.isGGUF || status.isMLX || status.engine == "vllm"
     }
@@ -149,8 +151,9 @@ extension ChatStore {
         if let maxTokens = resolved.maxTokens { payload["max_tokens"] = maxTokens }
         for key in SamplingKey.allCases where cloudModel?.takesSampling(key) ?? true {
             guard let value = resolved.sampling[key] else { continue }
-            // The web app leaves a Top P of 1 out for a cloud model.
-            if cloudModel != nil, key == .topP, value >= 1 { continue }
+            // The web app leaves a Top P of 1 out for a cloud model. A model
+            // on this device would fall back to Qwen's value instead.
+            if let cloudModel, !cloudModel.runsLlama, key == .topP, value >= 1 { continue }
             payload[key.requestField] = key == .topK ? Int(value.rounded()) : value
         }
 
@@ -163,6 +166,7 @@ extension ChatStore {
             }
             // A model on this device drops older turns itself.
             if cloudModel.isOnDevice { payload["context_overflow"] = autoCompact ? "truncate_oldest" : "error" }
+            if let seed = resolved.seed, modelTakesSeed { payload["seed"] = seed }
             return
         }
         guard let status else { return }

@@ -336,6 +336,8 @@ final class ChatStore {
         providerTraits = [:]
         cloudModel = nil
         CloudModel.persist(nil)
+        // Downloaded models stay on the device; only memory is given back.
+        LlamaOnDeviceEngine.unload()
         loadedChoice = nil
         loadProgress = nil
         decidedApprovals = []
@@ -987,6 +989,8 @@ final class ChatStore {
 
     func selectCloudModel(_ model: CloudModel?) {
         cloudModel = model
+        // A downloaded model is let go once another is chosen.
+        LlamaOnDeviceEngine.unload(unless: model?.id)
         if !canEditImages { imageEdit = nil }
         CloudModel.persist(model)
     }
@@ -1983,6 +1987,9 @@ struct StreamAccumulator {
             case "compacting":
                 liveRate = nil
                 showProgress("Condensing older messages…")
+            case "loading":
+                liveRate = nil
+                showProgress("Loading the model…")
             case "decode":
                 if let rate = frame["tok_per_s"].double, rate.isFinite, rate > 0 { liveRate = rate }
                 clearProgress()

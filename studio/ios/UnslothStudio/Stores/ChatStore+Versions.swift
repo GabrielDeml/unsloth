@@ -203,7 +203,7 @@ extension ChatStore {
         if let cloudModel {
             return ModelStamp(
                 modelID: cloudModel.id,
-                label: cloudModel.modelID,
+                label: cloudModel.runsLlama ? cloudModel.title : cloudModel.modelID,
                 providerType: cloudModel.providerType,
                 providerName: cloudModel.providerName
             )

@@ -2,6 +2,7 @@
 // Copyright 2026-present the Unsloth AI Inc. team. All rights reserved. See /studio/LICENSE.AGPL-3.0
 
 import Foundation
+import LlamaKit
 import UIKit
 
 /// Models that answer on this device instead of on the Studio server. One
@@ -17,6 +18,8 @@ enum OnDeviceModels {
     static let appleName = "Apple Intelligence"
     static let appleEngine = "apple"
     static let appleID = id(engine: appleEngine, model: appleName)
+    /// GGUF models downloaded to this device and run with llama.cpp.
+    static let llamaEngine = "llama"
 
     /// `device::<engine>::<encodeURIComponent(model)>`, shaped like a
     /// connection's `external::` id.
@@ -52,15 +55,33 @@ enum OnDeviceModels {
         )
     }
 
-    /// The model an id names, when this device offers it.
+    /// A downloaded GGUF model. It thinks or not as the chat chooses.
+    @MainActor static func llama(_ model: LlamaModel) -> CloudModel {
+        CloudModel(
+            providerID: llamaEngine, providerType: providerType, providerName: providerName, modelID: model.modelID,
+            supportsVision: false, supportsStudioTools: false, reasoning: .onOff(canTurnOff: true),
+            contextWindow: LlamaOnDeviceEngine.contextTokens
+        )
+    }
+
+    /// The model an id names, when this device offers it. A downloaded
+    /// model too big for this device is still offered, so a chat that has
+    /// it says why it cannot answer.
     @MainActor static func model(id: String) -> CloudModel? {
-        id == appleID ? apple : nil
+        if id == appleID { return apple }
+        guard Llama.isAvailable, let model = LlamaCatalog.model(id: id),
+              OnDeviceLibrary.shared.isDownloaded(model) else { return nil }
+        return llama(model)
     }
 
     /// The model an id names, when it can answer now.
     @MainActor static func availableModel(id: String) -> CloudModel? {
-        guard id == appleID, AppleOnDeviceEngine.availability == .available else { return nil }
-        return apple
+        if id == appleID {
+            guard AppleOnDeviceEngine.availability == .available else { return nil }
+            return apple
+        }
+        guard let model = LlamaCatalog.model(id: id), OnDeviceLibrary.shared.fits(model) else { return nil }
+        return self.model(id: id)
     }
 
     /// The selection kept from the last launch: a connection's model as it
@@ -83,8 +104,23 @@ enum OnDeviceModels {
 
     /// Why the chosen model cannot answer now, if it is one on this device.
     @MainActor static func problem(for model: CloudModel?) -> String? {
-        guard let model, model.isOnDevice, model.providerID == appleEngine else { return nil }
-        return AppleOnDeviceEngine.unavailableText(AppleOnDeviceEngine.availability, deviceName: deviceName)
+        guard let model, model.isOnDevice else { return nil }
+        switch model.providerID {
+        case appleEngine:
+            return AppleOnDeviceEngine.unavailableText(AppleOnDeviceEngine.availability, deviceName: deviceName)
+        case llamaEngine:
+            guard Llama.isAvailable else { return "This build can't run downloaded models." }
+            let library = OnDeviceLibrary.shared
+            guard let entry = LlamaCatalog.model(id: model.id), library.isDownloaded(entry) else {
+                return "\(model.title) isn't downloaded on this \(deviceName). Download it in the model list, or choose another model."
+            }
+            guard library.fits(entry) else {
+                return "\(entry.name) needs more memory than this \(deviceName) has. Choose a smaller model."
+            }
+            return nil
+        default:
+            return nil
+        }
     }
 
     // MARK: Answering
@@ -99,6 +135,12 @@ enum OnDeviceModels {
             if AppleOnDeviceEngine.debugOverride == .echo { return EchoOnDeviceEngine.events(request) }
             #endif
             return AppleOnDeviceEngine.events(request)
+        case llamaEngine:
+            if let model = LlamaCatalog.model(id: id(engine: llamaEngine, model: request.model)),
+               OnDeviceLibrary.shared.isDownloaded(model) {
+                return LlamaOnDeviceEngine.events(request, model: model, file: OnDeviceLibrary.fileURL(model))
+            }
+            fallthrough
         default:
             return AsyncThrowingStream { $0.finish(throwing: OnDeviceFailure("This model isn't on this device.")) }
         }
@@ -113,8 +155,9 @@ struct OnDeviceFailure: LocalizedError {
 }
 
 /// What a model on this device reads from a `/v1/chat/completions` request:
-/// the system text, the earlier turns and the question. Pictures, audio,
-/// video, tool calls and thinking are left out.
+/// the system text, the earlier turns, the question, sampling and whether
+/// to think. Pictures, audio, video, tool calls and earlier thinking are
+/// left out.
 struct OnDeviceRequest: Sendable {
     struct Turn: Sendable {
         var isUser: Bool
@@ -134,6 +177,13 @@ struct OnDeviceRequest: Sendable {
     var maxTokens: Int?
     var temperature: Double?
     var topP: Double?
+    var topK: Int?
+    var minP: Double?
+    var repetitionPenalty: Double?
+    var presencePenalty: Double?
+    var seed: UInt32?
+    /// `thinking.type`, else `reasoning_effort` ("none" is off); `nil` when neither is sent.
+    var thinking: Bool?
     /// Older turns are left out of a chat too long for the model, unless
     /// the account's Auto-compact is off.
     var dropsOldTurns: Bool
@@ -147,15 +197,18 @@ struct OnDeviceRequest: Sendable {
         var system: [String] = []
         var turns: [Turn] = []
         var position = 0
+        var lastTail = ""
         for message in payload["messages"] as? [[String: Any]] ?? [] {
             let role = message["role"] as? String
-            let text = Self.text(of: message["content"])
+            let full = Self.text(of: message["content"])
+            let text = full.trimmingCharacters(in: .whitespacesAndNewlines)
             if role == "system" {
                 if !text.isEmpty { system.append(text) }
                 continue
             }
             defer { position += 1 }
             guard role == "user" || role == "assistant", !text.isEmpty else { continue }
+            lastTail = String(full.reversed().prefix(while: \.isWhitespace).reversed())
             let isUser = role == "user"
             if let last = turns.last, last.isUser == isUser {
                 turns[turns.count - 1].text += "\n\n" + text
@@ -176,20 +229,33 @@ struct OnDeviceRequest: Sendable {
         maxTokens = (payload["max_tokens"] as? NSNumber).map(\.intValue).flatMap { $0 > 0 ? $0 : nil }
         temperature = (payload["temperature"] as? NSNumber)?.doubleValue
         topP = (payload["top_p"] as? NSNumber)?.doubleValue
+        topK = (payload["top_k"] as? NSNumber)?.intValue
+        minP = (payload["min_p"] as? NSNumber)?.doubleValue
+        repetitionPenalty = (payload["repetition_penalty"] as? NSNumber)?.doubleValue
+        presencePenalty = (payload["presence_penalty"] as? NSNumber)?.doubleValue
+        seed = (payload["seed"] as? NSNumber).flatMap { UInt32(exactly: $0.int64Value) }
+        if let type = (payload["thinking"] as? [String: Any])?["type"] as? String {
+            thinking = type == "enabled"
+        } else if let effort = payload["reasoning_effort"] as? String {
+            thinking = effort != "none"
+        } else {
+            thinking = nil
+        }
         dropsOldTurns = payload["context_overflow"] as? String != "error"
         continues = payload["continue_final_message"] as? Bool == true && history.last?.isUser == false
+        // llama.cpp writes on from the reply's last character, so a line break
+        // it ended with stays; without it the model would write it again.
+        if continues, engine == OnDeviceModels.llamaEngine { history[history.count - 1].text += lastTail }
         self.deviceName = deviceName
     }
 
     /// A message's text: a string, or its text parts.
     private static func text(of content: Any?) -> String {
-        if let string = content as? String {
-            return string.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
+        if let string = content as? String { return string }
         let parts = (content as? [[String: Any]] ?? []).compactMap { part in
             part["type"] as? String == "text" ? part["text"] as? String : nil
         }
-        return parts.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return parts.joined(separator: "\n")
     }
 }
 
@@ -200,6 +266,16 @@ enum OnDeviceChunks {
 
     static func content(_ delta: String) -> ServerSentEvent {
         event(["choices": [["index": 0, "delta": ["content": delta]]]])
+    }
+
+    static func reasoning(_ delta: String) -> ServerSentEvent {
+        event(["choices": [["index": 0, "delta": ["reasoning_content": delta]]]])
+    }
+
+    /// The server's progress frame: "loading", "prefill" with `processed`
+    /// and `total`, or "decode" with `tok_per_s`.
+    static func progress(phase: String, _ fields: [String: Any] = [:]) -> ServerSentEvent {
+        event(fields.merging(["type": "generation_progress", "phase": phase]) { _, new in new })
     }
 
     static func finish(_ reason: String) -> ServerSentEvent {

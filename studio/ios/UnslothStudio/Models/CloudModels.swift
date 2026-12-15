@@ -174,7 +174,20 @@ struct CloudModel: Identifiable, Equatable, Codable {
     /// Answers on this device: `providerID` names the engine.
     var isOnDevice: Bool { providerType == OnDeviceModels.providerType }
 
-    var title: String { LocalModel.shortName(modelID) }
+    /// A downloaded GGUF model, run on this device with llama.cpp.
+    var runsLlama: Bool { isOnDevice && providerID == OnDeviceModels.llamaEngine }
+
+    var title: String {
+        if runsLlama, let model = LlamaCatalog.model(id: id) {
+            return model.name
+        }
+        return LocalModel.shortName(modelID)
+    }
+
+    /// The highest temperature the settings offer: Apple's model takes up to 1.
+    var maxTemperature: Double {
+        isOnDevice && !runsLlama ? 1 : 2
+    }
 
     static func threadModelID(providerID: String, modelID: String) -> String {
         "external::\(providerID)::\(encodeURIComponent(modelID))"

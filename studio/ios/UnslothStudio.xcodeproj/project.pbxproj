@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		A50000000000000000000055 /* UnslothWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A50000000000000000000004 /* UnslothWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		A50000000000000000000090 /* LlamaKit in Frameworks */ = {isa = PBXBuildFile; productRef = A50000000000000000000092 /* LlamaKit */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -67,6 +68,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A50000000000000000000090 /* LlamaKit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -135,6 +137,7 @@
 			);
 			name = UnslothStudio;
 			packageProductDependencies = (
+				A50000000000000000000092 /* LlamaKit */,
 			);
 			productName = UnslothStudio;
 			productReference = A50000000000000000000001 /* UnslothStudio.app */;
@@ -190,6 +193,9 @@
 			);
 			mainGroup = A50000000000000000000030;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				A50000000000000000000091 /* XCLocalSwiftPackageReference "LlamaKit" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = A50000000000000000000031 /* Products */;
 			projectDirPath = "";
@@ -424,6 +430,20 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		A50000000000000000000091 /* XCLocalSwiftPackageReference "LlamaKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = LlamaKit;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		A50000000000000000000092 /* LlamaKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = LlamaKit;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = A50000000000000000000060 /* Project object */;
 }

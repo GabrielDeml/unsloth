@@ -7,3 +7,10 @@ DerivedData/
 *.xcuserstate
 xcuserdata/
 *.xcworkspace/xcuserdata/
+
+# llama.cpp, built locally by LlamaKit/build-llama.sh
+LlamaKit/llama.xcframework/
+LlamaKit/Package@swift-6.0.swift
+LlamaKit/.work/
+LlamaKit/.build/
+LlamaKit/.swiftpm/

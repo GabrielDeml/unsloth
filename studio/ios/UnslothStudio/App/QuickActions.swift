@@ -42,7 +42,18 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         QuickAction.install()
+        // Picks up downloads that ran while the app was not.
+        _ = OnDeviceLibrary.shared
         return true
+    }
+
+    func application(
+        _ application: UIApplication,
+        handleEventsForBackgroundURLSession identifier: String,
+        completionHandler: @escaping () -> Void
+    ) {
+        guard identifier == OnDeviceLibrary.sessionID else { return completionHandler() }
+        OnDeviceLibrary.shared.backgroundEventsDone = completionHandler
     }
 
     func application(

@@ -146,7 +146,8 @@ extension CloudModel {
         case "kimi": return [.presencePenalty]
         case "deepseek", "zai": return [.temperature, .topP]
         case "openrouter", "vllm", "llama_cpp": return Set(SamplingKey.allCases)
-        case OnDeviceModels.providerType: return [.temperature, .topP]
+        case OnDeviceModels.providerType:
+            return runsLlama ? Set(SamplingKey.allCases) : [.temperature, .topP]
         default: return compatible
         }
     }

@@ -42,7 +42,7 @@ struct ThisChatSettingsSection: View {
                             get: { temperature },
                             set: { chat.setTemperature($0, ofThread: thread.id) }
                         ),
-                        range: chat.cloudModel?.isOnDevice == true ? 0...1 : 0...2,
+                        range: 0...(chat.cloudModel?.maxTemperature ?? 2),
                         step: 0.05
                     )
                 }

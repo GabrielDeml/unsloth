@@ -83,6 +83,19 @@ extension ChatStore {
         "Continue your previous response from exactly where it stopped. "
         + "Do not repeat any text you already wrote and do not restate the answer."
 
+    /// The model in use is sent the partial reply as an instruction instead.
+    /// A downloaded model on this device writes on in the reply itself.
+    private var rejectsPrefill: Bool {
+        guard let cloudModel, !cloudModel.runsLlama else { return false }
+        return Self.prefillRejectingProviders.contains(cloudModel.providerType)
+    }
+
+    /// The model in use resumes at the exact token, so its text is joined as is.
+    private var resumesExactly: Bool {
+        guard let cloudModel else { return true }
+        return cloudModel.runsLlama || Self.exactResumeProviders.contains(cloudModel.providerType)
+    }
+
     /// The answer text a reply can be resumed from: replies with tool calls,
     /// images or files cannot be, since the resumed turn would lack them.
     /// `finished` asks about a reply that ended on its own, which the web
@@ -137,11 +150,7 @@ extension ChatStore {
         follower.accumulator.consume(.object([
             "choices": .array([.object(["delta": .object(["content": .string(text)])])]),
         ]))
-        let providerType = cloudModel?.providerType
-        follower.continuation = ContinuationSeed(
-            partialID: partial.id, text: text,
-            repairs: providerType.map { !Self.exactResumeProviders.contains($0) } ?? false
-        )
+        follower.continuation = ContinuationSeed(partialID: partial.id, text: text, repairs: !resumesExactly)
         follower.isLive = true
 
         let request = ReplyRequest(
@@ -171,7 +180,7 @@ extension ChatStore {
         var payload = completionPayload(history: history, cancelID: runID, threadID: threadID)
         var outbound = payload["messages"] as? [[String: Any]] ?? []
         outbound.append(["role": "assistant", "content": text])
-        if let providerType = cloudModel?.providerType, Self.prefillRejectingProviders.contains(providerType) {
+        if rejectsPrefill {
             outbound.append(["role": "user", "content": Self.continueInstruction])
         }
         payload["messages"] = outbound

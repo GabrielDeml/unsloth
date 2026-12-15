@@ -18,6 +18,9 @@ extension ChatStore {
         guard OnDeviceModels.availableModel(id: model.id) != nil else { return }
         stop()
         selectCloudModel(model)
+        if let entry = LlamaCatalog.model(id: model.id) {
+            LlamaOnDeviceEngine.prepare(entry, file: OnDeviceLibrary.fileURL(entry))
+        }
         Haptics.success()
         if let currentThreadID { rememberModel(inThread: currentThreadID) }
     }

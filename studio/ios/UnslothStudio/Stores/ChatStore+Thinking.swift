@@ -63,10 +63,12 @@ extension ChatStore {
 
     // MARK: Defaults and linked switches
 
-    /// The loaded model is a small Qwen3.5 or Qwen3.6, which starts with
-    /// thinking off unless the user chose otherwise, as in the web app.
+    /// The loaded model, or a downloaded one on this device, is a small
+    /// Qwen3.5 or Qwen3.6, which starts with thinking off unless the user
+    /// chose otherwise, as in the web app.
     var modelStartsWithThinkingOff: Bool {
-        samplingModelID.map(Self.startsWithThinkingOff) ?? false
+        let model = cloudModel.flatMap { $0.runsLlama ? $0.modelID : nil } ?? samplingModelID
+        return model.map(Self.startsWithThinkingOff) ?? false
     }
 
     /// Qwen3.5 / Qwen3.6 models of 9B or smaller, by the size in their name

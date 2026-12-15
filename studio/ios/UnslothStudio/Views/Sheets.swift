@@ -834,9 +834,7 @@ struct SettingsSheet: View {
                     Text("Notifications")
                 } footer: {
                     Text("Also when a tool call is waiting for your approval. Works for about half a minute after you leave the app. "
-                        + (app.chat.cloudModel?.isOnDevice == true
-                            ? "An Apple Intelligence reply stops when iOS suspends the app."
-                            : "A longer reply keeps going on your server but can't notify you."))
+                        + onDeviceReplyNote)
                 }
                 .task { await notifications.refreshPermission() }
 
@@ -905,6 +903,16 @@ struct SettingsSheet: View {
         .task { await app.chat.refreshChatMemory() }
     }
 
+    /// What happens to a reply on this device when the app is left.
+    private var onDeviceReplyNote: String {
+        guard let model = app.chat.cloudModel, model.isOnDevice else {
+            return "A longer reply keeps going on your server but can't notify you."
+        }
+        return model.runsLlama
+            ? "A \(model.title) reply stops when you leave the app."
+            : "An Apple Intelligence reply stops when iOS suspends the app."
+    }
+
     /// Whether "This chat" shows, for a saved chat that is not archived.
     private var hasChatSettings: Bool {
         app.chat.currentThread != nil && !app.chat.openChatIsArchived
@@ -940,7 +948,7 @@ struct SettingsSheet: View {
                             .monospacedDigit()
                             .foregroundStyle(Theme.mutedForeground)
                     }
-                    Slider(value: temperatureValue, in: app.chat.cloudModel?.isOnDevice == true ? 0...1 : 0...2, step: 0.05)
+                    Slider(value: temperatureValue, in: 0...(app.chat.cloudModel?.maxTemperature ?? 2), step: 0.05)
                 }
             }
         } header: {

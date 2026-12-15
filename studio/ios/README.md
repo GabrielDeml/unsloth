@@ -413,8 +413,8 @@ Native:
   are not offered with Apple Intelligence
 - While Apple Intelligence is turned off in Settings or still downloading, its
   row says so and cannot be chosen, and sending with it selected shows why and
-  keeps the draft. On older systems and on devices that cannot run it, the
-  section is not shown
+  keeps the draft. On older systems and on devices that cannot run it, it is
+  not listed
 - A long chat with Apple Intelligence leaves its oldest turns out, with the
   "Context compacted" divider, when Auto-compact is on (the default). With
   Auto-compact off the reply stops with a message instead. Compact now is not
@@ -423,6 +423,34 @@ Native:
 - Token counts, the context meter and speed show for Apple Intelligence from
   iOS 26.4; speed only for a reply long enough to time. Its replies are
   labelled "On iPhone" or "On iPad" in Response details
+- Downloaded models: in a build made with llama.cpp (see Build and run),
+  the "On this iPhone" section also lists three Unsloth GGUF models,
+  Qwen3.5 0.8B, 2B and 4B (Q4_K_M), on any iPhone or iPad with iOS 17 or
+  later. They run on the device with llama.cpp, using the GPU on a real
+  device and the CPU in the simulator
+- Tapping a model that is not downloaded asks first, with its size, then
+  downloads it. The row shows the progress and a button to cancel. The
+  file's size and SHA-256 are checked before it can be chosen, and it is
+  kept out of backups. Only one model downloads at a time
+- A downloaded model is deleted from its row's swipe action or context
+  menu, after a confirmation. A chat that still has it selected says so
+  when you send, and keeps the draft
+- A model that needs more memory than the device has is shown muted and
+  cannot be downloaded or chosen
+- With a downloaded model, chats work as with Apple Intelligence: written
+  on the device, saved on the server, and the same features on and off.
+  Unlike Apple Intelligence it can think: the Think chip starts off, as in
+  the web app for small Qwen models, and the thinking shows in its own
+  block. Every sampling setting and a fixed seed apply, and Settings shows
+  Qwen's recommended values where none is set. Temperature goes up to 2
+- Continue with a downloaded model picks up at the exact point the reply
+  stopped, with no instruction to continue
+- "Loading the model…" shows while a model is read into memory, then
+  "Reading the conversation…" with a percentage for a long chat, and the
+  live speed while it writes. The pill and title read the model's name
+- Model files come from huggingface.co and the download servers it hands
+  the request to. Those servers see the device's IP address and which file
+  is asked for. No account, token or cookie is sent
 - Deleting a chat offers the web app's "Delete files and sandbox folder"
   switch, which starts from the account's "always delete chat files"
   setting
@@ -690,7 +718,21 @@ providers were not run: the test server had only stand-ins for them.
 ## Build and run
 
 Open `UnslothStudio.xcodeproj`, pick a simulator, and run. There are no package
-dependencies.
+dependencies to fetch: LlamaKit is a local package in this folder.
+
+Downloadable models need llama.cpp, built once from source. This step is
+optional and needs CMake (`brew install cmake`):
+
+```bash
+LlamaKit/build-llama.sh
+```
+
+It clones llama.cpp at a pinned release, builds `LlamaKit/llama.xcframework`
+for devices and the simulator (about 10 to 20 minutes) and deletes the
+source again. It also writes `LlamaKit/Package@swift-6.0.swift`, the
+manifest that links the framework. Both are gitignored. Without them the
+app builds and runs as before, with no downloadable models, so run the
+script before a build you mean to ship. To go back, delete both.
 
 To run on a device, create `Config/Local.xcconfig` (it is gitignored) with your
 own signing details:
@@ -858,6 +900,17 @@ service.
   stream. It stops when iOS suspends the app, and iOS may stop it sooner as
   busy while the app is in the background. The part written so far is kept and
   can be continued.
+- A reply from a downloaded model stops when you leave the app: iOS does not
+  let an app use the GPU in the background. The part written so far is kept
+  with "Paused when you left the app", and Continue finishes it. The model
+  is let go then, so the next reply loads it again.
+- iOS limits how much memory an app may use. A downloaded model needs about
+  its file size plus 1 GB, so on some devices the larger models are muted.
+  On a low-memory warning the model is let go; a reply that was being
+  written stops and can be continued.
+- A model download carries on while the app is in the background or
+  suspended, but quitting the app from the app switcher cancels it. A
+  download that fails starts again from the beginning.
 - With the server unreachable, a chat that is already open still gets Apple
   Intelligence replies. Their saves are kept in memory and retried, as for any
   failed save. Until each save gives up, which can take a minute or more, a
@@ -1015,6 +1068,18 @@ service.
   used-model notice for such a chat, and answers there with its own model.
 - Apple Intelligence is not offered in widgets, Shortcuts, unsloth://chat
   links or Favorites.
+- Downloaded models are a fixed list of three Qwen3.5 models. Other models
+  and quantizations, searching Hugging Face, and pausing a download are not
+  offered. Like Apple Intelligence, they are not offered in widgets,
+  Shortcuts, unsloth://chat links or Favorites.
+- A downloaded model reads at most 8,192 tokens, the reply included. Each
+  reply reads the whole chat again (Qwen3.5 keeps nothing between replies),
+  so a reply in a long chat takes longer to start.
+- Downloaded models take no photos, audio, video, tools, web search or
+  memory, Compact now is not offered, and earlier replies' thinking is not
+  sent back to the model.
+- A build made without running LlamaKit/build-llama.sh has no downloadable
+  models.
 - Response length is per device, not per chat. A chat's seed cannot be
   handed back to this device's seed: turning Fixed seed off in This chat
   means a new seed for each reply, as a cleared seed does in the web app. A
@@ -1171,6 +1236,14 @@ server. These have not been run:
   used before iOS 26.4; Apple Intelligence being turned off or downloading
   while the app is open; a reply stopped in the background; the safety filter,
   refusal and language messages; and the "On this iPad" header.
+- Downloaded models on a device. They were run only in an iOS 18.1 simulator,
+  on the CPU, with Qwen3.5 0.8B: the download, cancelling it, a download that
+  finished in the background, the checksum, replies with thinking on and off,
+  Stop, Continue (also after a line break), a reply paused by leaving the app,
+  loading the model again after that, and a chat longer than the context. Not
+  run: a real device and its GPU, and so real speed and memory use; the 2B and
+  4B models; deleting a model; a model too big for the device; memory
+  warnings; a download that ends after iOS has closed the app; and an iPad.
 
 ## Layout
 
@@ -1184,4 +1257,13 @@ UnslothStudio/Models/   Threads, messages, model and status types
 UnslothStudio/Stores/   Chat state: threads, streaming, model loading
 UnslothStudio/Views/    Screens and the markdown renderer
 UnslothStudio/Support/  Keychain, theme, markdown parser, highlighter
+LlamaKit/               Local package that runs GGUF models with llama.cpp
 ```
+
+## Acknowledgements
+
+Downloaded models run with llama.cpp and its ggml library
+(https://github.com/ggml-org/llama.cpp), under the MIT License. The built
+framework also contains xxHash (https://github.com/Cyan4973/xxHash), under
+the BSD 2-Clause License. It is built from source by
+`LlamaKit/build-llama.sh` and is not checked in.

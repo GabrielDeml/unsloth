@@ -13,7 +13,10 @@ extension ChatStore {
     /// names one out of range.
     func recommendedSampling(_ key: SamplingKey) -> Double? {
         var value = status?.recommendedSampling[key.requestField].double
-        if cloudModel == nil, let status, status.supportsReasoning, let model = modelRecord?.id,
+        if let cloudModel, cloudModel.runsLlama {
+            // What the engine uses where a reply sets nothing.
+            value = Self.qwenThinkingSampling(model: cloudModel.modelID, thinking: thinkingEnabled, variant: nil)?[key]
+        } else if cloudModel == nil, let status, status.supportsReasoning, let model = modelRecord?.id,
            let qwen = Self.qwenThinkingSampling(
                model: model, thinking: status.reasoningAlwaysOn || thinkingEnabled, variant: status.ggufVariant
            ) {
